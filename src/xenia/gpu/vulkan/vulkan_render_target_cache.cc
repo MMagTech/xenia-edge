@@ -1092,7 +1092,8 @@ bool VulkanRenderTargetCache::Resolve(
           register_file(), memory, trace_writer_, draw_resolution_scale_x(),
           draw_resolution_scale_y(), edram_tile_count(),
           IsFixedRG16TruncatedToMinus1To1(),
-          IsFixedRGBA16TruncatedToMinus1To1(), resolve_info)) {
+          IsFixedRGBA16TruncatedToMinus1To1(), resolve_info,
+          command_processor_.active_vertex_shader())) {
     XELOGE("Resolve: GetResolveInfo failed");
     return false;
   }
@@ -1125,7 +1126,8 @@ bool VulkanRenderTargetCache::Resolve(
       if (!draw_util::GetResolveInfo(
               register_file(), memory, trace_writer_, 1, 1, edram_tile_count(),
               IsFixedRG16TruncatedToMinus1To1(),
-              IsFixedRGBA16TruncatedToMinus1To1(), resolve_info)) {
+              IsFixedRGBA16TruncatedToMinus1To1(), resolve_info,
+              command_processor_.active_vertex_shader())) {
         return false;
       }
     }

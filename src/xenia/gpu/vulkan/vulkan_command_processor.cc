@@ -5117,6 +5117,10 @@ bool VulkanCommandProcessor::IssueCopy() {
     PushDebugMarker("IssueCopy (Resolve)");
   }
 
+  if (Shader* vertex_shader = active_vertex_shader()) {
+    pipeline_cache_->AnalyzeShaderUcode(*vertex_shader);
+  }
+
   uint32_t written_address, written_length;
   reg::RB_COPY_DEST_INFO copy_dest_info;
   bool is_scaled;
