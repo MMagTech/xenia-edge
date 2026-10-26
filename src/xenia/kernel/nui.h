@@ -70,10 +70,17 @@ struct X_NUI_TILT_STATUS {
   be<uint32_t> buffer_size;
   be<uint32_t> signature;  // 'XtSs'
   be<uint32_t> unknown_08[6];
-  // Gravity direction.
+  // Gravity direction: the accelerometer's x, y and z, in its counts (about
+  // 819 a g). y is up with the sensor level, and z grows as it tilts up.
   be<int32_t> gravity_long_avg[3];
   be<X_TILT_STATUS_FLAGS> flags;
-  be<uint32_t> unknown_30[8];
+  // The floor the title last remembered, as the sensor saw it then, and the
+  // camera's height above it in millimeters - 0 without a floor.
+  be<float> floor_normal[3];
+  be<float> camera_height;
+  be<uint32_t> unknown_40;
+  // The accelerometer when the floor was remembered.
+  be<int32_t> floor_accel[3];
 };
 static_assert_size(X_NUI_TILT_STATUS, 0x50);
 
