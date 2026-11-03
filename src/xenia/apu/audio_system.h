@@ -10,6 +10,7 @@
 #ifndef XENIA_APU_AUDIO_SYSTEM_H_
 #define XENIA_APU_AUDIO_SYSTEM_H_
 
+#include <array>
 #include <atomic>
 #include <mutex>
 
@@ -81,6 +82,11 @@ class AudioSystem {
   };
   bool GetClientPerformance(size_t index, ClientPerformance* out_perf);
 
+  // The sum of what the clients last submitted, as guest (big-endian) floats
+  // in the submission layout: what the console is playing, for titles that
+  // cancel it from microphone input (XAudioCaptureRenderDriverFrame).
+  void CaptureLastFrame(uint8_t* out);
+
   // Creates an independent, non-registered driver instance.
   virtual AudioDriver* CreateDriver(xe::threading::Semaphore* semaphore,
                                     uint32_t frequency, uint32_t channels,
@@ -132,6 +138,9 @@ class AudioSystem {
     std::atomic<uint32_t> frames_dropped{0};
     // Held by worker during Execute; UnregisterClient waits on it.
     std::mutex callback_mutex;
+    // The frame submitted last, as the guest wrote it.
+    std::array<uint8_t, sizeof(float) * 6 * 256> last_frame = {};
+    bool has_last_frame = false;
   };
   ClientSlot clients_[kMaximumClientCount];
   // Guarded by clients_mutex_.
