@@ -56,7 +56,7 @@ Updated 2026-12-22. Everything was checked on Linux with one Kinect for Xbox 360
 | Kinect Adventures! (4D5308ED) | Played on an earlier build. Replay on this code |
 | Dance Central 2 (373307D2) | Replay on this code |
 
-The songs in Dance Central 2 and 3 are locked with keys the console makes for them, which this code doesn't have, so they stop at a loading screen. The replays on this code ran to their end with no crash. dcwestra's [README](https://github.com/dcwestra/xenia-edge#kinect-for-xbox-360) lists the games he tested.
+The songs in Dance Central 2 and 3 need a [title keys file](../README.md#title-keys-file) that you supply; without it they stop at a loading screen. The replays on this code ran to their end with no crash. dcwestra's [README](https://github.com/dcwestra/xenia-edge#kinect-for-xbox-360) lists the games he tested.
 
 ### What a replay shows
 

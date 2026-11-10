@@ -90,6 +90,26 @@ Settings:
 - `log_kinect`: logs what games ask of the camera and the Kinect services. It also saves pictures of what the camera sees, as `kinect_*.raw` in the cache folder.
 - `avatar_asset_pack_path`: the system's avatar package (`FFFE07DF00000002` from a disc's `$SystemUpdate` folder), for avatar games whose disc has none.
 
+### Title keys file
+
+Some games hand the console a key, then decrypt their own data with a different key that the console's hypervisor makes from it. How the hypervisor does that isn't known, so Xenia can't. *Dance Central 2* works this way for its music. Without the right keys its menu music never decodes, and it stays on its loading screen.
+
+**This copy doesn't include these keys or say where to get them.** If you have them, list them in a title keys file and Xenia uses them when a game sets one. Whether you may obtain and use them depends on the law where you live.
+
+- **Where:** `keys/title_keys.toml` in your Xenia storage folder (on Linux, usually `~/.local/share/Xenia/keys/title_keys.toml`), or any file named by the `title_keys_path` option.
+- **Format:** TOML, with one `[[title_key]]` entry per key:
+
+  ```toml
+  [[title_key]]
+  set = "000102030405060708090A0B0C0D0E0F"  # the key the game hands the console
+  use = "F0E0D0C0B0A090807060504030201000"  # the key the console uses instead
+  ```
+
+  Each value is the key's 16 bytes as 32 hexadecimal digits, first byte first, with no spaces or `0x`. Upper and lower case both work. The values above are placeholders. *Dance Central 2* needs four entries.
+- **Finding a game's `set` values:** when a game sets a key the file doesn't list, the Xenia log shows the value, for example `XeKeysSetKey: the title set key 0xE0 to 000102…, which the title keys file doesn't list.`
+- **Checking the file:** the log says how many keys Xenia read from it, and names the line of any entry it couldn't use.
+- Xenia reads the file the first time a game sets a key, so restart Xenia after changing it.
+
 ### Limits
 
 - Linux only, and only the first Kinect for Xbox 360 (model 1414). The Xbox One Kinect is not supported.

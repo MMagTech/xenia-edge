@@ -9,14 +9,21 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
+#include <mutex>
 #include <random>
 #include <tuple>
+#include <vector>
 
+#include "xenia/base/cvar.h"
+#include "xenia/base/filesystem.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/platform.h"
 #include "xenia/cpu/xex_module.h"
+#include "xenia/emulator.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/util/shim_utils.h"
+#include "xenia/kernel/xboxkrnl/title_keys.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_crypt.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_private.h"
 
@@ -26,6 +33,13 @@
 #include "xenia/kernel/xboxkrnl/xecrypt_rsa.h"
 #include "xenia/kernel/xboxkrnl/xecrypt_sha.h"
 #include "xenia/vfs/virtual_file_system.h"
+
+DEFINE_path(title_keys_path, "",
+            "A title keys file you supply: pairs of a key a title hands the "
+            "console and the key the console uses in its place, which some "
+            "titles need to decrypt their own data. Xenia includes none. Empty "
+            "is keys/title_keys.toml in Xenia's storage folder.",
+            "Kernel");
 
 namespace xe {
 namespace kernel {
@@ -726,9 +740,90 @@ static const uint8_t xe_console_obfuscation_key[16] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 
+// Title keys, which a title hands the hypervisor (XeKeysSetKey) to use
+// without keeping them.
+static uint8_t title_keys[TITLE_KEYS_LIMIT - TITLE_KEYS_BASE][16];
+static bool title_keys_set[TITLE_KEYS_LIMIT - TITLE_KEYS_BASE];
+
+// The hypervisor doesn't use a title key as handed over: it derives the key it
+// uses from it, in a way that isn't known. Harmonix titles' song audio depends
+// on it. Xenia carries no such keys; a user who has them lists them in a title
+// keys file (see title_keys.h), read when a title first sets one.
+static std::once_flag title_keys_file_read;
+static std::filesystem::path title_keys_file;
+static std::vector<TitleKeyPair> title_keys_listed;
+static std::mutex title_keys_unlisted_mutex;
+static std::vector<TitleKey> title_keys_unlisted;
+
+static void ReadTitleKeysFile() {
+  title_keys_file = cvars::title_keys_path.empty()
+                        ? kernel_state()->emulator()->storage_root() / "keys" /
+                              "title_keys.toml"
+                        : cvars::title_keys_path;
+  const std::string shown = xe::strip_pii(xe::path_to_utf8(title_keys_file));
+  std::error_code error;
+  if (!std::filesystem::exists(title_keys_file, error)) {
+    XELOGW(
+        "XeKeysSetKey: the title uses title keys, and there's no title keys "
+        "file at {}. A title that needs one, such as a Harmonix title for its "
+        "songs, can't decode what it decrypts (see Title keys file in the "
+        "README).",
+        shown);
+    return;
+  }
+  std::vector<std::string> problems;
+  title_keys_listed = LoadTitleKeys(title_keys_file, &problems);
+  for (const std::string& problem : problems) {
+    XELOGW("Title keys file {}: {}", shown, problem);
+  }
+  XELOGI("Title keys file {}: {} keys", shown, title_keys_listed.size());
+}
+
+dword_result_t XeKeysSetKey_entry(word_t key_num, lpvoid_t key_buffer,
+                                  dword_t key_size) {
+  if (key_num < TITLE_KEYS_BASE || key_num >= TITLE_KEYS_LIMIT) {
+    XELOGW("XeKeysSetKey: key 0x{:X} isn't a title key", uint32_t(key_num));
+    return X_STATUS_ACCESS_DENIED;
+  }
+  if (!key_buffer || key_size != 16) {
+    return X_STATUS_INVALID_PARAMETER;
+  }
+  std::call_once(title_keys_file_read, ReadTitleKeysFile);
+  TitleKey key;
+  std::memcpy(key.data(), key_buffer.as<const uint8_t*>(), key.size());
+  const TitleKey* use = &key;
+  for (const TitleKeyPair& pair : title_keys_listed) {
+    if (pair.set == key) {
+      use = &pair.use;
+      break;
+    }
+  }
+  if (use == &key) {
+    std::lock_guard<std::mutex> lock(title_keys_unlisted_mutex);
+    if (std::find(title_keys_unlisted.begin(), title_keys_unlisted.end(),
+                  key) == title_keys_unlisted.end()) {
+      title_keys_unlisted.push_back(key);
+      XELOGW(
+          "XeKeysSetKey: the title set key 0x{:X} to {}, which the title keys "
+          "file doesn't list. It's used as given, so what the title decrypts "
+          "with it won't come out right.",
+          uint32_t(key_num), FormatTitleKey(key));
+    }
+  }
+  const uint32_t slot = key_num - TITLE_KEYS_BASE;
+  std::memcpy(title_keys[slot], use->data(), sizeof(title_keys[slot]));
+  title_keys_set[slot] = true;
+  return X_STATUS_SUCCESS;
+}
+DECLARE_XBOXKRNL_EXPORT1(XeKeysSetKey, kNone, kImplemented);
+
 // The keys the key numbered calls (XeKeysHmacSha, XeKeysAesCbc) can use, or
 // nullptr for one we don't have.
 static const uint8_t* GetKeysKey(uint32_t key_num) {
+  if (key_num >= TITLE_KEYS_BASE && key_num < TITLE_KEYS_LIMIT) {
+    const uint32_t slot = key_num - TITLE_KEYS_BASE;
+    return title_keys_set[slot] ? title_keys[slot] : nullptr;
+  }
   switch (key_num) {
     case CONSOLE_OBFUSCATION_KEY:
       return xe_console_obfuscation_key;
