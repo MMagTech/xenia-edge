@@ -13,7 +13,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -28,6 +30,13 @@ DEFINE_bool(kinect_mirror, false,
             "Flip the Kinect's depth and color left to right. Titles' trackers "
             "take the sensor's own orientation: flipped, a left arm reads as a "
             "right one.",
+            "Kernel");
+
+DEFINE_path(kinect_timing_log, "",
+            "For measuring the Kinect's delay: write when each frame passes "
+            "each stage on its way to a title to this CSV file - from the "
+            "sensor (depth and color), the title's frame buffers queued and "
+            "filled, the skeletons it tracks.",
             "Kernel");
 
 DEFINE_path(kinect_playback_path, "",
@@ -45,6 +54,37 @@ struct KinectRecordingFrame {
   uint32_t time_ms;  // Since the recording started.
   uint32_t size;
 };
+
+void LogKinectTiming(const char* event, double value) {
+  if (cvars::kinect_timing_log.empty()) {
+    return;
+  }
+  static std::mutex mutex;
+  static FILE* file = nullptr;
+  static bool failed = false;
+  static std::chrono::steady_clock::time_point start;
+  const auto now = std::chrono::steady_clock::now();
+  std::lock_guard<std::mutex> lock(mutex);
+  if (!file) {
+    if (failed) {
+      return;
+    }
+    file = xe::filesystem::OpenFile(cvars::kinect_timing_log, "w");
+    if (!file) {
+      failed = true;
+      XELOGW("Kinect: can't write the timing log {}",
+             xe::strip_pii(xe::path_to_utf8(cvars::kinect_timing_log)));
+      return;
+    }
+    // A line at a time, so quitting loses none.
+    std::setvbuf(file, nullptr, _IOLBF, 1 << 16);
+    std::fputs("ms,event,value\n", file);
+    start = now;
+  }
+  std::fprintf(file, "%.2f,%s,%g\n",
+               std::chrono::duration<double, std::milli>(now - start).count(),
+               event, value);
+}
 
 KinectRecorder::KinectRecorder(const std::filesystem::path& path) {
   file_ = xe::filesystem::OpenFile(path, "wb");
