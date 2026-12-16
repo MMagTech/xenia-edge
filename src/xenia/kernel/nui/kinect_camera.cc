@@ -14,6 +14,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
@@ -851,10 +852,25 @@ class KinectCameraLinux : public KinectCamera {
 };
 
 // The motor device: the tilt motor, its accelerometer and the LED.
+//
+// Titles ask for the motor's state many times a frame (4D5308C9: its main
+// thread twice and its NUI thread twice, through NuiCameraElevationGetAngle
+// and XamNuiCameraTiltGetStatus), and each read is a USB control transfer of
+// about 5 ms. So a host thread keeps the state fresh and GetState returns the
+// latest without waiting on USB. Idea from Kixenia by Davi Carlos
+// (https://github.com/davicarlos/kixenia, commit c14c08987).
 class KinectMotorLinux : public KinectMotor {
  public:
   ~KinectMotorLinux() override {
     EndSignals::Remove(end_signals_);
+    {
+      std::lock_guard<std::mutex> lock(poll_mutex_);
+      stop_polling_ = true;
+    }
+    poll_wake_.notify_all();
+    if (poll_thread_.joinable()) {
+      poll_thread_.join();
+    }
     if (handle_) {
       usb_.libusb_close(handle_);
     }
@@ -880,6 +896,9 @@ class KinectMotorLinux : public KinectMotor {
           kVendorMicrosoft, kProductKinectMotor);
       return false;
     }
+    // A first state before any title asks, then the poller.
+    PollOnce();
+    poll_thread_ = std::thread([this] { PollLoop(); });
     end_signals_ = EndSignals::Add([this] { SetLed(Led::kOff); });
     return true;
   }
@@ -894,34 +913,81 @@ class KinectMotorLinux : public KinectMotor {
     degrees = std::clamp(degrees, -kMaxTiltDegrees, kMaxTiltDegrees);
     std::lock_guard<std::mutex> lock(mutex_);
     // In half degrees, relative to gravity.
-    return usb_.libusb_control_transfer(handle_, 0x40, 0x31,
-                                        uint16_t(int16_t(degrees * 2)), 0,
-                                        nullptr, 0, kControlTimeoutMs) >= 0;
+    const bool sent = usb_.libusb_control_transfer(
+                          handle_, 0x40, 0x31, uint16_t(int16_t(degrees * 2)),
+                          0, nullptr, 0, kControlTimeoutMs) >= 0;
+    // So the title sees the motor start moving without waiting a full period.
+    {
+      std::lock_guard<std::mutex> poll_lock(poll_mutex_);
+      poll_now_ = true;
+    }
+    poll_wake_.notify_all();
+    return sent;
   }
 
   bool GetState(State& state) override {
-    uint8_t reply[10];
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (usb_.libusb_control_transfer(handle_, 0xC0, 0x32, 0, 0, reply,
-                                     sizeof(reply),
-                                     kControlTimeoutMs) != sizeof(reply)) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!state_valid_) {
       return false;
     }
-    for (int i = 0; i < 3; ++i) {
-      state.accel[i] = int16_t(reply[2 + i * 2] << 8 | reply[3 + i * 2]);
-    }
-    state.tilt_half_degrees = int8_t(reply[8]);
-    state.status = TiltStatus(reply[9]);
+    state = state_;
     return true;
   }
 
  private:
+  // Often enough for a tilt's start and stop to show within a frame or two.
+  static constexpr auto kPollPeriod = std::chrono::milliseconds(20);
+
+  // Reads the state from the device into the cache.
+  void PollOnce() {
+    uint8_t reply[10];
+    bool read;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      read = usb_.libusb_control_transfer(handle_, 0xC0, 0x32, 0, 0, reply,
+                                          sizeof(reply),
+                                          kControlTimeoutMs) == sizeof(reply);
+    }
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    state_valid_ = read;
+    if (read) {
+      for (int i = 0; i < 3; ++i) {
+        state_.accel[i] = int16_t(reply[2 + i * 2] << 8 | reply[3 + i * 2]);
+      }
+      state_.tilt_half_degrees = int8_t(reply[8]);
+      state_.status = TiltStatus(reply[9]);
+    }
+  }
+
+  void PollLoop() {
+    std::unique_lock<std::mutex> lock(poll_mutex_);
+    while (!stop_polling_) {
+      lock.unlock();
+      PollOnce();
+      lock.lock();
+      poll_wake_.wait_for(lock, kPollPeriod,
+                          [this] { return stop_polling_ || poll_now_; });
+      poll_now_ = false;
+    }
+  }
+
   Libusb usb_;
   libusb_context* context_ = nullptr;
   libusb_device_handle* handle_ = nullptr;
+  // Held for every USB request to the device.
   std::mutex mutex_;
   // With EndSignals.
   int end_signals_ = 0;
+  // The latest state read.
+  std::mutex state_mutex_;
+  State state_ = {};
+  bool state_valid_ = false;
+  // The poller.
+  std::thread poll_thread_;
+  std::mutex poll_mutex_;
+  std::condition_variable poll_wake_;
+  bool stop_polling_ = false;
+  bool poll_now_ = false;
 };
 
 }  // namespace
