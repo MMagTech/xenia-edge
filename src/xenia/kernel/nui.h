@@ -60,11 +60,11 @@ class NUIController {
 
 // X_NUI_TILT_STATUS::motor_state, as xam 17559 sets it: 0x1 or 0x2 while the
 // motor moves (found by Davi Carlos for Kixenia,
-// https://github.com/davicarlos/kixenia). xam also sets 0x10 when a motor
-// event has made it forget the floor; what makes that event on a model 1414
-// isn't known, and taking every finished move for one leaves Kinect Sports
-// (4D5308C9) without a floor, so it isn't set.
+// https://github.com/davicarlos/kixenia), and 0x10 while xam has forgotten
+// the floor: from when it starts the sensor until a title remembers a floor
+// with reset.
 constexpr uint32_t kNuiTiltMoving = 0x1;
+constexpr uint32_t kNuiTiltFloorForgotten = 0x10;
 
 struct X_NUI_TILT_STATUS {
   be<uint32_t> buffer_size;

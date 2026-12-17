@@ -18,6 +18,7 @@
 #include "xenia/kernel/nui/nui_hud.h"
 #include "xenia/kernel/nui/nui_identity.h"
 #include "xenia/kernel/xam/xam_content_device.h"
+#include "xenia/kernel/xam/xam_private.h"
 #include "xenia/kernel/xenumerator.h"
 
 DECLARE_bool(allow_nui_initialization);
@@ -436,6 +437,10 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
         kernel_state_->nui()->SetNUIVersion(uint64_t(args->xam_version), 0);
         kernel_state_->nui()->SetNUIVersion(uint64_t(args->xtl_version), 1);
         kernel_state_->nui()->SetInitFlags(uint32_t(args->flags));
+        // A title's NUI runtime sends this as it starts, before it streams or
+        // reads the tilt; it's when the emulated sensor is started for the
+        // title, which is when xam forgets the floor.
+        NuiForgetFloor();
         if ((args->flags & 0x80000000) == 0) {
           XELOGD("Todo: write data to two pointers");
           result = X_E_SUCCESS;

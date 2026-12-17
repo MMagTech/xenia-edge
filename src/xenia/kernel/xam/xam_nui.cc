@@ -8,6 +8,7 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -193,6 +194,15 @@ struct NuiFloor {
 };
 NuiFloor nui_floor;
 
+// Whether xam has forgotten the floor, which the tilt status shows as
+// kNuiTiltFloorForgotten. xam 17559 sets it when it starts the sensor, so
+// every title starts without a floor, and clears it only when a title
+// remembers a floor with reset. Its kernel's motor status also sets it on a
+// motor event (bit 2 of its flags); what raises that on a model 1414 isn't
+// known, and taking every finished move for it left Kinect Sports (4D5308C9)
+// without a floor, so that half isn't done here.
+std::atomic<bool> floor_forgotten{false};
+
 nui::KinectMotor* GetTiltMotor() {
   return cvars::kinect_tilt ? kernel_state()->kinect_motor() : nullptr;
 }
@@ -211,9 +221,13 @@ X_HRESULT GetTiltStatus(X_NUI_TILT_STATUS& status) {
     status.filtered[i] = state.filtered[i];
     status.gravity[i] = state.gravity[i];
   }
-  status.motor_state = state.status == nui::KinectMotor::TiltStatus::kMoving
-                           ? kNuiTiltMoving
-                           : 0;
+  uint32_t motor_state = state.status == nui::KinectMotor::TiltStatus::kMoving
+                             ? kNuiTiltMoving
+                             : 0;
+  if (floor_forgotten.load()) {
+    motor_state |= kNuiTiltFloorForgotten;
+  }
+  status.motor_state = motor_state;
   std::lock_guard<std::mutex> lock(nui_floor.mutex);
   for (int i = 0; i < 3; ++i) {
     status.floor_normal[i] = nui_floor.plane[i];
@@ -230,6 +244,14 @@ int32_t TiltDegreesFromGravity(const X_NUI_TILT_STATUS& status) {
                              180.0 / 3.14159265358979));
 }
 }  // namespace
+
+void NuiForgetFloor() {
+  if (!floor_forgotten.exchange(true)) {
+    XELOGI(
+        "Kinect: a title started its Kinect runtime, so the floor is forgotten "
+        "until it remembers one");
+  }
+}
 
 dword_result_t XamNuiCameraTiltGetStatus_entry(
     pointer_t<X_NUI_TILT_STATUS> status_ptr) {
@@ -301,8 +323,10 @@ DECLARE_XAM_EXPORT1(XamNuiCameraElevationStopMovement, kNone, kImplemented);
 
 // The floor plane of a NUI skeleton frame, by value: its normal, and the
 // camera's distance from it in millimeters (0 for no floor). Kept with
-// gravity's direction of the moment. reset would clear the floor's invalid
-// mark (0x10 in the motor state, beside kNuiTiltMoving), which isn't set.
+// gravity's direction of the moment. With reset, the floor is no longer
+// forgotten: titles measure it after seeing kNuiTiltFloorForgotten, then
+// remember it with reset. As in xam, nothing changes if the motor can't be
+// read.
 dword_result_t XamNuiCameraRememberFloor_entry(qword_t normal_xy,
                                                qword_t normal_z_distance,
                                                dword_t reset) {
@@ -337,6 +361,9 @@ dword_result_t XamNuiCameraRememberFloor_entry(qword_t normal_xy,
   }
   std::memcpy(nui_floor.plane, plane, sizeof(plane));
   std::memcpy(nui_floor.gravity, gravity, sizeof(gravity));
+  if (uint32_t(reset) != 0 && floor_forgotten.exchange(false)) {
+    XELOGI("XamNuiCameraRememberFloor: the title found the floor again");
+  }
   return X_E_SUCCESS;
 }
 DECLARE_XAM_EXPORT1(XamNuiCameraRememberFloor, kNone, kImplemented);

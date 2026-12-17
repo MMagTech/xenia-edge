@@ -44,6 +44,11 @@ X_HRESULT LoadXuiStringTable(XModule& module, std::string_view section,
 // The string at |index| in a table LoadXuiStringTable loaded, or 0.
 uint32_t LookupXuiStringTable(uint32_t table, uint32_t index);
 
+// Has xam forget the floor, as it does when it starts the Kinect sensor:
+// titles see kNuiTiltFloorForgotten in the tilt status until they remember
+// one with reset.
+void NuiForgetFloor();
+
 // Registration functions, one per file.
 #define XE_MODULE_EXPORT_GROUP(m, n)                                  \
   void Register##n##Exports(xe::cpu::ExportResolver* export_resolver, \
