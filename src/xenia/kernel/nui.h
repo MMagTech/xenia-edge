@@ -58,29 +58,32 @@ class NUIController {
   uint64_t nui_versions_[2] = {};
 };
 
-enum X_TILT_STATUS_FLAGS : uint32_t {
-  // 0x1 and 0x2 moving
-  TILT_STATUS_UNK1 = 0x1,
-  TILT_STATUS_UNK2 = 0x2,
-  TILT_STATUS_STALLED = 0x4,
-  TILT_STATUS_ERROR = 0x8,
-};
+// X_NUI_TILT_STATUS::motor_state, as xam 17559 sets it: 0x1 or 0x2 while the
+// motor moves (found by Davi Carlos for Kixenia,
+// https://github.com/davicarlos/kixenia). xam also sets 0x10 when a motor
+// event has made it forget the floor; what makes that event on a model 1414
+// isn't known, and taking every finished move for one leaves Kinect Sports
+// (4D5308C9) without a floor, so it isn't set.
+constexpr uint32_t kNuiTiltMoving = 0x1;
 
 struct X_NUI_TILT_STATUS {
   be<uint32_t> buffer_size;
   be<uint32_t> signature;  // 'XtSs'
-  be<uint32_t> unknown_08[6];
-  // Gravity direction: the accelerometer's x, y and z, in its counts (about
-  // 819 a g). y is up with the sensor level, and z grows as it tilts up.
-  be<int32_t> gravity_long_avg[3];
-  be<X_TILT_STATUS_FLAGS> flags;
-  // The floor the title last remembered, as the sensor saw it then, and the
-  // camera's height above it in millimeters - 0 without a floor.
+  // The accelerometer's x, y and z, in its counts (about 819 a g): the latest
+  // read, and its means over the last 30 and 60 reads, the last being
+  // gravity's direction. y is up with the sensor level, and z grows as it
+  // tilts up.
+  be<int32_t> accelerometer[3];
+  be<int32_t> filtered[3];
+  be<int32_t> gravity[3];
+  be<uint32_t> motor_state;
+  // The floor plane the title last remembered: its normal, and the camera's
+  // distance from it in millimeters.
   be<float> floor_normal[3];
-  be<float> camera_height;
+  be<float> floor_distance;
   be<uint32_t> unknown_40;
-  // The accelerometer when the floor was remembered.
-  be<int32_t> floor_accel[3];
+  // Gravity's direction when the floor was remembered, scaled to 1 g.
+  be<int32_t> floor_gravity[3];
 };
 static_assert_size(X_NUI_TILT_STATUS, 0x50);
 

@@ -251,6 +251,11 @@ class SimulatedTilt {
     move_start_ = std::chrono::steady_clock::now();
   }
 
+  void Stop() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    from_degrees_ = to_degrees_ = CurrentDegrees();
+  }
+
   // The angle now, and whether it's still on its way.
   float Degrees(bool* moving = nullptr) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -292,6 +297,11 @@ class KinectMotorSimulated : public KinectMotor {
     return true;
   }
 
+  bool StopTilt() override {
+    SimulatedTilt::Get().Stop();
+    return true;
+  }
+
   bool GetState(State& state) override {
     bool moving;
     const float degrees = SimulatedTilt::Get().Degrees(&moving);
@@ -299,6 +309,10 @@ class KinectMotorSimulated : public KinectMotor {
     state.accel[0] = 0;
     state.accel[1] = int16_t(std::lround(kCountsPerG * std::cos(radians)));
     state.accel[2] = int16_t(std::lround(kCountsPerG * std::sin(radians)));
+    // A simulated accelerometer doesn't shake, so its means are the same.
+    for (int i = 0; i < 3; ++i) {
+      state.filtered[i] = state.gravity[i] = state.accel[i];
+    }
     state.tilt_half_degrees = int8_t(std::lround(degrees * 2.0f));
     state.status = moving ? TiltStatus::kMoving : TiltStatus::kStopped;
     return true;
@@ -858,7 +872,8 @@ class KinectCameraLinux : public KinectCamera {
 // and XamNuiCameraTiltGetStatus), and each read is a USB control transfer of
 // about 5 ms. So a host thread keeps the state fresh and GetState returns the
 // latest without waiting on USB. Idea from Kixenia by Davi Carlos
-// (https://github.com/davicarlos/kixenia, commit c14c08987).
+// (https://github.com/davicarlos/kixenia, commit c14c08987). It reads as often
+// as the console's kernel does, and keeps the same means (KinectMotor::State).
 class KinectMotorLinux : public KinectMotor {
  public:
   ~KinectMotorLinux() override {
@@ -925,6 +940,23 @@ class KinectMotorLinux : public KinectMotor {
     return sent;
   }
 
+  bool StopTilt() override {
+    bool sent;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      // The console kernel's stop for this motor (0x30), as found by Davi
+      // Carlos for Kixenia (src/xenia/kernel/util/kinect_detroit.h).
+      sent = usb_.libusb_control_transfer(handle_, 0x40, 0x30, 0, 0, nullptr, 0,
+                                          kControlTimeoutMs) >= 0;
+    }
+    {
+      std::lock_guard<std::mutex> poll_lock(poll_mutex_);
+      poll_now_ = true;
+    }
+    poll_wake_.notify_all();
+    return sent;
+  }
+
   bool GetState(State& state) override {
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (!state_valid_) {
@@ -935,8 +967,21 @@ class KinectMotorLinux : public KinectMotor {
   }
 
  private:
-  // Often enough for a tilt's start and stop to show within a frame or two.
-  static constexpr auto kPollPeriod = std::chrono::milliseconds(20);
+  // As often as the console's kernel reads it.
+  static constexpr auto kPollPeriod = std::chrono::milliseconds(15);
+
+  // The mean of the last count reads of each axis.
+  void Mean(int count, int16_t out[3]) const {
+    const int n = std::min(count, reads_);
+    for (int i = 0; i < 3; ++i) {
+      int32_t sum = 0;
+      for (int k = 0; k < n; ++k) {
+        sum +=
+            history_[(next_read_ + kGravityReads - 1 - k) % kGravityReads][i];
+      }
+      out[i] = n ? int16_t(sum / n) : 0;
+    }
+  }
 
   // Reads the state from the device into the cache.
   void PollOnce() {
@@ -953,7 +998,12 @@ class KinectMotorLinux : public KinectMotor {
     if (read) {
       for (int i = 0; i < 3; ++i) {
         state_.accel[i] = int16_t(reply[2 + i * 2] << 8 | reply[3 + i * 2]);
+        history_[next_read_][i] = state_.accel[i];
       }
+      next_read_ = (next_read_ + 1) % kGravityReads;
+      reads_ = std::min(reads_ + 1, kGravityReads);
+      Mean(kFilteredReads, state_.filtered);
+      Mean(kGravityReads, state_.gravity);
       state_.tilt_half_degrees = int8_t(reply[8]);
       state_.status = TiltStatus(reply[9]);
     }
@@ -982,6 +1032,10 @@ class KinectMotorLinux : public KinectMotor {
   std::mutex state_mutex_;
   State state_ = {};
   bool state_valid_ = false;
+  // The last kGravityReads accelerometer reads, a ring.
+  int16_t history_[kGravityReads][3] = {};
+  int next_read_ = 0;
+  int reads_ = 0;
   // The poller.
   std::thread poll_thread_;
   std::mutex poll_mutex_;

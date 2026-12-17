@@ -118,10 +118,21 @@ class KinectMotor {
     kAtLimit = 1,
     kMoving = 4,
   };
+  // The console's kernel reads the motor every 15 ms and keeps the
+  // accelerometer's mean over the last 30 and the last 60 reads, which xam
+  // hands titles beside the latest read (kernel 17559 0x80156454 and
+  // 0x801578F0, as found by Davi Carlos for Kixenia,
+  // https://github.com/davicarlos/kixenia, docs/kixenia/kinect/
+  // windows-runtime-1.8.md, section 9.5).
+  static constexpr int kFilteredReads = 30;
+  static constexpr int kGravityReads = 60;
   struct State {
     // x, y and z: with the sensor level, y is about kCountsPerG and z grows as
-    // it tilts up.
+    // it tilts up. The latest read, and the means of the last kFilteredReads
+    // and kGravityReads.
     int16_t accel[3];
+    int16_t filtered[3];
+    int16_t gravity[3];
     int8_t tilt_half_degrees;
     TiltStatus status;
   };
@@ -139,6 +150,8 @@ class KinectMotor {
   virtual bool SetLed(Led led) = 0;
   // Starts tilting to the angle, clamped to kMaxTiltDegrees either way.
   virtual bool SetTilt(int degrees) = 0;
+  // Stops the motor where it is.
+  virtual bool StopTilt() = 0;
   virtual bool GetState(State& state) = 0;
 };
 

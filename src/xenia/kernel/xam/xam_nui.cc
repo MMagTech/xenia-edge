@@ -7,8 +7,9 @@
  ******************************************************************************
  */
 
-#include <chrono>
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <mutex>
 
@@ -178,24 +179,19 @@ DECLARE_XAM_EXPORT1(XamNuiCameraTiltSetCallback, kNone, kStub);
 // players: when it doesn't know where the floor is, it sweeps the sensor from
 // low to high to find it, then aims from the camera's height above it. The
 // motor tilts to angles relative to gravity, measured by its accelerometer.
-// X_NUI_TILT_STATUS::flags. 0x2 is a move something else made, 0x8 a fault
-// and 0x10 a request to search for the floor again, none of which is set.
-constexpr uint32_t kNuiTiltMoving = TILT_STATUS_UNK1;
-constexpr uint32_t kNuiTiltAtLimit = TILT_STATUS_STALLED;
-
+// What xam 17559 hands back, and when it forgets the floor, follow Davi
+// Carlos's reading of it for Kixenia (https://github.com/davicarlos/kixenia,
+// src/xenia/kernel/xam/xam_nui.cc).
 namespace {
-struct NuiTiltState {
+constexpr uint32_t kTiltStatusSignature = make_fourcc("XtSs");
+
+// The floor the title remembered last, and gravity's direction then.
+struct NuiFloor {
   std::mutex mutex;
-  // A move just asked for counts as under way for a moment, before the motor
-  // reports it.
-  std::chrono::steady_clock::time_point tilt_requested;
-  bool floor_known = false;
-  float floor_normal[3] = {};
-  float camera_height = 0.0f;
-  int32_t floor_accel[3] = {};
+  float plane[4] = {};
+  float gravity[3] = {};
 };
-NuiTiltState nui_tilt_state;
-constexpr auto kNuiTiltStartTime = std::chrono::milliseconds(300);
+NuiFloor nui_floor;
 
 nui::KinectMotor* GetTiltMotor() {
   return cvars::kinect_tilt ? kernel_state()->kinect_motor() : nullptr;
@@ -207,64 +203,76 @@ X_HRESULT GetTiltStatus(X_NUI_TILT_STATUS& status) {
   if (!motor || !motor->GetState(state)) {
     return X_E_DEVICE_NOT_CONNECTED;
   }
-  std::lock_guard<std::mutex> lock(nui_tilt_state.mutex);
-  std::memset(&status.unknown_08, 0,
-              sizeof(status) - offsetof(X_NUI_TILT_STATUS, unknown_08));
+  std::memset(&status, 0, sizeof(status));
+  status.buffer_size = sizeof(status);
+  status.signature = kTiltStatusSignature;
   for (int i = 0; i < 3; ++i) {
-    status.gravity_long_avg[i] = state.accel[i];
+    status.accelerometer[i] = state.accel[i];
+    status.filtered[i] = state.filtered[i];
+    status.gravity[i] = state.gravity[i];
   }
-  uint32_t flags = 0;
-  if (state.status == nui::KinectMotor::TiltStatus::kMoving ||
-      std::chrono::steady_clock::now() - nui_tilt_state.tilt_requested <
-          kNuiTiltStartTime) {
-    flags |= kNuiTiltMoving;
-  } else if (state.status == nui::KinectMotor::TiltStatus::kAtLimit) {
-    flags |= kNuiTiltAtLimit;
+  status.motor_state = state.status == nui::KinectMotor::TiltStatus::kMoving
+                           ? kNuiTiltMoving
+                           : 0;
+  std::lock_guard<std::mutex> lock(nui_floor.mutex);
+  for (int i = 0; i < 3; ++i) {
+    status.floor_normal[i] = nui_floor.plane[i];
+    status.floor_gravity[i] = int32_t(
+        std::lround(nui_floor.gravity[i] * nui::KinectMotor::kCountsPerG));
   }
-  if (nui_tilt_state.floor_known) {
-    for (int i = 0; i < 3; ++i) {
-      status.floor_normal[i] = nui_tilt_state.floor_normal[i];
-      status.floor_accel[i] = nui_tilt_state.floor_accel[i];
-    }
-    status.camera_height = nui_tilt_state.camera_height;
-  }
-  status.flags = X_TILT_STATUS_FLAGS(flags);
+  status.floor_distance = nui_floor.plane[3];
   return X_E_SUCCESS;
 }
 
-int32_t TiltDegreesFromAccel(const int32_t accel[3]) {
-  return int32_t(std::lround(std::atan2(double(accel[2]), double(accel[1])) *
+int32_t TiltDegreesFromGravity(const X_NUI_TILT_STATUS& status) {
+  return int32_t(std::lround(std::atan2(double(int32_t(status.gravity[2])),
+                                        double(int32_t(status.gravity[1]))) *
                              180.0 / 3.14159265358979));
 }
 }  // namespace
 
 dword_result_t XamNuiCameraTiltGetStatus_entry(
     pointer_t<X_NUI_TILT_STATUS> status_ptr) {
-  if (!status_ptr || status_ptr->buffer_size < sizeof(X_NUI_TILT_STATUS)) {
+  if (!status_ptr) {
     return X_E_INVALIDARG;
   }
-  return GetTiltStatus(*status_ptr);
+  X_NUI_TILT_STATUS status;
+  const X_HRESULT result = GetTiltStatus(status);
+  if (XFAILED(result)) {
+    return result;
+  }
+  // As much as the title has room for, with the header; or, in the older
+  // form without one, the 40 bytes from the accelerometer to the motor state
+  // at the start of its buffer.
+  if (status_ptr->signature == kTiltStatusSignature) {
+    const uint32_t size =
+        std::min<uint32_t>(status_ptr->buffer_size, sizeof(X_NUI_TILT_STATUS));
+    status.buffer_size = size;
+    std::memcpy(static_cast<X_NUI_TILT_STATUS*>(status_ptr), &status, size);
+  } else {
+    constexpr size_t kOldFormatSize = 40;
+    std::memcpy(static_cast<X_NUI_TILT_STATUS*>(status_ptr),
+                reinterpret_cast<const uint8_t*>(&status) +
+                    offsetof(X_NUI_TILT_STATUS, accelerometer),
+                kOldFormatSize);
+  }
+  return X_E_SUCCESS;
 }
 DECLARE_XAM_EXPORT2(XamNuiCameraTiltGetStatus, kNone, kImplemented,
                     kHighFrequency);
 
-// The second output is a status word of its own, not the tilt status block's
-// flags: with 0x1 a title gives up tilting for the frame, and with 0x2 its
-// engagement takes the sensor as needing attention and drops tracked
-// players. Nothing calls for either.
+// The second output is the motor state's moving bits.
 dword_result_t XamNuiCameraElevationGetAngle_entry(lpdword_t angle_ptr,
                                                    lpdword_t status_ptr) {
-  X_NUI_TILT_STATUS status = {};
+  if (!angle_ptr) {
+    return X_E_INVALIDARG;
+  }
+  X_NUI_TILT_STATUS status;
   const X_HRESULT result = GetTiltStatus(status);
   if (XSUCCEEDED(result)) {
-    const int32_t accel[3] = {status.gravity_long_avg[0],
-                              status.gravity_long_avg[1],
-                              status.gravity_long_avg[2]};
-    if (angle_ptr) {
-      *angle_ptr = uint32_t(TiltDegreesFromAccel(accel));
-    }
+    *angle_ptr = uint32_t(TiltDegreesFromGravity(status));
     if (status_ptr) {
-      *status_ptr = 0;
+      *status_ptr = status.motor_state & 3;
     }
   }
   return result;
@@ -277,68 +285,58 @@ dword_result_t XamNuiCameraElevationSetAngle_entry(int_t degrees) {
     return X_E_DEVICE_NOT_CONNECTED;
   }
   XELOGI("XamNuiCameraElevationSetAngle({})", int32_t(degrees));
-  {
-    std::lock_guard<std::mutex> lock(nui_tilt_state.mutex);
-    nui_tilt_state.tilt_requested = std::chrono::steady_clock::now();
-  }
   return motor->SetTilt(degrees) ? X_E_SUCCESS : X_E_FAIL;
 }
 DECLARE_XAM_EXPORT1(XamNuiCameraElevationSetAngle, kNone, kImplemented);
 
 dword_result_t XamNuiCameraElevationStopMovement_entry() {
-  // The motor has no stop, so it's sent to where it is.
-  X_NUI_TILT_STATUS status = {};
-  if (XFAILED(GetTiltStatus(status))) {
+  nui::KinectMotor* motor = GetTiltMotor();
+  if (!motor) {
     return X_E_DEVICE_NOT_CONNECTED;
   }
-  if (!(status.flags & kNuiTiltMoving)) {
-    return X_E_SUCCESS;
-  }
-  const int32_t accel[3] = {status.gravity_long_avg[0],
-                            status.gravity_long_avg[1],
-                            status.gravity_long_avg[2]};
-  return XamNuiCameraElevationSetAngle_entry(TiltDegreesFromAccel(accel));
+  motor->StopTilt();
+  return X_E_SUCCESS;
 }
 DECLARE_XAM_EXPORT1(XamNuiCameraElevationStopMovement, kNone, kImplemented);
 
+// The floor plane of a NUI skeleton frame, by value: its normal, and the
+// camera's distance from it in millimeters (0 for no floor). Kept with
+// gravity's direction of the moment. reset would clear the floor's invalid
+// mark (0x10 in the motor state, beside kNuiTiltMoving), which isn't set.
 dword_result_t XamNuiCameraRememberFloor_entry(qword_t normal_xy,
                                                qword_t normal_z_distance,
-                                               dword_t unknown) {
-  // The floor plane of a NUI skeleton frame: its normal, and the camera's
-  // distance from it in millimeters.
+                                               dword_t reset) {
   auto as_float = [](uint32_t bits) {
     float value;
     std::memcpy(&value, &bits, sizeof(value));
     return value;
   };
-  const float normal[3] = {as_float(uint32_t(normal_xy >> 32)),
-                           as_float(uint32_t(normal_xy)),
-                           as_float(uint32_t(normal_z_distance >> 32))};
-  const float distance = as_float(uint32_t(normal_z_distance));
-
-  const float length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] +
-                                 normal[2] * normal[2]);
-  if (!(distance > 0.0f && distance < 10000.0f) ||
-      std::abs(length - 1.0f) > 0.1f) {
-    return X_E_INVALIDARG;
-  }
-  X_NUI_TILT_STATUS status = {};
+  const float plane[4] = {as_float(uint32_t(normal_xy >> 32)),
+                          as_float(uint32_t(normal_xy)),
+                          as_float(uint32_t(normal_z_distance >> 32)),
+                          as_float(uint32_t(normal_z_distance))};
+  X_NUI_TILT_STATUS status;
   if (XFAILED(GetTiltStatus(status))) {
     return X_E_DEVICE_NOT_CONNECTED;
   }
-  std::lock_guard<std::mutex> lock(nui_tilt_state.mutex);
-  const float camera_height = distance;
-  if (!nui_tilt_state.floor_known ||
-      std::abs(nui_tilt_state.camera_height - camera_height) > 50.0f) {
+  float gravity[3] = {float(int32_t(status.gravity[0])),
+                      float(int32_t(status.gravity[1])),
+                      float(int32_t(status.gravity[2]))};
+  const float length =
+      std::sqrt(gravity[0] * gravity[0] + gravity[1] * gravity[1] +
+                gravity[2] * gravity[2]);
+  if (length > 0.0f) {
+    for (float& g : gravity) {
+      g /= length;
+    }
+  }
+  std::lock_guard<std::mutex> lock(nui_floor.mutex);
+  if (std::abs(nui_floor.plane[3] - plane[3]) > 50.0f) {
     XELOGI("XamNuiCameraRememberFloor: the camera is {:.0f} mm above the floor",
-           camera_height);
+           plane[3]);
   }
-  nui_tilt_state.floor_known = true;
-  for (int i = 0; i < 3; ++i) {
-    nui_tilt_state.floor_normal[i] = normal[i];
-    nui_tilt_state.floor_accel[i] = status.gravity_long_avg[i];
-  }
-  nui_tilt_state.camera_height = camera_height;
+  std::memcpy(nui_floor.plane, plane, sizeof(plane));
+  std::memcpy(nui_floor.gravity, gravity, sizeof(gravity));
   return X_E_SUCCESS;
 }
 DECLARE_XAM_EXPORT1(XamNuiCameraRememberFloor, kNone, kImplemented);
