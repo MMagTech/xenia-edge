@@ -13,6 +13,7 @@
 
 #include "xenia/apu/apu_flags.h"
 #include "xenia/apu/conversion.h"
+#include "xenia/apu/sdl/sdl_audio_open.h"
 #include "xenia/base/assert.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/profiling.h"
@@ -53,10 +54,6 @@ bool SDLAudioDriver::Initialize() {
   if (!xe::helper::sdl::SDLHelper::Prepare()) {
     return false;
   }
-  if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-    return false;
-  }
-  sdl_initialized_ = true;
 
   // SDL3 always converts between the stream spec and the device spec, so we
   // just request our native channel count and let SDL3 downmix/upmix to the
@@ -66,10 +63,17 @@ bool SDLAudioDriver::Initialize() {
   spec.channels = static_cast<int>(frame_channels_);
   spec.freq = static_cast<int>(frame_frequency_);
 
-  sdl_stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
-                                          &spec, SDLCallback, this);
+  // The stream is paused until it's resumed below, so SDL doesn't call back
+  // into this driver if the open is given up on.
+  sdl_stream_ = OpenAudioStream([spec, this]() {
+    SDL_AudioStream* stream = SDL_OpenAudioDeviceStream(
+        SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, SDLCallback, this);
+    if (!stream) {
+      XELOGE("SDL_OpenAudioDeviceStream() failed: {}", SDL_GetError());
+    }
+    return stream;
+  });
   if (!sdl_stream_) {
-    XELOGE("SDL_OpenAudioDeviceStream() failed: {}", SDL_GetError());
     return false;
   }
 
@@ -120,14 +124,8 @@ void SDLAudioDriver::SubmitFrame(float* frame) {
 
 void SDLAudioDriver::Shutdown() {
   if (sdl_stream_) {
-    // SDL_OpenAudioDeviceStream-created streams own the underlying logical
-    // device and close it on destroy.
-    SDL_DestroyAudioStream(sdl_stream_);
+    CloseAudioStream(sdl_stream_);
     sdl_stream_ = nullptr;
-  }
-  if (sdl_initialized_) {
-    SDL_QuitSubSystem(SDL_INIT_AUDIO);
-    sdl_initialized_ = false;
   }
   std::unique_lock<std::mutex> guard(frames_mutex_);
   while (!frames_unused_.empty()) {
