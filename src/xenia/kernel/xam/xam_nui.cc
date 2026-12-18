@@ -186,13 +186,39 @@ DECLARE_XAM_EXPORT1(XamNuiCameraTiltSetCallback, kNone, kStub);
 namespace {
 constexpr uint32_t kTiltStatusSignature = make_fourcc("XtSs");
 
-// The floor the title remembered last, and gravity's direction then.
+// The floor the title remembered last, and gravity's direction then: a unit
+// vector, with x the other way round, as xam keeps it.
 struct NuiFloor {
   std::mutex mutex;
   float plane[4] = {};
   float gravity[3] = {};
+  // The floor's angle less gravity's, in radians, as of the last status.
+  float angle_offset = 0.0f;
 };
 NuiFloor nui_floor;
+
+// A reading of the accelerometer as a unit vector, x the other way round (xam
+// 17559, 0x816FA478).
+void GravityDirection(const int16_t counts[3], double out[3]) {
+  out[0] = -double(counts[0]);
+  out[1] = double(counts[1]);
+  out[2] = double(counts[2]);
+  const double length =
+      std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]);
+  if (length > 0.0) {
+    for (int i = 0; i < 3; ++i) {
+      out[i] /= length;
+    }
+  }
+}
+
+// Back to counts, cut toward zero.
+void GravityCounts(const double direction[3], xe::be<int32_t> out[3]) {
+  constexpr double kCounts = nui::KinectMotor::kCountsPerG;
+  out[0] = int32_t(direction[0] * -kCounts);
+  out[1] = int32_t(direction[1] * kCounts);
+  out[2] = int32_t(direction[2] * kCounts);
+}
 
 // Whether xam has forgotten the floor, which the tilt status shows as
 // kNuiTiltFloorForgotten. xam 17559 sets it when it starts the sensor, so
@@ -207,20 +233,24 @@ nui::KinectMotor* GetTiltMotor() {
   return cvars::kinect_tilt ? kernel_state()->kinect_motor() : nullptr;
 }
 
-X_HRESULT GetTiltStatus(X_NUI_TILT_STATUS& status) {
+// As xam 17559 makes it (0x816FAA60). Without a remembered floor, what the
+// sensor reads. With one, the readings are turned by what takes the gravity
+// kept with the floor onto the floor's normal, so that the angle a title
+// works out from them is the camera's against the floor it saw; and both the
+// filtered reading and gravity are made from the sensor's filtered one.
+X_HRESULT GetTiltStatus(X_NUI_TILT_STATUS& status,
+                        nui::KinectMotor::State* sensor_state = nullptr) {
   nui::KinectMotor* motor = GetTiltMotor();
   nui::KinectMotor::State state;
   if (!motor || !motor->GetState(state)) {
     return X_E_DEVICE_NOT_CONNECTED;
   }
+  if (sensor_state) {
+    *sensor_state = state;
+  }
   std::memset(&status, 0, sizeof(status));
   status.buffer_size = sizeof(status);
   status.signature = kTiltStatusSignature;
-  for (int i = 0; i < 3; ++i) {
-    status.accelerometer[i] = state.accel[i];
-    status.filtered[i] = state.filtered[i];
-    status.gravity[i] = state.gravity[i];
-  }
   uint32_t motor_state = state.status == nui::KinectMotor::TiltStatus::kMoving
                              ? kNuiTiltMoving
                              : 0;
@@ -229,19 +259,68 @@ X_HRESULT GetTiltStatus(X_NUI_TILT_STATUS& status) {
   }
   status.motor_state = motor_state;
   std::lock_guard<std::mutex> lock(nui_floor.mutex);
+  const double n[3] = {nui_floor.plane[0], nui_floor.plane[1],
+                       nui_floor.plane[2]};
+  const double g[3] = {nui_floor.gravity[0], nui_floor.gravity[1],
+                       nui_floor.gravity[2]};
   for (int i = 0; i < 3; ++i) {
     status.floor_normal[i] = nui_floor.plane[i];
-    status.floor_gravity[i] = int32_t(
-        std::lround(nui_floor.gravity[i] * nui::KinectMotor::kCountsPerG));
   }
   status.floor_distance = nui_floor.plane[3];
+  if (n[0] == 0.0 && n[1] == 0.0 && n[2] == 0.0) {
+    for (int i = 0; i < 3; ++i) {
+      status.accelerometer[i] = state.accel[i];
+      status.filtered[i] = state.filtered[i];
+      status.gravity[i] = state.gravity[i];
+    }
+    GravityCounts(g, status.floor_gravity);
+    nui_floor.angle_offset = 0.0f;
+    return X_E_SUCCESS;
+  }
+  // The turn about the axis across both, by the angle between them. xam
+  // doesn't keep the cosine within 1, and hands out no numbers past it.
+  const double cosine =
+      std::clamp(g[0] * n[0] + g[1] * n[1] + g[2] * n[2], -1.0, 1.0);
+  const double sine = std::sin(std::acos(cosine));
+  double k[3] = {g[1] * n[2] - g[2] * n[1], g[2] * n[0] - g[0] * n[2],
+                 g[0] * n[1] - g[1] * n[0]};
+  const double k_length = std::sqrt(k[0] * k[0] + k[1] * k[1] + k[2] * k[2]);
+  if (k_length > 0.0) {
+    for (double& component : k) {
+      component /= k_length;
+    }
+  }
+  auto turn = [&](const double v[3], double out[3]) {
+    const double along =
+        (k[0] * v[0] + k[1] * v[1] + k[2] * v[2]) * (1.0 - cosine);
+    const double across[3] = {k[1] * v[2] - k[2] * v[1],
+                              k[2] * v[0] - k[0] * v[2],
+                              k[0] * v[1] - k[1] * v[0]};
+    for (int i = 0; i < 3; ++i) {
+      out[i] = v[i] * cosine + across[i] * sine + k[i] * along;
+    }
+  };
+  double direction[3];
+  double turned[3];
+  GravityDirection(state.accel, direction);
+  turn(direction, turned);
+  GravityCounts(turned, status.accelerometer);
+  GravityDirection(state.filtered, direction);
+  turn(direction, turned);
+  GravityCounts(turned, status.filtered);
+  GravityCounts(turned, status.gravity);
+  turn(g, turned);
+  GravityCounts(turned, status.floor_gravity);
+  nui_floor.angle_offset =
+      float(std::atan2(n[2], n[1]) - std::atan2(g[2], g[1]));
   return X_E_SUCCESS;
 }
 
 int32_t TiltDegreesFromGravity(const X_NUI_TILT_STATUS& status) {
-  return int32_t(std::lround(std::atan2(double(int32_t(status.gravity[2])),
-                                        double(int32_t(status.gravity[1]))) *
-                             180.0 / 3.14159265358979));
+  return int32_t(std::floor(std::atan2(double(int32_t(status.gravity[2])),
+                                       double(int32_t(status.gravity[1]))) *
+                                57.29578 +
+                            0.5));
 }
 }  // namespace
 
@@ -306,8 +385,18 @@ dword_result_t XamNuiCameraElevationSetAngle_entry(int_t degrees) {
   if (!motor) {
     return X_E_DEVICE_NOT_CONNECTED;
   }
-  XELOGI("XamNuiCameraElevationSetAngle({})", int32_t(degrees));
-  return motor->SetTilt(degrees) ? X_E_SUCCESS : X_E_FAIL;
+  // xam takes the angle kept by the last status from what's asked, radians
+  // from degrees as they are, and cuts the rest off (0x816FA0D0): a degree
+  // less, or none.
+  float offset;
+  {
+    std::lock_guard<std::mutex> lock(nui_floor.mutex);
+    offset = nui_floor.angle_offset;
+  }
+  const int32_t sent = int32_t(float(int32_t(degrees)) - offset);
+  XELOGI("XamNuiCameraElevationSetAngle({}): {} to the sensor",
+         int32_t(degrees), sent);
+  return motor->SetTilt(sent) ? X_E_SUCCESS : X_E_FAIL;
 }
 DECLARE_XAM_EXPORT1(XamNuiCameraElevationSetAngle, kNone, kImplemented);
 
@@ -323,10 +412,10 @@ DECLARE_XAM_EXPORT1(XamNuiCameraElevationStopMovement, kNone, kImplemented);
 
 // The floor plane of a NUI skeleton frame, by value: its normal, and the
 // camera's distance from it in millimeters (0 for no floor). Kept with
-// gravity's direction of the moment. With reset, the floor is no longer
-// forgotten: titles measure it after seeing kNuiTiltFloorForgotten, then
-// remember it with reset. As in xam, nothing changes if the motor can't be
-// read.
+// gravity's direction of the moment (xam 17559, 0x816FA618). With reset, the
+// floor is no longer forgotten: titles measure it after seeing
+// kNuiTiltFloorForgotten, then remember it with reset. As in xam, nothing
+// changes if the motor can't be read.
 dword_result_t XamNuiCameraRememberFloor_entry(qword_t normal_xy,
                                                qword_t normal_z_distance,
                                                dword_t reset) {
@@ -339,25 +428,26 @@ dword_result_t XamNuiCameraRememberFloor_entry(qword_t normal_xy,
                           as_float(uint32_t(normal_xy)),
                           as_float(uint32_t(normal_z_distance >> 32)),
                           as_float(uint32_t(normal_z_distance))};
+  // With gravity as the sensor reads it now, not as the status turns it.
   X_NUI_TILT_STATUS status;
-  if (XFAILED(GetTiltStatus(status))) {
+  nui::KinectMotor::State state;
+  if (XFAILED(GetTiltStatus(status, &state))) {
     return X_E_DEVICE_NOT_CONNECTED;
   }
-  float gravity[3] = {float(int32_t(status.gravity[0])),
-                      float(int32_t(status.gravity[1])),
-                      float(int32_t(status.gravity[2]))};
-  const float length =
-      std::sqrt(gravity[0] * gravity[0] + gravity[1] * gravity[1] +
-                gravity[2] * gravity[2]);
-  if (length > 0.0f) {
-    for (float& g : gravity) {
-      g /= length;
-    }
-  }
+  double direction[3];
+  GravityDirection(state.gravity, direction);
+  const float gravity[3] = {float(direction[0]), float(direction[1]),
+                            float(direction[2])};
   std::lock_guard<std::mutex> lock(nui_floor.mutex);
-  if (std::abs(nui_floor.plane[3] - plane[3]) > 50.0f) {
-    XELOGI("XamNuiCameraRememberFloor: the camera is {:.0f} mm above the floor",
-           plane[3]);
+  constexpr float kDegrees = 57.29578f;
+  const float floor_angle = std::atan2(plane[2], plane[1]) * kDegrees;
+  if (std::abs(nui_floor.plane[3] - plane[3]) > 50.0f ||
+      std::abs(std::atan2(nui_floor.plane[2], nui_floor.plane[1]) * kDegrees -
+               floor_angle) > 1.0f) {
+    XELOGI(
+        "XamNuiCameraRememberFloor: the camera is {:.0f} mm above the "
+        "floor and {:.1f} degrees up by it, {:.1f} by gravity",
+        plane[3], floor_angle, std::atan2(gravity[2], gravity[1]) * kDegrees);
   }
   std::memcpy(nui_floor.plane, plane, sizeof(plane));
   std::memcpy(nui_floor.gravity, gravity, sizeof(gravity));
