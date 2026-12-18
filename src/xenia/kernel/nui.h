@@ -64,6 +64,9 @@ class NUIController {
 // the floor: from when it starts the sensor until a title remembers a floor
 // with reset.
 constexpr uint32_t kNuiTiltMoving = 0x1;
+// The motor reports neither stopped nor moving: at its limit, on a model
+// 1414.
+constexpr uint32_t kNuiTiltMotorOther = 0x4;
 constexpr uint32_t kNuiTiltFloorForgotten = 0x10;
 
 struct X_NUI_TILT_STATUS {

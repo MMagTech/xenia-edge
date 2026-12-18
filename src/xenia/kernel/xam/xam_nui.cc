@@ -254,6 +254,19 @@ X_HRESULT GetTiltStatus(X_NUI_TILT_STATUS& status,
   uint32_t motor_state = state.status == nui::KinectMotor::TiltStatus::kMoving
                              ? kNuiTiltMoving
                              : 0;
+  // xam 17559 sets this for every motor code but 0, 4, 7, 8 and 9
+  // (0x816FAEB8); a model 1414's code is its own status byte.
+  switch (static_cast<uint8_t>(state.status)) {
+    case 0:
+    case 4:
+    case 7:
+    case 8:
+    case 9:
+      break;
+    default:
+      motor_state |= kNuiTiltMotorOther;
+      break;
+  }
   if (floor_forgotten.load()) {
     motor_state |= kNuiTiltFloorForgotten;
   }
@@ -325,6 +338,13 @@ int32_t TiltDegreesFromGravity(const X_NUI_TILT_STATUS& status) {
 }  // namespace
 
 void NuiForgetFloor() {
+  // As xam 17559 does when it starts the sensor (0x816FA5E8): no floor, no
+  // gravity kept with one, and the floor forgotten.
+  {
+    std::lock_guard<std::mutex> lock(nui_floor.mutex);
+    std::memset(nui_floor.plane, 0, sizeof(nui_floor.plane));
+    std::memset(nui_floor.gravity, 0, sizeof(nui_floor.gravity));
+  }
   if (!floor_forgotten.exchange(true)) {
     XELOGI(
         "Kinect: a title started its Kinect runtime, so the floor is forgotten "
