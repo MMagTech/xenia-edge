@@ -11,10 +11,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -25,6 +29,11 @@
 #include "xenia/base/platform.h"
 #include "xenia/base/string.h"
 #include "xenia/kernel/nui/kinect_libusb.h"
+
+#if XE_PLATFORM_LINUX
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 DEFINE_bool(kinect_mirror, false,
             "Flip the Kinect's depth and color left to right. Titles' trackers "
@@ -355,6 +364,93 @@ void UnpackKinectDepth(const uint8_t* packed, uint16_t* raw) {
 #if XE_PLATFORM_LINUX
 namespace {
 
+// Leaves the sensor stopped when the process is told to end. A signal ends
+// the process with nothing of ours run, and the sensor would go on streaming
+// with its projector lit and nobody reading it. So while a sensor is open,
+// SIGTERM, SIGINT and SIGHUP first run what's added here, on a thread of
+// their own, and then end the process as they would have. An alarm ends it
+// anyway should the sensor not answer.
+class EndSignals {
+ public:
+  // 0 if it couldn't be set up.
+  static int Add(std::function<void()> leave_stopped) {
+    State& state = GetState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    if (!state.watching) {
+      int ends[2];
+      if (pipe2(ends, O_CLOEXEC) != 0) {
+        return 0;
+      }
+      wake_ = ends[1];
+      std::thread(Watch, ends[0]).detach();
+      for (int number : {SIGTERM, SIGINT, SIGHUP}) {
+        // Not over a handler somebody else set.
+        struct sigaction now;
+        if (sigaction(number, nullptr, &now) != 0 ||
+            (now.sa_flags & SA_SIGINFO) || now.sa_handler != SIG_DFL) {
+          continue;
+        }
+        struct sigaction ours = {};
+        ours.sa_handler = OnSignal;
+        sigemptyset(&ours.sa_mask);
+        sigaction(number, &ours, nullptr);
+      }
+      state.watching = true;
+    }
+    state.added.emplace(++state.last, std::move(leave_stopped));
+    return state.last;
+  }
+
+  static void Remove(int added) {
+    State& state = GetState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.added.erase(added);
+  }
+
+ private:
+  struct State {
+    std::mutex mutex;
+    std::map<int, std::function<void()>> added;
+    int last = 0;
+    bool watching = false;
+  };
+
+  static State& GetState() {
+    static State* state = new State();
+    return *state;
+  }
+
+  // Only what a handler may do: wake the watcher with which signal it was.
+  static void OnSignal(int number) {
+    const int saved_errno = errno;
+    alarm(kSecondsAllowed);
+    const unsigned char byte = static_cast<unsigned char>(number);
+    if (write(wake_, &byte, 1) != 1) {
+      std::signal(number, SIG_DFL);
+      raise(number);
+    }
+    errno = saved_errno;
+  }
+
+  static void Watch(int wake) {
+    unsigned char number = 0;
+    while (read(wake, &number, 1) != 1) {
+    }
+    {
+      State& state = GetState();
+      std::lock_guard<std::mutex> lock(state.mutex);
+      for (auto& [added, leave_stopped] : state.added) {
+        leave_stopped();
+      }
+    }
+    std::signal(number, SIG_DFL);
+    raise(number);
+  }
+
+  static constexpr unsigned kSecondsAllowed = 2;
+  static inline int wake_ = -1;
+};
+
 constexpr uint16_t kVendorMicrosoft = 0x045E;
 constexpr uint16_t kProductKinectCamera = 0x02AE;
 constexpr uint16_t kProductKinectMotor = 0x02B0;
@@ -384,6 +480,7 @@ void StoreLe16(uint8_t* p, uint16_t v) {
 class KinectCameraLinux : public KinectCamera {
  public:
   ~KinectCameraLinux() override {
+    EndSignals::Remove(end_signals_);
     Stop();
     if (handle_) {
       usb_.libusb_release_interface(handle_, 0);
@@ -470,6 +567,9 @@ class KinectCameraLinux : public KinectCamera {
         WriteRegister(0x05, 0x01) &&                    // Color stream on.
         WriteRegister(0x47, mirror);
     running_ = true;
+    if (!end_signals_) {
+      end_signals_ = EndSignals::Add([this] { LeaveStopped(); });
+    }
     if (!StartStream(depth_, kDepthEndpoint, kDepthPacketSize, kDepthFlagBase,
                      kDepthFrameBytes, std::move(depth_callback))) {
       XELOGW("Kinect: couldn't start reading the depth stream");
@@ -520,6 +620,18 @@ class KinectCameraLinux : public KinectCamera {
     if (color_streaming_) {
       WriteRegister(0x05, 0x00);
       color_streaming_ = false;
+    }
+  }
+
+  // The sensor as Stop leaves it, with both streams and the projector off, for
+  // a process that's ending without one: nothing of ours is waited for.
+  void LeaveStopped() {
+    if (!running_) {
+      return;
+    }
+    WriteRegister(0x06, 0x00);
+    if (color_streaming_) {
+      WriteRegister(0x05, 0x00);
     }
   }
 
@@ -713,12 +825,15 @@ class KinectCameraLinux : public KinectCamera {
   Stream depth_;
   Stream color_;
   std::thread event_thread_;
+  // With EndSignals.
+  int end_signals_ = 0;
 };
 
 // The motor device: the tilt motor, its accelerometer and the LED.
 class KinectMotorLinux : public KinectMotor {
  public:
   ~KinectMotorLinux() override {
+    EndSignals::Remove(end_signals_);
     if (handle_) {
       usb_.libusb_close(handle_);
     }
@@ -744,6 +859,7 @@ class KinectMotorLinux : public KinectMotor {
           kVendorMicrosoft, kProductKinectMotor);
       return false;
     }
+    end_signals_ = EndSignals::Add([this] { SetLed(Led::kOff); });
     return true;
   }
 
@@ -783,6 +899,8 @@ class KinectMotorLinux : public KinectMotor {
   libusb_context* context_ = nullptr;
   libusb_device_handle* handle_ = nullptr;
   std::mutex mutex_;
+  // With EndSignals.
+  int end_signals_ = 0;
 };
 
 }  // namespace

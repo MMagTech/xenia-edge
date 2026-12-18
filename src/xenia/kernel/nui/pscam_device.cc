@@ -535,8 +535,9 @@ void PsCamDevice::Shutdown() {
   if (camera_) {
     camera_->Stop();
     camera_.reset();
+    // Dark, as with the console off.
     if (KinectMotor* motor = kernel_state_->kinect_motor()) {
-      motor->SetLed(KinectMotor::Led::kBlinkGreen);
+      motor->SetLed(KinectMotor::Led::kOff);
     }
   }
   recorder_.reset();
