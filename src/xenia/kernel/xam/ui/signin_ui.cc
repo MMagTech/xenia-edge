@@ -44,6 +44,19 @@ void SigninUI::SignIn() {
   Close();
 }
 
+void SigninUI::SignInKinectPlayer(uint64_t xuid) {
+  uint8_t user_index = profile_manager_->GetUserIndexAssignedToProfile(xuid);
+  if (user_index >= XUserMaxUserCount) {
+    profile_manager_->Login(xuid);
+    user_index = profile_manager_->GetUserIndexAssignedToProfile(xuid);
+  }
+  if (user_index < XUserMaxUserCount) {
+    signed_in_user_ = user_index;
+  }
+  ImGui::CloseCurrentPopup();
+  Close();
+}
+
 void SigninUI::OnDraw(ImGuiIO& io) {
   bool first_draw = false;
   if (!has_opened_) {
@@ -236,6 +249,26 @@ void SigninUI::OnDraw(ImGuiIO& io) {
         kinect_cursor_.enabled()
             ? ImVec2(ImGui::GetFontSize() * 9.0f, ImGui::GetFontSize() * 3.0f)
             : ImVec2(0.0f, 0.0f);
+
+    // A Kinect player picks their own profile with their hand, as on the
+    // console, and is signed in beside whoever is already.
+    const bool kinect_profiles = kinect_cursor_.enabled() && users_needed_ == 1;
+    if (kinect_profiles) {
+      for (size_t i = 0; i < profile_data_.size(); ++i) {
+        const auto& [xuid, gamertag] = profile_data_[i];
+        const bool signed_in = profile_manager_->GetUserIndexAssignedToProfile(
+                                   xuid) < XUserMaxUserCount;
+        const std::string label =
+            fmt::format("{}{}##KinectProfile{}", gamertag,
+                        signed_in ? " (signed in)" : "", i);
+        if (ImGui::Button(label.c_str(),
+                          ImVec2(button_size.x * 2.0f, button_size.y))) {
+          SignInKinectPlayer(xuid);
+        }
+        kinect_cursor_.TrackItem(int32_t(2 + i));
+      }
+      ImGui::Spacing();
+    }
     if (ImGui::Button("OK", button_size)) {
       SignIn();
     }
@@ -250,13 +283,20 @@ void SigninUI::OnDraw(ImGuiIO& io) {
 
     ImGui::Spacing();
     ImGui::Spacing();
-    switch (kinect_cursor_.EndFrame()) {
+    const int32_t held = kinect_cursor_.EndFrame();
+    switch (held) {
       case 0:
         SignIn();
         break;
       case 1:
         ImGui::CloseCurrentPopup();
         Close();
+        break;
+      default:
+        if (kinect_profiles && held >= 2 &&
+            size_t(held - 2) < profile_data_.size()) {
+          SignInKinectPlayer(profile_data_[held - 2].first);
+        }
         break;
     }
     ImGui::EndPopup();

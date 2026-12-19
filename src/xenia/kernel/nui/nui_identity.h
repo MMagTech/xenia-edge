@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "xenia/kernel/xobject.h"
+#include "xenia/xbox.h"
 
 namespace xe {
 namespace kernel {
@@ -31,10 +32,16 @@ namespace nui {
 // profiles' biometric data, and registers a handler (message 0x2C009) for what
 // the system asks of it. Signing a Kinect player in asks it to enroll them for
 // the profile (0x2C006); it answers with the slot it enrolled them in
-// (0x2C003), which is how the system knows which slot is whose.
+// (0x2C003). And when it finds someone it enrolled by itself to have the face
+// saved with a profile, it says so (0x2C001), and the system signs them in. So
+// the system knows which slot is whose, and tells titles when that changes.
 class NuiIdentity {
  public:
   static constexpr uint32_t kSlotCount = 8;
+  // What xam answers "who is this?" (0x2C00D) with when it isn't a slot:
+  // someone it doesn't know, or can't tell yet.
+  static constexpr uint32_t kAnswerNobody = 0xFFFFFFFE;
+  static constexpr uint32_t kAnswerUndecided = 0xFFFFFFFD;
 
   explicit NuiIdentity(KernelState* kernel_state);
   ~NuiIdentity();
@@ -43,9 +50,19 @@ class NuiIdentity {
   // Asks the title to enroll the player with the tracking ID for the profile
   // signed in as user_index.
   void RequestEnrollment(uint32_t tracking_id, uint32_t user_index);
-  // The slot the system gave the player with the tracking ID when the title
-  // asked who they are (0x2C00D): theirs, or the free one to enroll them in.
-  void OnMatchAnswered(uint32_t tracking_id, uint32_t slot);
+  // xam's votes for a tracked player it can't tell yet: while the answer to
+  // "who is this?" (0x2C00D) is kAnswerUndecided, the closest slot gets a
+  // vote, and once the title's flags say it's done looking the slot with
+  // the most votes is the answer. Returns the answer, and whether it came
+  // from the votes.
+  uint32_t TallyMatch(uint32_t tracking_id, uint32_t flags, uint32_t answer,
+                      uint32_t closest, bool& from_votes);
+  // What the system answered when the title asked who the player with the
+  // tracking ID is (0x2C00D): their slot, kAnswerNobody or kAnswerUndecided.
+  void OnMatchAnswered(uint32_t tracking_id, uint32_t answer);
+  // The title found who it enrolled in the slot to be the profile's owner
+  // (0x2C001): signs them in if they aren't and binds the slot to them.
+  X_HRESULT OnProfileRecognized(uint32_t slot, uint64_t xuid);
   // Waits for the enrollment asked for to be answered, if there is one.
   void WaitForEnrollment(std::chrono::milliseconds timeout);
   // What the title answered an enrollment with (0x2C003).
@@ -76,14 +93,29 @@ class NuiIdentity {
   bool bindings_loaded_ = false;
   uint64_t slot_xuids_[kSlotCount] = {};
   void BindSlot(uint32_t slot, uint32_t user_index);
+  bool FindUserIndex(uint32_t slot, uint32_t& user_index_out);
+  bool FindSlot(uint32_t user_index, uint32_t& slot_out);
+  // Tells everyone the bindings changed (0x6001D) and has the title read
+  // them again (0x2C00F). Without the lock held.
+  void AnnounceBindings(uint32_t user_index);
 
-  // The last slot answered for each tracking ID.
+  // The last answer for each tracking ID.
   struct MatchAnswer {
     uint32_t tracking_id;
-    uint32_t slot;
+    uint32_t answer;
   };
   MatchAnswer match_answers_[8] = {};
   uint32_t next_match_answer_ = 0;
+  // xam's votes, for up to 6 tracked players, each counting votes for the
+  // eight slots while active. last_used picks the entry to reuse.
+  struct MatchTally {
+    uint32_t tracking_id;
+    bool active;
+    uint16_t votes[kSlotCount];
+    uint64_t last_used;
+  };
+  MatchTally match_tallies_[6] = {};
+  uint64_t match_tally_clock_ = 0;
   // The enrollment asked for and not answered yet.
   uint32_t pending_tracking_id_ = 0;
   uint32_t pending_user_index_ = kNoUser;

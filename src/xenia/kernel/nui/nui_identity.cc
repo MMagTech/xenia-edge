@@ -9,6 +9,8 @@
 
 #include "xenia/kernel/nui/nui_identity.h"
 
+#include <cstring>
+
 #include "xenia/base/logging.h"
 #include "xenia/base/memory.h"
 #include "xenia/cpu/processor.h"
@@ -51,12 +53,12 @@ void NuiIdentity::RequestEnrollment(uint32_t tracking_id, uint32_t user_index) {
     }
     pending_tracking_id_ = tracking_id;
     pending_user_index_ = user_index;
-    // The title checks the slot it enrolls them in is theirs before it
-    // answers, so it's bound now, to the slot their identification was
-    // given.
+    // Someone the system recognized keeps the slot they were recognized as.
+    // Anyone else is bound only when the title says which slot it enrolled
+    // them in: binding a guessed slot first could take another player's.
     for (const MatchAnswer& answer : match_answers_) {
-      if (answer.tracking_id == tracking_id && answer.slot < kSlotCount) {
-        BindSlot(answer.slot, user_index);
+      if (answer.tracking_id == tracking_id && answer.answer < kSlotCount) {
+        BindSlot(answer.answer, user_index);
         break;
       }
     }
@@ -117,38 +119,143 @@ void NuiIdentity::WaitForEnrollment(std::chrono::milliseconds timeout) {
 
 void NuiIdentity::OnEnrollmentResult(uint32_t result, uint32_t tracking_id,
                                      uint32_t slot) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  enrollment_answered_.notify_all();
-  XELOGI(
-      "NUI identity: enrollment of tracking ID {:X} finished: {:08X}, "
-      "slot {}",
-      tracking_id, result, slot);
-  if (int32_t(result) < 0 || slot >= kSlotCount ||
-      pending_user_index_ == kNoUser) {
+  uint32_t user_index;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    enrollment_answered_.notify_all();
+    XELOGI(
+        "NUI identity: enrollment of tracking ID {:X} finished: {:08X}, "
+        "slot {}",
+        tracking_id, result, slot);
+    user_index = pending_user_index_;
     pending_user_index_ = kNoUser;
-    return;
+    if (user_index == kNoUser || int32_t(result) < 0 || slot >= kSlotCount) {
+      return;
+    }
+    BindSlot(slot, user_index);
+    pending_tracking_id_ = 0;
   }
-  BindSlot(slot, pending_user_index_);
-  pending_user_index_ = kNoUser;
-  pending_tracking_id_ = 0;
-  // Have the title read the bindings again.
-  if (handler_) {
-    const uint32_t handler = handler_;
-    mutex_.unlock();
+  AnnounceBindings(user_index);
+}
+
+// As xam 17559 does (0x8180F7A8).
+X_HRESULT NuiIdentity::OnProfileRecognized(uint32_t slot, uint64_t xuid) {
+  if (slot >= kSlotCount || !xuid) {
+    return X_E_INVALIDARG;
+  }
+  auto* profiles = kernel_state_->xam_state()->profile_manager();
+  uint32_t user_index;
+  if (GetUserIndex(slot, user_index)) {
+    return X_E_UNEXPECTED;
+  }
+  user_index = profiles->GetUserIndexAssignedToProfile(xuid);
+  if (user_index >= XUserMaxUserCount) {
+    // Titles know a user signed in to Live by the online XUID.
+    for (const auto& [offline_xuid, account] : *profiles->GetAccounts()) {
+      if (account.IsLiveEnabled() && uint64_t(account.xuid_online) == xuid) {
+        xuid = offline_xuid;
+        break;
+      }
+    }
+    profiles->Login(xuid);
+    user_index = profiles->GetUserIndexAssignedToProfile(xuid);
+    if (user_index >= XUserMaxUserCount) {
+      XELOGW("NUI identity: can't sign in {:016X}, recognized in slot {}", xuid,
+             slot);
+      return X_E_FAIL;
+    }
+  }
+  XELOGI("NUI identity: the title recognized {:016X}, user {}, in slot {}",
+         xuid, user_index, slot);
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    uint32_t their_slot;
+    if (FindSlot(user_index, their_slot)) {
+      return X_E_SUCCESS;
+    }
+    BindSlot(slot, user_index);
+  }
+  AnnounceBindings(user_index);
+  return X_E_SUCCESS;
+}
+
+void NuiIdentity::AnnounceBindings(uint32_t user_index) {
+  kernel_state_->BroadcastNotification(kXNotificationSystemNUIBindingChanged,
+                                       user_index);
+  uint32_t handler;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    handler = handler_;
+  }
+  if (handler) {
     CallHandler(handler, kMessageBindingsChanged, {});
-    mutex_.lock();
   }
 }
 
-void NuiIdentity::OnMatchAnswered(uint32_t tracking_id, uint32_t slot) {
+uint32_t NuiIdentity::TallyMatch(uint32_t tracking_id, uint32_t flags,
+                                 uint32_t answer, uint32_t closest,
+                                 bool& from_votes) {
+  from_votes = false;
+  // No player to count for.
+  if (!tracking_id) {
+    return answer;
+  }
   std::lock_guard<std::mutex> lock(mutex_);
-  for (MatchAnswer& answer : match_answers_) {
-    if (answer.tracking_id == tracking_id) {
-      answer.slot = slot;
+  // An entry for the player, made the first time they're asked about, in a
+  // free entry or else the one used longest ago.
+  MatchTally* tally = &match_tallies_[0];
+  for (MatchTally& entry : match_tallies_) {
+    if (entry.tracking_id == tracking_id) {
+      tally = &entry;
+      break;
+    }
+    if (entry.last_used < tally->last_used) {
+      tally = &entry;
+    }
+  }
+  if (tally->tracking_id != tracking_id) {
+    *tally = {};
+    tally->tracking_id = tracking_id;
+  }
+  tally->last_used = ++match_tally_clock_;
+  // Votes only count while xam can't tell: a clear answer goes straight
+  // back, and spends the votes below.
+  if (answer == kAnswerUndecided) {
+    if (closest < kSlotCount) {
+      if (!tally->active) {
+        std::memset(tally->votes, 0, sizeof(tally->votes));
+        tally->active = true;
+      }
+      ++tally->votes[closest];
+    }
+    // Done looking (the low three flags): the slot with the most votes, the
+    // first of them if tied, or still can't tell without any.
+    if ((flags & 7) == 7) {
+      from_votes = true;
+      uint16_t most = 0;
+      for (uint32_t slot = 0; slot < kSlotCount; ++slot) {
+        if (tally->votes[slot] > most) {
+          most = tally->votes[slot];
+          answer = slot;
+        }
+      }
+    }
+  }
+  if (answer < kSlotCount) {
+    tally->active = false;
+  }
+  return answer;
+}
+
+void NuiIdentity::OnMatchAnswered(uint32_t tracking_id, uint32_t answer) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  for (MatchAnswer& entry : match_answers_) {
+    if (entry.tracking_id == tracking_id) {
+      entry.answer = answer;
       return;
     }
   }
-  match_answers_[next_match_answer_] = {tracking_id, slot};
+  match_answers_[next_match_answer_] = {tracking_id, answer};
   next_match_answer_ = (next_match_answer_ + 1) % xe::countof(match_answers_);
 }
 
@@ -170,6 +277,10 @@ void NuiIdentity::BindSlot(uint32_t slot, uint32_t user_index) {
 
 bool NuiIdentity::GetUserIndex(uint32_t slot, uint32_t& user_index_out) {
   std::lock_guard<std::mutex> lock(mutex_);
+  return FindUserIndex(slot, user_index_out);
+}
+
+bool NuiIdentity::FindUserIndex(uint32_t slot, uint32_t& user_index_out) {
   LoadBindings();
   if (slot >= kSlotCount || !slot_xuids_[slot]) {
     return false;
@@ -187,6 +298,10 @@ bool NuiIdentity::GetUserIndex(uint32_t slot, uint32_t& user_index_out) {
 
 bool NuiIdentity::GetSlot(uint32_t user_index, uint32_t& slot_out) {
   std::lock_guard<std::mutex> lock(mutex_);
+  return FindSlot(user_index, slot_out);
+}
+
+bool NuiIdentity::FindSlot(uint32_t user_index, uint32_t& slot_out) {
   LoadBindings();
   const auto* profile = kernel_state_->xam_state()->GetUserProfile(user_index);
   if (!profile) {

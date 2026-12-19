@@ -9,6 +9,8 @@
 
 #include "xenia/kernel/xam/apps/xam_app.h"
 
+#include <limits>
+
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/utf8.h"
@@ -293,12 +295,14 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       }
     }
     case 0x0002C00D: {
-      // A Kinect title's identity runtime asking which player it sees: for
-      // each of its eight identity slots it sends four (status, score)
-      // pairs it measured against the slot's biometric data - status 4 and
-      // score -1 where it has none - and xam answers with a slot. One the
-      // title has a player in means it's them, an empty one means someone
-      // new, to enroll there, and 8 or more means not decided yet.
+      // A Kinect title's identity runtime asking which of its eight enrolled
+      // players it sees. For each slot it sends four verdicts from comparing
+      // the player with the slot's biometric data (4 where it couldn't tell)
+      // and, when it puts 0x80000000 in the answer word, a score for each: a
+      // distance, lower meaning more alike, -1 for none. This answers as xam
+      // 17559 does (0x8180F3B0): with a slot, with 0xFFFFFFFE for someone it
+      // doesn't know, or with 0xFFFFFFFD while it can't tell yet, counting
+      // votes for each tracked player until the title says it's done looking.
       if (!cvars::allow_nui_initialization || !buffer_ptr) {
         break;
       }
@@ -309,76 +313,135 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
         xe::be<uint32_t> result_ptr;
         xe::be<uint32_t> buffer_size;
       };
-      struct X_NUI_IDENTITY_MATCH_BUFFER {
-        xe::be<uint32_t> status[8][4];
-        xe::be<float> score[8][4];
-        xe::be<uint32_t> tracking_id;
-        xe::be<uint32_t> flags;
-        xe::be<uint32_t> slot_flags[8];
-      };
-      static_assert_size(X_NUI_IDENTITY_MATCH_BUFFER, 296);
       const auto* request =
           memory_->TranslateVirtual<const X_NUI_IDENTITY_MATCH_REQUEST*>(
               buffer_ptr);
-      if (!request->buffer_ptr || !request->result_ptr ||
-          request->buffer_size < sizeof(X_NUI_IDENTITY_MATCH_BUFFER)) {
+      // The parameter gives the shape: 8 slots of 4 values each.
+      if (request->parameter != 0x111148 || !request->buffer_ptr ||
+          !request->result_ptr) {
+        XELOGW(
+            "XamApp: NUI identity match of parameter {:X}, size {:X} refused",
+            request->parameter.get(), request->buffer_size.get());
         return X_E_INVALIDARG;
       }
-      const auto* match =
-          memory_->TranslateVirtual<const X_NUI_IDENTITY_MATCH_BUFFER*>(
-              request->buffer_ptr);
-      // The slot whose measurements agree best, or the first slot with none
-      // for someone new.
-      int32_t best_slot = -1;
-      float best_score = -1.0f;
-      int32_t free_slot = -1;
+      const uint8_t* match = memory_->TranslateVirtual(request->buffer_ptr);
+      uint8_t* result = memory_->TranslateVirtual(request->result_ptr);
+      // Without 0x80000000 in the answer word xam reads only the verdicts:
+      // no scores, tracking ID or flags.
+      const bool has_scores =
+          xe::load_and_swap<uint32_t>(result) == 0x80000000u;
+      const uint32_t match_size =
+          has_scores ? uint32_t(request->buffer_size) : 0x80u;
+      constexpr uint32_t kSlotCount = nui::NuiIdentity::kSlotCount;
+      // Verdicts are 0 yes, 1 maybe, 2 no and 4 couldn't tell, and the third
+      // one leads. A slot fits strongly when it's 3, or 0 with no other no;
+      // it fits plainly when it's 1 and the second is yes with no other no.
+      // Of the strong fits, the one at the shortest distance is the
+      // closest, for the votes.
+      uint32_t candidates = 0, strong = 0, clear = 0;
+      uint32_t last_candidate = 0, last_strong = 0, last_clear = 0;
+      uint32_t closest = nui::NuiIdentity::kAnswerNobody;
+      float best_score = std::numeric_limits<float>::max();
+      // Newer titles send the slots' flags too, at +0x108, and the tracking
+      // ID at +0x100 whatever the answer word says.
+      const bool full_buffer = request->buffer_size >= 0x128;
       std::string summary;
-      for (int32_t slot = 0; slot < 8; ++slot) {
-        float total = 0.0f;
-        uint32_t measured = 0;
-        for (int i = 0; i < 4; ++i) {
-          if (match->status[slot][i] != 4 && match->score[slot][i] >= 0.0f) {
-            total += match->score[slot][i];
-            ++measured;
-          }
+      for (uint32_t slot = 0; slot < kSlotCount; ++slot) {
+        const uint8_t* verdicts = match + slot * 16;
+        uint32_t a = xe::load_and_swap<uint32_t>(verdicts);
+        uint32_t b = xe::load_and_swap<uint32_t>(verdicts + 4);
+        const uint32_t c = xe::load_and_swap<uint32_t>(verdicts + 8);
+        uint32_t d = xe::load_and_swap<uint32_t>(verdicts + 12);
+        float score = -1.0f;
+        if (has_scores) {
+          score = xe::load_and_swap<float>(match + 0x80 + slot * 16 + 8);
         }
-        if (!measured) {
-          if (free_slot < 0 && !(match->slot_flags[slot] & 1)) {
-            free_slot = slot;
-          }
+        summary +=
+            fmt::format(" {}: {} {} {} {} {:.3f};", slot, a, b, c, d, score);
+        // Couldn't tell (4) counts as maybe (1), and a no anywhere but in
+        // the third verdict is kept in the second.
+        a = a == 4 ? 1 : a;
+        b = b == 4 ? 1 : b;
+        d = d == 4 ? 1 : d;
+        if (a == 2 || b == 2 || d == 2) {
+          b = 2;
+        }
+        bool is_strong;
+        if (c == 0 && b != 2) {
+          is_strong = true;
+        } else if (c == 1 && b == 0) {
+          is_strong = false;
+        } else if (c == 3) {
+          is_strong = true;
+        } else {
           continue;
         }
-        const float score = total / float(measured);
-        summary += fmt::format(
-            " slot {}: {} {} {} {} / {:.3f} {:.3f} {:.3f} {:.3f}"
-            " flags {:X};",
-            slot, match->status[slot][0].get(), match->status[slot][1].get(),
-            match->status[slot][2].get(), match->status[slot][3].get(),
-            match->score[slot][0].get(), match->score[slot][1].get(),
-            match->score[slot][2].get(), match->score[slot][3].get(),
-            match->slot_flags[slot].get());
-        if (score > best_score) {
-          best_score = score;
-          best_slot = slot;
+        ++candidates;
+        last_candidate = slot;
+        if (is_strong) {
+          ++strong;
+          last_strong = slot;
+          if (score >= 0.0f && score < best_score) {
+            best_score = score;
+            closest = slot;
+          }
+        }
+        if (b == 0) {
+          ++clear;
+          last_clear = slot;
         }
       }
-      const uint32_t answer = best_slot >= 0   ? uint32_t(best_slot)
-                              : free_slot >= 0 ? uint32_t(free_slot)
-                                               : 0x80000000u;
+      // The only fit; else the only strong one; else the only one whose
+      // second verdict is yes with no other no.
+      uint32_t answer = nui::NuiIdentity::kAnswerUndecided;
+      if (!candidates) {
+        answer = nui::NuiIdentity::kAnswerNobody;
+      } else if (candidates == 1) {
+        answer = last_candidate;
+      } else if (strong == 1) {
+        answer = last_strong;
+      } else if (clear == 1) {
+        answer = last_clear;
+      }
+      const uint32_t tracking_id =
+          match_size > 0x100 || full_buffer
+              ? xe::load_and_swap<uint32_t>(match + 0x100)
+              : 0;
+      uint32_t flags = 0;
+      bool from_votes = false;
+      if (match_size > 0x100) {
+        flags = xe::load_and_swap<uint32_t>(match + 0x104);
+        answer = kernel_state_->nui_identity()->TallyMatch(
+            tracking_id, flags, answer, closest, from_votes);
+      }
       static uint32_t logged = 0;
-      if (logged < 64 || best_slot >= 0) {
+      if (logged < 64 || answer < kSlotCount) {
         ++logged;
         XELOGI(
-            "XamApp: NUI identity match for {:08X} (flags {:X}, {:X}):{} "
-            "answered {:X}",
-            match->tracking_id.get(), match->flags.get(),
-            request->parameter.get(), summary, answer);
+            "XamApp: NUI identity match for {:08X} (flags {:X}):{} answered "
+            "{:X}{}",
+            tracking_id, flags, summary, answer,
+            from_votes ? " from votes" : "");
       }
-      xe::store_and_swap<uint32_t>(
-          memory_->TranslateVirtual(request->result_ptr), answer);
-      kernel_state_->nui_identity()->OnMatchAnswered(match->tracking_id,
-                                                     answer);
+      xe::store_and_swap<uint32_t>(result, answer);
+      if (tracking_id) {
+        kernel_state_->nui_identity()->OnMatchAnswered(tracking_id, answer);
+      }
       return X_E_SUCCESS;
+    }
+    case 0x0002C001: {
+      // A Kinect title's identity runtime finding someone it enrolled by
+      // itself to have the face saved with a profile: {slot, unknown, u64
+      // XUID}.
+      if (!cvars::allow_nui_initialization) {
+        break;
+      }
+      if (!buffer_ptr) {
+        return X_E_INVALIDARG;
+      }
+      return kernel_state_->nui_identity()->OnProfileRecognized(
+          xe::load_and_swap<uint32_t>(buffer),
+          xe::load_and_swap<uint64_t>(buffer + 8));
     }
     case 0x0002C003:
     case 0x0002C004: {

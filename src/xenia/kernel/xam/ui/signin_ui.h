@@ -26,7 +26,8 @@ class SigninUI final : public XamGamepadDialog {
 
   ~SigninUI() = default;
 
-  // For a Kinect player: their hand can choose OK or Cancel.
+  // For a Kinect player: their hand can choose their own profile, OK or
+  // Cancel. Held items: 0 OK, 1 Cancel, 2 on the profiles in turn.
   void EnableKinectCursor(uint32_t tracking_id) {
     kinect_cursor_.Enable(tracking_id);
   }
@@ -35,6 +36,9 @@ class SigninUI final : public XamGamepadDialog {
 
  private:
   void SignIn();
+  // Signs the Kinect player in as the profile: where it's signed in already,
+  // else in a free place, never in another player's.
+  void SignInKinectPlayer(uint64_t xuid);
 
   void OnDraw(ImGuiIO& io) override;
 
