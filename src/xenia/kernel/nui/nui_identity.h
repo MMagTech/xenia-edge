@@ -103,8 +103,10 @@ class NuiIdentity {
   bool FindUserIndex(uint32_t slot, uint32_t& user_index_out);
   bool FindSlot(uint32_t user_index, uint32_t& slot_out);
   // Tells everyone the bindings changed (0x6001D) and has the title read
-  // them again (0x2C00F). Without the lock held.
-  void AnnounceBindings(uint32_t user_index);
+  // them again (0x2C00F). Without the lock held. On the calling thread, for
+  // a change a title's own call makes, the title's handler is called at once
+  // there, before the notification; else on a thread of its own, after it.
+  void AnnounceBindings(uint32_t user_index, bool on_calling_thread = false);
 
   // The last answer for each tracking ID.
   struct MatchAnswer {

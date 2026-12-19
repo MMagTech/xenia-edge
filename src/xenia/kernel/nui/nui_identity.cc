@@ -186,18 +186,36 @@ X_HRESULT NuiIdentity::OnProfileRecognized(uint32_t slot, uint64_t xuid) {
     }
     BindSlot(slot, user_index);
   }
-  AnnounceBindings(user_index);
+  AnnounceBindings(user_index, true);
   return X_E_SUCCESS;
 }
 
-void NuiIdentity::AnnounceBindings(uint32_t user_index) {
-  kernel_state_->BroadcastNotification(kXNotificationSystemNUIBindingChanged,
-                                       user_index);
+void NuiIdentity::AnnounceBindings(uint32_t user_index,
+                                   bool on_calling_thread) {
   uint32_t handler;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     handler = handler_;
   }
+  // As xam 17559 does where a title's call changes a binding (0x816E2E30,
+  // 0x8180DB38, 0x8180F280): the title's handler first, at once and on the
+  // calling thread, so the identity runtime knows before the call returns,
+  // then the notification. The console's Kinect ID setup clears a slot
+  // straight after XamUserNuiUnbind, which its runtime refuses until it has
+  // heard the slot is nobody's.
+  if (on_calling_thread && handler && XThread::IsInThread()) {
+    uint64_t args[] = {kMessageBindingsChanged, 0};
+    const uint32_t result = uint32_t(kernel_state_->processor()->Execute(
+        XThread::GetCurrentThread()->thread_state(), handler, args,
+        xe::countof(args)));
+    XELOGI("NUI identity: the title's handler took {:08X} at once: {:08X}",
+           kMessageBindingsChanged, result);
+    kernel_state_->BroadcastNotification(kXNotificationSystemNUIBindingChanged,
+                                         user_index);
+    return;
+  }
+  kernel_state_->BroadcastNotification(kXNotificationSystemNUIBindingChanged,
+                                       user_index);
   if (handler) {
     CallHandler(handler, kMessageBindingsChanged, {});
   }
@@ -323,7 +341,7 @@ bool NuiIdentity::UnbindUser(uint32_t user_index) {
     XELOGI("NUI identity: slot {} is free again", slot);
     SaveBindings();
   }
-  AnnounceBindings(user_index);
+  AnnounceBindings(user_index, true);
   return true;
 }
 
