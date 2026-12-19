@@ -461,6 +461,9 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       if (!buffer_ptr) {
         return X_E_INVALIDARG;
       }
+      XELOGI("XamApp: NUI identity recognized slot {} as {:016X}",
+             xe::load_and_swap<uint32_t>(buffer),
+             xe::load_and_swap<uint64_t>(buffer + 8));
       return kernel_state_->nui_identity()->OnProfileRecognized(
           xe::load_and_swap<uint32_t>(buffer),
           xe::load_and_swap<uint64_t>(buffer + 8));

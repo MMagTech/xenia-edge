@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -800,25 +801,122 @@ dword_result_t XamUserNuiUnbind_entry(dword_t user_index) {
   if (user_index >= XUserMaxUserCount) {
     return X_E_INVALIDARG;
   }
-  if (!kernel_state()->nui_identity()->UnbindUser(user_index)) {
-    return X_E_NO_SUCH_USER;
-  }
-  return X_E_SUCCESS;
+  const bool unbound = kernel_state()->nui_identity()->UnbindUser(user_index);
+  XELOGI("XamUserNuiUnbind({}): {}", uint32_t(user_index),
+         unbound ? "unbound" : "no slot bound");
+  return unbound ? X_E_SUCCESS : X_E_NO_SUCH_USER;
 }
 DECLARE_XAM_EXPORT1(XamUserNuiUnbind, kNone, kImplemented);
 
+// What XamNuiPlayerEngagementUpdate tells the caller about a skeleton frame:
+// the engaged player, if the frame has them, and the tracked players.
 struct X_NUI_PLAYER_ENGAGEMENT_UPDATE {
-  uint8_t data[0x1C];
+  xe::be<uint32_t> engaged_tracking_id;
+  xe::be<uint32_t> engaged_index;
+  xe::be<uint32_t> engaged_user_index;
+  xe::be<uint32_t> engaged_enrollment_index;
+  xe::be<uint32_t> tracked_count;
+  xe::be<uint32_t> tracked_indices[2];
 };
 static_assert_size(X_NUI_PLAYER_ENGAGEMENT_UPDATE, 0x1C);
 
+// A skeleton frame as titles hand it to the system (message 0x2B002): a
+// 0x30-byte header, then six NUI_SKELETON_DATA of 0x1C0 bytes. The system's
+// own frame is longer, with the tracking IDs it wants the tracker to follow
+// at +0xACC and +0xAD0.
+constexpr uint32_t kNuiFrameSkeletons = 0x30;
+constexpr uint32_t kNuiFrameChosenIds = 0xACC;
+constexpr uint32_t kNuiSkeletonCount = 6;
+constexpr uint32_t kNuiSkeletonSize = 0x1C0;
+constexpr uint32_t kNuiSkeletonTracked = 2;
+
+// Counts the frame's tracked players and finds the engaged one, as xam 17559
+// does (0x8198B1E8, export 0x892). It also picks the two players the tracker
+// is to follow, the closest across the floor with 0.3 m off for one already
+// tracked and the engaged player first, and writes their tracking IDs into
+// the frame, where the system's frame has room for them: as on the console,
+// past the end of a frame of a title's own size. The same choice as Davi
+// Carlos's ChoosePlayers for Kixenia (https://github.com/davicarlos/kixenia,
+// src/xenia/kernel/xam/xam_nui_hud.cc, BSD-3), checked against the console's
+// code. The Kinect ID setup's wave screen runs its wave detector for each
+// tracked player this counts.
 void XamNuiPlayerEngagementUpdate_entry(
-    lpunknown_t unk1, unknown_t unk2,
-    pointer_t<X_NUI_PLAYER_ENGAGEMENT_UPDATE> engagement_data) {
-  // always cleared before new data written
-  std::memset(engagement_data, 0, sizeof(X_NUI_PLAYER_ENGAGEMENT_UPDATE));
+    lpvoid_t frame_ptr, dword_t engaged_tracking_id,
+    pointer_t<X_NUI_PLAYER_ENGAGEMENT_UPDATE> out) {
+  if (out) {
+    std::memset(out, 0, sizeof(X_NUI_PLAYER_ENGAGEMENT_UPDATE));
+    out->engaged_index = 0xFFFFFFFF;
+    out->engaged_user_index = 0xFE;
+    out->engaged_enrollment_index = 0xFFFFFFFE;
+  }
+  if (!frame_ptr) {
+    return;
+  }
+  uint8_t* frame = frame_ptr.as<uint8_t*>();
+  const uint32_t engaged_id = engaged_tracking_id;
+  uint32_t chosen_ids[2] = {};
+  float chosen_scores[2] = {FLT_MAX, FLT_MAX};
+  uint32_t tracked_count = 0;
+  for (uint32_t i = 0; i < kNuiSkeletonCount; ++i) {
+    const uint8_t* skeleton = frame + kNuiFrameSkeletons + i * kNuiSkeletonSize;
+    const uint32_t state = xe::load_and_swap<uint32_t>(skeleton);
+    if (!state) {
+      continue;
+    }
+    const uint32_t id = xe::load_and_swap<uint32_t>(skeleton + 4);
+    if (state == kNuiSkeletonTracked) {
+      // The block has room for two; a frame never has more tracked.
+      if (out && tracked_count < 2) {
+        out->tracked_indices[tracked_count] = i;
+      }
+      ++tracked_count;
+    }
+    float score;
+    if (engaged_id && id == engaged_id) {
+      if (out) {
+        out->engaged_tracking_id = id;
+        out->engaged_index = i;
+        out->engaged_user_index = xe::load_and_swap<uint32_t>(skeleton + 0xC);
+        out->engaged_enrollment_index =
+            xe::load_and_swap<uint32_t>(skeleton + 8);
+      }
+      score = 0.0f;
+    } else {
+      // The distance across the floor: the position with its height left
+      // out.
+      const float x = xe::load_and_swap<float>(skeleton + 0x10);
+      const float z = xe::load_and_swap<float>(skeleton + 0x18);
+      score = std::sqrt(x * x + z * z);
+      if (state == kNuiSkeletonTracked) {
+        score -= 0.3f;
+      }
+      score = std::max(score, 0.1f);
+    }
+    uint32_t candidate = id;
+    for (uint32_t n = 0; n < 2; ++n) {
+      if (score < chosen_scores[n]) {
+        std::swap(score, chosen_scores[n]);
+        std::swap(candidate, chosen_ids[n]);
+      }
+    }
+  }
+  if (out) {
+    out->tracked_count = std::min(tracked_count, 2u);
+  }
+  xe::store_and_swap<uint32_t>(frame + kNuiFrameChosenIds, chosen_ids[0]);
+  xe::store_and_swap<uint32_t>(frame + kNuiFrameChosenIds + 4, chosen_ids[1]);
+  // Which step a system app's Kinect screen reached: a change in how many
+  // players it is told are tracked, the first times.
+  static uint32_t last_count = 0;
+  static uint32_t changes_logged = 0;
+  if (tracked_count != last_count && changes_logged < 32) {
+    ++changes_logged;
+    XELOGI("XamNuiPlayerEngagementUpdate: {} tracked (was {}), engaged {:X}",
+           tracked_count, last_count, engaged_id);
+  }
+  last_count = tracked_count;
 }
-DECLARE_XAM_EXPORT1(XamNuiPlayerEngagementUpdate, kNone, kStub);
+DECLARE_XAM_EXPORT1(XamNuiPlayerEngagementUpdate, kNone, kImplemented);
 
 }  // namespace xam
 }  // namespace kernel
