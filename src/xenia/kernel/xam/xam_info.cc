@@ -927,6 +927,23 @@ X_HRESULT_result_t XamPackageManagerGetFilePathW_entry(lpu16string_t name_ptr,
 }
 DECLARE_XAM_EXPORT1(XamPackageManagerGetFilePathW, kNone, kImplemented);
 
+// Finds the system package that holds a file indexed by name (the Kinect ID
+// setup looks for the speech database this way) and gives its path. None of
+// the system packages is indexed here, so there's no such file, which the
+// setup carries on without.
+X_HRESULT_result_t XamPackageManagerFindPackageContainingIndexedXEX_entry(
+    lpstring_t name_ptr, lpvoid_t path_ptr, dword_t path_count,
+    lpvoid_t unknown_ptr) {
+  if (!name_ptr) {
+    return X_E_INVALIDARG;
+  }
+  XELOGI("XamPackageManagerFindPackageContainingIndexedXEX({}): not found",
+         name_ptr.value());
+  return kPackageFileNotFound;
+}
+DECLARE_XAM_EXPORT1(XamPackageManagerFindPackageContainingIndexedXEX, kNone,
+                    kStub);
+
 void XamLoaderTerminateTitle_entry() { kernel_state()->ExitToDashboard(); }
 DECLARE_XAM_EXPORT1(XamLoaderTerminateTitle, kNone, kSketchy);
 

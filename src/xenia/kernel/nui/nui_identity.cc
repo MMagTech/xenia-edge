@@ -301,6 +301,21 @@ bool NuiIdentity::GetSlot(uint32_t user_index, uint32_t& slot_out) {
   return FindSlot(user_index, slot_out);
 }
 
+bool NuiIdentity::UnbindUser(uint32_t user_index) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    uint32_t slot;
+    if (!FindSlot(user_index, slot)) {
+      return false;
+    }
+    slot_xuids_[slot] = 0;
+    XELOGI("NUI identity: slot {} is free again", slot);
+    SaveBindings();
+  }
+  AnnounceBindings(user_index);
+  return true;
+}
+
 bool NuiIdentity::FindSlot(uint32_t user_index, uint32_t& slot_out) {
   LoadBindings();
   const auto* profile = kernel_state_->xam_state()->GetUserProfile(user_index);

@@ -70,6 +70,10 @@ class NuiIdentity {
 
   bool GetUserIndex(uint32_t slot, uint32_t& user_index_out);
   bool GetSlot(uint32_t user_index, uint32_t& slot_out);
+  // Lets go of the slot bound to the profile signed in as user_index, as
+  // the console's Kinect ID setup does before enrolling them again. Returns
+  // whether there was one.
+  bool UnbindUser(uint32_t user_index);
 
  private:
   // Calls the title's handler with the message and a buffer of the words, on

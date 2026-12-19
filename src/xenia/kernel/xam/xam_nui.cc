@@ -23,6 +23,9 @@
 #include "xenia/kernel/nui/nui_data_store.h"
 #include "xenia/kernel/nui/nui_identity.h"
 #include "xenia/kernel/util/shim_utils.h"
+#include "xenia/kernel/xam/user_profile.h"
+#include "xenia/kernel/xam/user_settings.h"
+#include "xenia/kernel/xam/user_tracker.h"
 #include "xenia/kernel/xam/xam_private.h"
 #include "xenia/kernel/xam/xam_state.h"
 #include "xenia/kernel/xthread.h"
@@ -728,35 +731,81 @@ dword_result_t XamWriteBiometricData_entry(qword_t xuid, lpdword_t version_ptr,
 }
 DECLARE_XAM_EXPORT1(XamWriteBiometricData, kUserProfiles, kImplemented);
 
+// Whether the profile signs in with Kinect ID: the console keeps it in the
+// profile's XPROFILE_NUI_BIOMETRIC_SIGNIN setting. The Kinect ID setup turns
+// it on once it has written the player's biometric data, and turning it off
+// deletes that data, as xam 17559 does (0x816DE380).
 dword_result_t XamUserNuiEnableBiometric_entry(dword_t user_index,
                                                int_t enable) {
-  // Whether the profile signs in with Kinect ID. Titles enrolling a player
-  // turn it on once they've written the player's biometric data.
   if (user_index >= XUserMaxUserCount) {
     return X_E_INVALIDARG;
   }
   XELOGI("XamUserNuiEnableBiometric({}, {})", uint32_t(user_index),
          int32_t(enable));
+  auto* xam = kernel_state()->xam_state();
+  const auto* profile = xam->GetUserProfile(uint32_t(user_index));
+  if (!profile) {
+    return X_E_NO_SUCH_USER;
+  }
+  const UserSetting setting(UserSettingId::XPROFILE_NUI_BIOMETRIC_SIGNIN,
+                            int32_t(enable ? 1 : 0));
+  xam->user_tracker()->UpsertSetting(profile->xuid(), kDashboardID, &setting);
+  if (!enable) {
+    kernel_state()->nui_data_store()->Delete(
+        nui::NuiDataStore::Kind::kProfileBiometric,
+        nui::NuiDataStore::ProfileKey(profile->xuid()));
+  }
   return X_E_SUCCESS;
 }
-DECLARE_XAM_EXPORT1(XamUserNuiEnableBiometric, kNone, kSketchy);
+DECLARE_XAM_EXPORT1(XamUserNuiEnableBiometric, kNone, kImplemented);
+
+// As xam 17559 does (0x816DE330): FALSE for a user with no profile.
+dword_result_t XamUserNuiIsBiometricEnabled_entry(dword_t user_index) {
+  if (user_index >= XUserMaxUserCount) {
+    return 0;
+  }
+  auto* xam = kernel_state()->xam_state();
+  auto* profile = xam->GetUserProfile(uint32_t(user_index));
+  if (!profile) {
+    return 0;
+  }
+  const auto setting = xam->user_tracker()->GetSetting(
+      profile, kDashboardID,
+      uint32_t(UserSettingId::XPROFILE_NUI_BIOMETRIC_SIGNIN));
+  return setting && uint32_t(setting->get_data()->data.u32) != 0 ? 1 : 0;
+}
+DECLARE_XAM_EXPORT1(XamUserNuiIsBiometricEnabled, kNone, kImplemented);
 
 dword_result_t XamUserNuiGetEnrollmentIndex_entry(dword_t user_index,
                                                   lpdword_t index_ptr) {
   // Which of the identity runtime's enrollments is the profile's, for one
-  // the console has already matched. Titles load the profile's identity data
-  // themselves without it.
+  // the console has already matched. As xam 17559 does (0x816DADA8), an
+  // unbound user gets nui::NuiIdentity::kAnswerNobody.
+  if (user_index >= XUserMaxUserCount || !index_ptr) {
+    return X_E_INVALIDARG;
+  }
   uint32_t slot;
-  const bool bound = kernel_state()->nui_identity()->GetSlot(user_index, slot);
-  if (!bound) {
+  if (!kernel_state()->nui_identity()->GetSlot(user_index, slot)) {
+    *index_ptr = nui::NuiIdentity::kAnswerNobody;
     return X_E_NO_SUCH_USER;
   }
-  if (index_ptr) {
-    *index_ptr = slot;
+  *index_ptr = slot;
+  return X_E_SUCCESS;
+}
+DECLARE_XAM_EXPORT1(XamUserNuiGetEnrollmentIndex, kNone, kImplemented);
+
+// Lets go of the user's enrollment, as xam 17559 does (0x816DAE88). The
+// Kinect ID setup does this before it enrolls a player again.
+dword_result_t XamUserNuiUnbind_entry(dword_t user_index) {
+  if (user_index >= XUserMaxUserCount) {
+    return X_E_INVALIDARG;
+  }
+  if (!kernel_state()->nui_identity()->UnbindUser(user_index)) {
+    return X_E_NO_SUCH_USER;
   }
   return X_E_SUCCESS;
 }
-DECLARE_XAM_EXPORT1(XamUserNuiGetEnrollmentIndex, kNone, kSketchy);
+DECLARE_XAM_EXPORT1(XamUserNuiUnbind, kNone, kImplemented);
 
 struct X_NUI_PLAYER_ENGAGEMENT_UPDATE {
   uint8_t data[0x1C];
