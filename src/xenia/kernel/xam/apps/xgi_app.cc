@@ -587,6 +587,13 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
 
       for (uint32_t i = 0; i < write_achievements->num_achievements; i++) {
         const X_USER_ACHIEVEMENT& achievement = achievements[i];
+        // Titles show a profile error of their own when this fails for them.
+        XELOGI(
+            "XGIUserWriteAchievements: achievement {} for user {}{}",
+            achievement.achievement_id.get(), achievement.user_index.get(),
+            kernel_state_->xam_state()->GetUserProfile(achievement.user_index)
+                ? ""
+                : ", who has no profile signed in");
 
         kernel_state_->achievement_manager()->EarnAchievement(
             achievement.user_index, kernel_state_->title_id(),
@@ -979,6 +986,11 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
         if (user) {
           XELOGI("Player: {} Unlocked Avatar Award Asset ID: {}", user->name(),
                  avatar_asset.award_id.get());
+        } else {
+          XELOGI(
+              "XUserAwardAvatarAssets: asset {} for user {}, who has no "
+              "profile signed in",
+              avatar_asset.award_id.get(), avatar_asset.user_index.get());
         }
       }
 
