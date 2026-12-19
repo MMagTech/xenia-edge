@@ -18,7 +18,9 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <future>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -405,6 +407,25 @@ class EndSignals {
     State& state = GetState();
     std::lock_guard<std::mutex> lock(state.mutex);
     state.added.erase(added);
+  }
+
+  // Runs what's added now, for a process that is about to end without
+  // destroying anything (the window closing). Waits for it no longer than
+  // `limit`.
+  static void LeaveAllStopped(std::chrono::milliseconds limit) {
+    auto done = std::make_shared<std::promise<void>>();
+    std::future<void> finished = done->get_future();
+    std::thread([done] {
+      State& state = GetState();
+      {
+        std::lock_guard<std::mutex> lock(state.mutex);
+        for (auto& [added, leave_stopped] : state.added) {
+          leave_stopped();
+        }
+      }
+      done->set_value();
+    }).detach();
+    finished.wait_for(limit);
   }
 
  private:
@@ -954,6 +975,12 @@ std::unique_ptr<KinectCamera> KinectCamera::Open(
     return playback;
   }
   return OpenKinectCamera();
+}
+
+void LeaveKinectStopped() {
+#if XE_PLATFORM_LINUX
+  EndSignals::LeaveAllStopped(std::chrono::seconds(2));
+#endif
 }
 
 }  // namespace nui

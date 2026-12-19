@@ -27,6 +27,7 @@
 #include "xenia/base/threading.h"
 #include "xenia/config.h"
 #include "xenia/emulator.h"
+#include "xenia/kernel/nui/kinect_camera.h"
 #include "xenia/kernel/xam/live_friends.h"
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/net/internet_transport.h"
@@ -569,6 +570,9 @@ void EmulatorApp::OnDestroy() {
 
   // The exit below skips what tells other instances this one is going.
   net::LeaveInternet(std::chrono::seconds(1));
+
+  // The exit below skips closing the Kinect, which would go on streaming.
+  kernel::nui::LeaveKinectStopped();
 
   // TODO(DrChat): Remove this code and do a proper exit.
   XELOGI("Cheap-skate exit!");

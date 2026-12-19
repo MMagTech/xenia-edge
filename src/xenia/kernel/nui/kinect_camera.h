@@ -75,6 +75,12 @@ class KinectCamera {
   virtual void Stop() = 0;
 };
 
+// Leaves an open sensor as a stop does (streams and projector off, light off),
+// for a process about to end without closing it: the app's quit skips every
+// destructor. Waits for the sensor no longer than 2 seconds. Does nothing
+// without a sensor.
+void LeaveKinectStopped();
+
 // For measuring how long frames take to reach titles: an event as a frame
 // passes a stage, with a value, to kinect_timing_log (milliseconds since its
 // first event). Does nothing without it.
