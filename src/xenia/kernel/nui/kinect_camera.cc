@@ -23,12 +23,14 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "xenia/base/cvar.h"
 #include "xenia/base/filesystem.h"
 #include "xenia/base/logging.h"
+#include "xenia/base/math.h"
 #include "xenia/base/platform.h"
 #include "xenia/base/string.h"
 #include "xenia/kernel/nui/kinect_libusb.h"
@@ -49,6 +51,13 @@ DEFINE_path(kinect_timing_log, "",
             "each stage on its way to a title to this CSV file - from the "
             "sensor (depth and color), the title's frame buffers queued and "
             "filled, the skeletons it tracks.",
+            "Kernel");
+
+DEFINE_bool(kinect_color_exposure, false,
+            "Have the Kinect's color camera expose as Kinect titles ask, as "
+            "the console's camera driver does. Off, the camera exposes by "
+            "itself and the gains titles ask for multiply its pictures. Off "
+            "until it's proven with players' faces.",
             "Kernel");
 
 DEFINE_path(kinect_playback_path, "",
@@ -513,6 +522,82 @@ void StoreLe16(uint8_t* p, uint16_t v) {
   p[1] = uint8_t(v >> 8);
 }
 
+// The color sensor chip's own registers, which the camera reads and writes for
+// the host with command 0x95 (as libfreenect does, https://github.com/
+// OpenKinect/libfreenect, src/flags.c): 1, the register, with the top bit to
+// write it, and the value. Their names are those of Linux's driver for the
+// chip (drivers/media/i2c/mt9m111.c). Measured on a Kinect for Xbox 360 (model
+// 1414) by the picture's brightness: a unit of the shutter is 54.2 us; a gain
+// is its low 7 bits over 32, doubled by bit 7 and by bit 8, and bits 9 and 10
+// do nothing; the shutter and gains written with bit 14 of the mode, its own
+// exposure, off stay once it's on again, until it comes to others; and writing
+// only the green gains doesn't move the others.
+constexpr uint16_t kCommandSensorChip = 0x95;
+constexpr uint16_t kChipWrite = 0x8000;
+constexpr uint16_t kChipShutter = 0x009;
+constexpr uint16_t kChipSync = 0x00D;
+constexpr uint16_t kChipSyncStock = 0x0008;
+constexpr uint16_t kChipSyncHold = 0x8000;
+constexpr uint16_t kChipGreen1Gain = 0x02B;
+constexpr uint16_t kChipBlueGain = 0x02C;
+constexpr uint16_t kChipRedGain = 0x02D;
+constexpr uint16_t kChipGreen2Gain = 0x02E;
+constexpr uint16_t kChipMode = 0x106;
+constexpr uint16_t kChipModeAutoExposure = 0x4000;
+constexpr uint16_t kChipConsoleMode = 0x7482;
+constexpr uint16_t kChipExposureLimits = 0x237;
+constexpr float kShutterUnitMs = 0.0542f;
+// A shutter longer than a frame (615 units at 30 frames a second) is kept: the
+// chip lengthens its own frames to fit, with the vertical blanking as it was
+// (measured: 1843 units, 100 ms, gives 10 color frames a second; depth stays
+// at 30). Its datasheet says the same of its own exposure, which slows the
+// frame rate in low light.
+constexpr uint16_t kMaxShutter = 0xFFFF;
+constexpr float kMaxChipGain = 127.0f / 32.0f * 4.0f;
+constexpr uint16_t kChipExposure[] = {kChipShutter, kChipGreen1Gain,
+                                      kChipBlueGain, kChipRedGain,
+                                      kChipGreen2Gain};
+
+// What the console's camera driver sets the chip's own exposure up with as
+// color starts, found by Davi Carlos for Kixenia (https://github.com/
+// davicarlos/kixenia, docs/kixenia/kinect/windows-runtime-1.8.md, section
+// 9.2). With what a Kinect has from power on, the exposure measured didn't
+// move at all, whatever the brightness it was to reach; with these it does,
+// both ways, and gives more light. Of the console's, only 0x257 and 0x258 are
+// left out: the length of a 60 and a 50 Hz flicker period in quarter rows, as
+// the chip's datasheet gives their defaults (537 and 644 there, 615 and 737
+// on a Kinect from power-up, 612 and 736 on the console). With the console's,
+// a dim room made for 12 frames a second instead of 30. The last has the chip
+// expose afresh when written, whatever its shutter and gains were set to.
+constexpr uint16_t kChipConsoleSettings[][2] = {{0x238, 0x0440},
+                                                {0x239, 0x1302},
+                                                {0x23B, 0x1254},
+                                                {0x25C, 0x1510},
+                                                {0x25D, 0x1A15},
+                                                {kChipMode, kChipConsoleMode},
+                                                {0x22E, 0x1044},
+                                                {0x22F, 0x9100},
+                                                {0x226, 0x730C},
+                                                {0x227, 0x730C},
+                                                {kChipExposureLimits, 0x8080}};
+
+float ChipGainToFloat(uint16_t value) {
+  return float(value & 0x7F) / 32.0f * (value & 0x80 ? 2.0f : 1.0f) *
+         (value & 0x100 ? 2.0f : 1.0f);
+}
+
+uint16_t FloatToChipGain(float gain) {
+  uint16_t doubled = 0;
+  if (gain > 127.0f / 32.0f * 2.0f) {
+    doubled = 0x180;
+    gain /= 4.0f;
+  } else if (gain > 127.0f / 32.0f) {
+    doubled = 0x80;
+    gain /= 2.0f;
+  }
+  return doubled | uint16_t(std::clamp(std::lround(gain * 32.0f), 1l, 127l));
+}
+
 class KinectCameraLinux : public KinectCamera {
  public:
   ~KinectCameraLinux() override {
@@ -602,6 +687,13 @@ class KinectCameraLinux : public KinectCamera {
         WriteRegister(0x0E, 0x1E) &&                    // 30 fps.
         WriteRegister(0x05, 0x01) &&                    // Color stream on.
         WriteRegister(0x47, mirror);
+    has_color_exposure_ = exposure_leaving_ = false;
+    exposure_wanted_ = ColorExposure();
+    exposure_wanted_manual_ = exposure_changed_ = false;
+    exposure_frames_left_ = 0;
+    if (color_configured && cvars::kinect_color_exposure) {
+      SetUpColorExposure();
+    }
     running_ = true;
     if (!end_signals_) {
       end_signals_ = EndSignals::Add([this] { LeaveStopped(); });
@@ -626,16 +718,59 @@ class KinectCameraLinux : public KinectCamera {
                                                     nullptr);
       }
     });
+    if (has_color_exposure_) {
+      exposure_thread_ = std::thread([this]() { ExposureMain(); });
+    }
     XELOGI("Kinect: depth{} stream started",
            color_streaming_ ? " and color" : "");
     return true;
   }
+
+  bool GetColorExposure(ColorExposure& exposure) const override {
+    std::lock_guard<std::mutex> lock(exposure_mutex_);
+    if (!has_color_exposure_) {
+      return false;
+    }
+    exposure = exposure_now_;
+    return true;
+  }
+
+  bool SetColorExposure(const ColorExposure* exposure) override {
+    std::lock_guard<std::mutex> lock(exposure_mutex_);
+    if (!has_color_exposure_) {
+      return false;
+    }
+    const ColorExposure wanted = exposure ? *exposure : ColorExposure();
+    if (exposure_wanted_manual_ == (exposure != nullptr) &&
+        !std::memcmp(&wanted, &exposure_wanted_, sizeof(wanted))) {
+      return true;
+    }
+    exposure_wanted_ = wanted;
+    exposure_wanted_manual_ = exposure != nullptr;
+    exposure_changed_ = true;
+    exposure_frames_left_ = kFramesToExposure;
+    exposure_wake_.notify_all();
+    return true;
+  }
+
+  bool IsColorExposurePending() const override {
+    return exposure_changed_ || exposure_sending_ || exposure_frames_left_ > 0;
+  }
+
+  float GetColorGainLeft() const override { return exposure_gain_left_; }
 
   bool IsColorStreaming() const override { return color_streaming_; }
 
   void Stop() override {
     if (!running_.exchange(false)) {
       return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(exposure_mutex_);
+      exposure_wake_.notify_all();
+    }
+    if (exposure_thread_.joinable()) {
+      exposure_thread_.join();
     }
     for (Stream* stream : {&depth_, &color_}) {
       for (libusb_transfer* transfer : stream->transfers) {
@@ -644,6 +779,9 @@ class KinectCameraLinux : public KinectCamera {
     }
     if (event_thread_.joinable()) {
       event_thread_.join();
+    }
+    if (has_color_exposure_) {
+      PutBackChip();
     }
     for (Stream* stream : {&depth_, &color_}) {
       for (libusb_transfer* transfer : stream->transfers) {
@@ -665,9 +803,21 @@ class KinectCameraLinux : public KinectCamera {
     if (!running_) {
       return;
     }
+    // Nothing else may talk to the camera meanwhile: the exposure thread
+    // finishes what it's sending, and sends nothing more.
+    if (has_color_exposure_) {
+      std::unique_lock<std::mutex> lock(exposure_mutex_);
+      exposure_leaving_ = true;
+      exposure_wake_.notify_all();
+      exposure_wake_.wait_for(lock, std::chrono::milliseconds(500),
+                              [this]() { return !exposure_busy_; });
+    }
     WriteRegister(0x06, 0x00);
     if (color_streaming_) {
       WriteRegister(0x05, 0x00);
+    }
+    if (has_color_exposure_) {
+      PutBackChip();
     }
   }
 
@@ -747,6 +897,240 @@ class KinectCameraLinux : public KinectCamera {
     XELOGW("Kinect: writing camera register {:04X} failed: {}", reg,
            usb_.libusb_error_name(result));
     return false;
+  }
+
+  bool ReadChip(uint16_t reg, uint16_t& value) {
+    uint8_t payload[6] = {1};
+    StoreLe16(payload + 2, reg);
+    uint8_t reply[6] = {};
+    for (int attempt = 0; attempt < 4; ++attempt) {
+      if (SendCommand(kCommandSensorChip, payload, sizeof(payload), reply,
+                      sizeof(reply)) >= int(sizeof(reply))) {
+        value = LoadLe16(reply + 4);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool WriteChip(uint16_t reg, uint16_t value) {
+    uint8_t payload[6] = {1};
+    StoreLe16(payload + 2, reg | kChipWrite);
+    StoreLe16(payload + 4, value);
+    uint8_t reply[6] = {};
+    for (int attempt = 0; attempt < 4; ++attempt) {
+      if (SendCommand(kCommandSensorChip, payload, sizeof(payload), reply,
+                      sizeof(reply)) >= 0) {
+        return true;
+      }
+    }
+    XELOGW("Kinect: writing color sensor register {:03X} failed", reg);
+    return false;
+  }
+
+  // The shutter and gains the chip exposes with, as it reads them.
+  bool ReadChipExposure(ColorExposure& exposure,
+                        uint16_t values[xe::countof(kChipExposure)]) {
+    for (size_t i = 0; i < xe::countof(kChipExposure); ++i) {
+      if (!ReadChip(kChipExposure[i], values[i])) {
+        return false;
+      }
+    }
+    exposure.time_ms = values[0] * kShutterUnitMs;
+    exposure.gains[0] = ChipGainToFloat(values[3]);
+    exposure.gains[1] = ChipGainToFloat(values[1]);
+    exposure.gains[2] = ChipGainToFloat(values[2]);
+    return values[0] && exposure.gains[0] && exposure.gains[1] &&
+           exposure.gains[2];
+  }
+
+  // The shutter and gains the chip's own exposure has chosen.
+  bool ReadOwnExposure() {
+    ColorExposure exposure;
+    uint16_t values[xe::countof(kChipExposure)];
+    if (!ReadChipExposure(exposure, values)) {
+      return false;
+    }
+    std::lock_guard<std::mutex> lock(exposure_mutex_);
+    exposure_own_ = exposure_now_ = exposure;
+    return true;
+  }
+
+  // As color starts: whether the chip's exposure can be set, and the console's
+  // settings for its own. What the chip had is kept, to be put back when the
+  // sensor stops, so whatever uses the sensor next finds it as it was.
+  void SetUpColorExposure() {
+    ColorExposure own;
+    if (!ReadChipExposure(own, chip_found_exposure_)) {
+      XELOGW("Kinect: the color sensor's exposure can't be read");
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(exposure_mutex_);
+      exposure_own_ = exposure_now_ = own;
+    }
+    for (size_t i = 0; i < xe::countof(kChipConsoleSettings); ++i) {
+      if (!ReadChip(kChipConsoleSettings[i][0], chip_found_settings_[i])) {
+        XELOGW("Kinect: the color sensor's exposure settings can't be read");
+        return;
+      }
+    }
+    for (const auto& setting : kChipConsoleSettings) {
+      if (!WriteChip(setting[0], setting[1])) {
+        PutBackChip();
+        return;
+      }
+    }
+    has_color_exposure_ = true;
+    XELOGI(
+        "Kinect: color exposure as titles ask; the sensor's own is {:.1f} ms, "
+        "gains {:.2f} {:.2f} {:.2f}",
+        exposure_own_.time_ms, exposure_own_.gains[0], exposure_own_.gains[1],
+        exposure_own_.gains[2]);
+  }
+
+  // The chip as SetUpColorExposure found it.
+  void PutBackChip() {
+    WriteChip(kChipSync, kChipSyncStock | kChipSyncHold);
+    for (size_t i = 0; i < xe::countof(kChipExposure); ++i) {
+      WriteChip(kChipExposure[i], chip_found_exposure_[i]);
+    }
+    WriteChip(kChipSync, kChipSyncStock);
+    for (size_t i = 0; i < xe::countof(kChipConsoleSettings); ++i) {
+      WriteChip(kChipConsoleSettings[i][0], chip_found_settings_[i]);
+    }
+    exposure_manual_ = false;
+    exposure_gain_left_ = 1.0f;
+  }
+
+  // Back to the chip's own exposure, with the console's settings for it.
+  void RestoreOwnExposure() {
+    for (const auto& setting : kChipConsoleSettings) {
+      if (setting[0] == kChipMode || setting[0] == kChipExposureLimits) {
+        WriteChip(setting[0], setting[1]);
+      }
+    }
+    exposure_manual_ = false;
+    exposure_gain_left_ = 1.0f;
+  }
+
+  void SendColorExposure(const ColorExposure* wanted) {
+    if (!wanted) {
+      if (exposure_manual_) {
+        RestoreOwnExposure();
+        ColorExposure own;
+        {
+          std::lock_guard<std::mutex> lock(exposure_mutex_);
+          own = exposure_now_ = exposure_own_;
+        }
+        LogColorExposure("own again", own, 1.0f);
+      }
+      return;
+    }
+    if (!exposure_manual_) {
+      ReadOwnExposure();
+    }
+    ColorExposure exposure = *wanted;
+    if (!(exposure.time_ms > 0.0f)) {
+      exposure.time_ms = exposure_own_.time_ms;
+    }
+    if (!(exposure.gains[1] > 0.0f)) {
+      exposure.gains[1] = exposure_own_.gains[1];
+    }
+    for (float& gain : exposure.gains) {
+      if (!(gain > 0.0f)) {
+        gain = exposure.gains[1] * exposure_own_.gains[&gain - exposure.gains] /
+               exposure_own_.gains[1];
+      }
+    }
+    // A time longer than a frame slows the color stream to fit it, as the
+    // chip does by itself. What the gains can't reach is left to multiply all
+    // colors by, so they keep their balance.
+    const uint16_t shutter = uint16_t(std::clamp(
+        std::lround(exposure.time_ms / kShutterUnitMs), 1l, long(kMaxShutter)));
+    const float scale = exposure.time_ms / (shutter * kShutterUnitMs);
+    const float largest =
+        scale *
+        std::max({exposure.gains[0], exposure.gains[1], exposure.gains[2]});
+    const float left = std::max(largest / kMaxChipGain, 1.0f);
+    auto chip_gain = [&](int color) {
+      return FloatToChipGain(exposure.gains[color] * scale / left);
+    };
+    WriteChip(kChipSync, kChipSyncStock | kChipSyncHold);
+    WriteChip(kChipMode, kChipConsoleMode & ~kChipModeAutoExposure);
+    exposure_manual_ = true;
+    WriteChip(kChipShutter, shutter);
+    WriteChip(kChipGreen1Gain, chip_gain(1));
+    WriteChip(kChipBlueGain, chip_gain(2));
+    WriteChip(kChipRedGain, chip_gain(0));
+    WriteChip(kChipGreen2Gain, chip_gain(1));
+    WriteChip(kChipSync, kChipSyncStock);
+    exposure_gain_left_ = left;
+    {
+      std::lock_guard<std::mutex> lock(exposure_mutex_);
+      exposure_now_ = exposure;
+    }
+    LogColorExposure("set", exposure, left);
+  }
+
+  // The first changes and every hundredth, with what the chip reads back.
+  void LogColorExposure(const char* what, const ColorExposure& exposure,
+                        float left) {
+    const uint32_t count = exposure_log_count_++;
+    if (count >= 40 && count % 100) {
+      return;
+    }
+    ColorExposure chip;
+    uint16_t values[xe::countof(kChipExposure)];
+    const bool read = ReadChipExposure(chip, values);
+    XELOGI(
+        "Kinect: color {} {:.1f} ms, gains {:.2f} {:.2f} {:.2f}, {:.2f} left; "
+        "the sensor reads {}",
+        what, exposure.time_ms, exposure.gains[0], exposure.gains[1],
+        exposure.gains[2], left,
+        read
+            ? fmt::format("{:.1f} ms, gains {:.2f} {:.2f} {:.2f}", chip.time_ms,
+                          chip.gains[0], chip.gains[1], chip.gains[2])
+            : std::string("nothing"));
+  }
+
+  // Sends the exposure changes, on a thread of its own: with the streams
+  // running, a command may run their callbacks on the thread sending it,
+  // which mustn't hold a lock they take.
+  void ExposureMain() {
+    std::unique_lock<std::mutex> lock(exposure_mutex_);
+    while (true) {
+      const bool woken =
+          exposure_wake_.wait_for(lock, std::chrono::seconds(1), [this]() {
+            return !running_ || exposure_leaving_ || exposure_changed_;
+          });
+      if (!running_ || exposure_leaving_) {
+        return;
+      }
+      if (!woken) {
+        // The light may have changed.
+        if (!exposure_manual_) {
+          exposure_busy_ = true;
+          lock.unlock();
+          ReadOwnExposure();
+          lock.lock();
+          exposure_busy_ = false;
+          exposure_wake_.notify_all();
+        }
+        continue;
+      }
+      const ColorExposure wanted = exposure_wanted_;
+      const bool manual = exposure_wanted_manual_;
+      // Another may be asked for while this one is sent.
+      exposure_sending_ = exposure_busy_ = true;
+      exposure_changed_ = false;
+      lock.unlock();
+      SendColorExposure(manual ? &wanted : nullptr);
+      lock.lock();
+      exposure_frames_left_ = kFramesToExposure;
+      exposure_sending_ = exposure_busy_ = false;
+      exposure_wake_.notify_all();
+    }
   }
 
   struct Stream {
@@ -842,6 +1226,13 @@ class KinectCameraLinux : public KinectCamera {
                 data_size);
     stream.frame_size += data_size;
     if (flag == (stream.flag_base | 0x5)) {
+      if (stream.flag_base == kColorFlagBase) {
+        std::atomic<int>& left = stream.camera->exposure_frames_left_;
+        if (!stream.camera->exposure_changed_ &&
+            !stream.camera->exposure_sending_ && left > 0) {
+          --left;
+        }
+      }
       if (!stream.frame_damaged && stream.frame_size == stream.frame.size()) {
         stream.callback(stream.frame.data(), stream.frame_size,
                         LoadLe32(packet + 8));
@@ -863,6 +1254,28 @@ class KinectCameraLinux : public KinectCamera {
   std::thread event_thread_;
   // With EndSignals.
   int end_signals_ = 0;
+  // The color chip's exposure, with kinect_color_exposure. Frames being read
+  // out and being exposed as it changes are still the old ones.
+  static constexpr int kFramesToExposure = 2;
+  bool has_color_exposure_ = false;
+  uint16_t chip_found_exposure_[xe::countof(kChipExposure)] = {};
+  uint16_t chip_found_settings_[xe::countof(kChipConsoleSettings)] = {};
+  std::thread exposure_thread_;
+  mutable std::mutex exposure_mutex_;
+  std::condition_variable exposure_wake_;
+  // While leaving, and while it talks to the camera.
+  bool exposure_leaving_ = false;
+  bool exposure_busy_ = false;
+  ColorExposure exposure_own_;
+  ColorExposure exposure_now_;
+  ColorExposure exposure_wanted_;
+  bool exposure_wanted_manual_ = false;
+  std::atomic<bool> exposure_manual_ = false;
+  std::atomic<bool> exposure_changed_ = false;
+  std::atomic<bool> exposure_sending_ = false;
+  std::atomic<int> exposure_frames_left_ = 0;
+  std::atomic<float> exposure_gain_left_ = 1.0f;
+  uint32_t exposure_log_count_ = 0;
 };
 
 // The motor device: the tilt motor, its accelerometer and the LED.

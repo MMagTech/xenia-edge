@@ -69,12 +69,20 @@ class PsCamDevice {
     bool window = false;
     int32_t window_x = 0;
     int32_t window_y = 0;
-    // The red, green and blue gains, which the identity runtime's exposure
-    // control raises until the face is bright enough. The sensor exposes
-    // itself, so they're applied on top of its own exposure.
-    float gains[3] = {1.0f, 1.0f, 1.0f};
+    // With manual exposure, the exposure time in milliseconds and the red,
+    // green and blue gains of the sensor's, 0 for one the title leaves to the
+    // camera. 4D5308C9 sets the time and the green gain, for its pictures
+    // of the players; the identity runtime all of them, until the face is
+    // bright enough.
+    bool manual_exposure = false;
+    float exposure_ms = 0.0f;
+    float gains[3] = {};
   };
+  // In effect once the request setting them completes (QueueAsyncCompletion).
   void SetColorSettings(const ColorSettings& settings);
+  // The exposure time in milliseconds and the gains in use, as a title reads
+  // them back.
+  void GetColorExposure(float& exposure_ms, float gains[3]);
 
   void Shutdown();
 
@@ -114,6 +122,9 @@ class PsCamDevice {
   std::vector<uint8_t> color_frame_;
   bool color_frame_ready_ = false;
   ColorSettings color_settings_;
+  // Asked for, with the request setting them not completed yet.
+  ColorSettings next_color_settings_;
+  void ApplyColorExposure();
   // The generation of the color settings, which completing a 0x23 request
   // advances. Only the worker touches it.
   uint8_t color_settings_generation_ = 0;

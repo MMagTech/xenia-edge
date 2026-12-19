@@ -69,6 +69,24 @@ class KinectCamera {
   // Whether titles should be given a simulated tilt motor, the camera having
   // none of its own.
   virtual bool NeedsSimulatedMotor() const { return false; }
+  // How color is exposed: the time, and the red, green and blue gains. 0 for
+  // what the camera is to choose: its own time, or, for a gain, what keeps its
+  // white balance beside the green one.
+  struct ColorExposure {
+    float time_ms = 0.0f;
+    float gains[3] = {};
+  };
+  // What the color camera exposes with now. False if it can't tell.
+  virtual bool GetColorExposure(ColorExposure& exposure) const { return false; }
+  // Has the color camera expose like this rather than by itself, or, without
+  // one, by itself again. False if it can't be told. Done on another thread,
+  // once the streams run.
+  virtual bool SetColorExposure(const ColorExposure* exposure) { return false; }
+  // Whether color frames don't have what SetColorExposure last asked for yet.
+  virtual bool IsColorExposurePending() const { return false; }
+  // What the frames are still to be multiplied by, if more was asked for than
+  // the camera reaches.
+  virtual float GetColorGainLeft() const { return 1.0f; }
   // For recording frames of its own beside the ones titles get, such as a
   // webcam's pictures. Set before Start.
   virtual void SetRecorder(KinectRecorder* recorder) {}

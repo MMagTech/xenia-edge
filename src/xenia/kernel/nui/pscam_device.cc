@@ -28,6 +28,7 @@
 #include "xenia/kernel/xthread.h"
 
 DECLARE_bool(log_kinect);
+DECLARE_bool(kinect_color_exposure);
 
 DEFINE_bool(kinect_packed_depth, false,
             "Hand Kinect titles depth as the sensor sends it, 11 bits a pixel "
@@ -102,13 +103,19 @@ constexpr float kColorScale = 0.915f;
 constexpr float kColorOffsetX = -12.5f;
 constexpr float kColorOffsetY = 26.5f;
 
+// What a camera whose exposure can't be set is taken to expose with by itself:
+// about what a Kinect's does in a living room. What a title asks for beyond
+// that is made up for in the picture.
+constexpr float kNominalExposureMs = 25.0f;
+constexpr float kNominalGain = 8.0f;
+
 // Makes the sensor's 8-bit Bayer (GRBG) color frame the one a title is
 // handed, the same format: registered to depth (unless it is already), with
 // the window on the quarter of it around the window's center at twice the
-// size, and with the title's gains.
+// size, and multiplied by the gains.
 void ViewColorFrame(const uint8_t* in,
-                    const PsCamDevice::ColorSettings& settings, bool registered,
-                    uint8_t* out) {
+                    const PsCamDevice::ColorSettings& settings,
+                    const float gains[3], bool registered, uint8_t* out) {
   const float scale = registered ? 1.0f : kColorScale;
   const float offset_x = registered ? 0.0f : kColorOffsetX;
   const float offset_y = registered ? 0.0f : kColorOffsetY;
@@ -171,11 +178,10 @@ void ViewColorFrame(const uint8_t* in,
       float value;
       if ((x ^ y) & 1) {
         // Red on even rows, blue on odd ones.
-        value = y & 1 ? sample(0, 1, x, y) * settings.gains[2]
-                      : sample(1, 0, x, y) * settings.gains[0];
+        value = y & 1 ? sample(0, 1, x, y) * gains[2]
+                      : sample(1, 0, x, y) * gains[0];
       } else {
-        value = (sample(0, 0, x, y) + sample(1, 1, x, y)) * 0.5f *
-                settings.gains[1];
+        value = (sample(0, 0, x, y) + sample(1, 1, x, y)) * 0.5f * gains[1];
       }
       out[y * kWidth + x] = uint8_t(std::min(value + 0.5f, 255.0f));
     }
@@ -241,10 +247,11 @@ X_STATUS PsCamDevice::QueueAsyncCompletion(uint32_t request_address) {
   const uint32_t completion =
       xe::load_and_swap<uint32_t>(kernel_state_->memory()->TranslateVirtual(
           request_address + kRequestCompletionOffset));
+  std::lock_guard<std::mutex> lock(mutex_);
   if (!completion) {
+    color_settings_ = next_color_settings_;
     return X_STATUS_SUCCESS;
   }
-  std::lock_guard<std::mutex> lock(mutex_);
   if (stopping_) {
     return X_STATUS_UNSUCCESSFUL;
   }
@@ -256,15 +263,56 @@ X_STATUS PsCamDevice::QueueAsyncCompletion(uint32_t request_address) {
 
 void PsCamDevice::SetColorSettings(const ColorSettings& settings) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (cvars::log_kinect && settings.window != color_settings_.window) {
+  if (cvars::log_kinect && settings.window != next_color_settings_.window) {
     XELOGI("Kinect: color window {}, at {}, {}", settings.window ? "on" : "off",
            settings.window_x, settings.window_y);
   }
-  color_settings_ = settings;
+  next_color_settings_ = settings;
   if (!settings.window) {
-    color_settings_.window_x = 0;
-    color_settings_.window_y = 0;
+    next_color_settings_.window_x = 0;
+    next_color_settings_.window_y = 0;
   }
+  if (!cvars::kinect_color_exposure) {
+    // The camera exposes by itself, and the gains multiply its pictures from
+    // the request on.
+    color_settings_ = next_color_settings_;
+    return;
+  }
+  ApplyColorExposure();
+}
+
+void PsCamDevice::ApplyColorExposure() {
+  if (!camera_ || !cvars::kinect_color_exposure) {
+    return;
+  }
+  const ColorSettings& settings = next_color_settings_;
+  KinectCamera::ColorExposure exposure;
+  exposure.time_ms = settings.exposure_ms;
+  std::copy_n(settings.gains, 3, exposure.gains);
+  camera_->SetColorExposure(settings.manual_exposure ? &exposure : nullptr);
+}
+
+void PsCamDevice::GetColorExposure(float& exposure_ms, float gains[3]) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!cvars::kinect_color_exposure) {
+    // Not the camera's: 1 for each, which titles take as some exposure.
+    exposure_ms = 1.0f;
+    std::fill_n(gains, 3, 1.0f);
+    return;
+  }
+  KinectCamera::ColorExposure exposure;
+  if (!camera_ || !camera_->GetColorExposure(exposure)) {
+    const ColorSettings& settings = next_color_settings_;
+    exposure.time_ms =
+        settings.exposure_ms > 0.0f ? settings.exposure_ms : kNominalExposureMs;
+    const float green =
+        settings.gains[1] > 0.0f ? settings.gains[1] : kNominalGain;
+    for (int i = 0; i < 3; ++i) {
+      exposure.gains[i] = settings.gains[i] > 0.0f ? settings.gains[i] : green;
+    }
+  }
+  exposure_ms = exposure.time_ms;
+  std::copy_n(exposure.gains, 3, gains);
 }
 
 void PsCamDevice::StartWorker() {
@@ -303,6 +351,7 @@ void PsCamDevice::StartStreaming() {
     synthetic_ = cvars::kinect_synthetic_depth;
   }
   real_color_ = camera_ && camera_->IsColorStreaming();
+  ApplyColorExposure();
   if (camera_) {
     if (KinectMotor* motor = kernel_state_->kinect_motor()) {
       motor->SetLed(KinectMotor::Led::kGreen);
@@ -375,6 +424,10 @@ void PsCamDevice::WorkerMain() {
   std::vector<uint16_t> raw_depth;
   std::vector<uint8_t> color;
   std::vector<uint8_t> sensor_color;
+  // Color settings waiting for frames with their exposure, and since when.
+  std::deque<uint32_t> settings_requests;
+  auto settings_since = clock::now();
+  constexpr auto kLongestSettingsWait = std::chrono::milliseconds(200);
   while (true) {
     uint32_t depth_request = 0;
     uint32_t depth_number = 0;
@@ -385,6 +438,7 @@ void PsCamDevice::WorkerMain() {
     bool view_color = false;
     bool color_registered = false;
     ColorSettings color_settings;
+    float color_gains[3] = {1.0f, 1.0f, 1.0f};
     std::deque<uint32_t> async_requests;
     {
       std::unique_lock<std::mutex> lock(mutex_);
@@ -396,8 +450,29 @@ void PsCamDevice::WorkerMain() {
       if (stopping_) {
         break;
       }
-      async_requests.swap(async_requests_);
       const auto now = clock::now();
+      if (!cvars::kinect_color_exposure) {
+        async_requests.swap(async_requests_);
+      }
+      for (uint32_t async_request : async_requests_) {
+        if (xe::load_and_swap<uint32_t>(
+                kernel_state_->memory()->TranslateVirtual(async_request)) ==
+            kRequestSetColorSettings) {
+          settings_requests.push_back(async_request);
+          settings_since = now;
+        } else {
+          async_requests.push_back(async_request);
+        }
+      }
+      async_requests_.clear();
+      if (!settings_requests.empty() &&
+          (!camera_ || !camera_->IsColorExposurePending() ||
+           now - settings_since > kLongestSettingsWait)) {
+        async_requests.insert(async_requests.end(), settings_requests.begin(),
+                              settings_requests.end());
+        settings_requests.clear();
+        color_settings_ = next_color_settings_;
+      }
       if (synthetic_ && now >= next_synthetic_depth) {
         // An empty room: every pixel reads as no depth (all 11 bits set).
         next_synthetic_depth += kFrameInterval;
@@ -442,6 +517,26 @@ void PsCamDevice::WorkerMain() {
           }
           color_registered = camera_ && camera_->IsColorRegistered();
           color_settings = color_settings_;
+          KinectCamera::ColorExposure exposure;
+          if (!cvars::kinect_color_exposure) {
+            std::copy_n(color_settings.gains, 3, color_gains);
+          } else if (camera_ && camera_->GetColorExposure(exposure)) {
+            std::fill_n(color_gains, 3, camera_->GetColorGainLeft());
+          } else if (color_settings.manual_exposure) {
+            const float time = color_settings.exposure_ms > 0.0f
+                                   ? color_settings.exposure_ms
+                                   : kNominalExposureMs;
+            const float green = color_settings.gains[1] > 0.0f
+                                    ? color_settings.gains[1]
+                                    : kNominalGain;
+            for (int i = 0; i < 3; ++i) {
+              const float gain = color_settings.gains[i] > 0.0f
+                                     ? color_settings.gains[i]
+                                     : green;
+              color_gains[i] =
+                  time * gain / (kNominalExposureMs * kNominalGain);
+            }
+          }
         } else {
           next_color =
               std::max(next_color + kFrameInterval, now - kFrameInterval);
@@ -473,8 +568,8 @@ void PsCamDevice::WorkerMain() {
     if (color_request) {
       if (view_color) {
         color.resize(sensor_color.size());
-        ViewColorFrame(sensor_color.data(), color_settings, color_registered,
-                       color.data());
+        ViewColorFrame(sensor_color.data(), color_settings, color_gains,
+                       color_registered, color.data());
         // A frame as handed over every 10 seconds, beside the sensor's.
         if (cvars::log_kinect && !(color_number % 300)) {
           const std::filesystem::path path =

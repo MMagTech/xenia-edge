@@ -24,6 +24,7 @@ DEFINE_bool(log_kinect, false,
             "parameters, and every 10 seconds what the microphones hear.",
             "Kernel");
 DECLARE_bool(allow_nui_initialization);
+DECLARE_bool(kinect_color_exposure);
 
 namespace xe {
 namespace kernel {
@@ -78,9 +79,14 @@ enum class PsCamRequest : uint32_t {
   // Sets the color stream's settings, completed later: from +28, flags, and
   // at +36 1 for a window of the sensor's full resolution rather than all of
   // it, whose center is +40, +44 full-resolution pixels from the sensor's
-  // (see PsCamDevice::ColorSettings), then the exposure: red, green and blue
-  // gains at +76..+84 and the exposure time at +88, 16.16 fixed point, valid
-  // where the flags' bits 1-3 and 0 are set.
+  // (see PsCamDevice::ColorSettings), then the exposure: at +52 1 for the
+  // camera's own and 0 for one set here, red, green and blue gains at +76..+84
+  // and the time in milliseconds at +88, 16.16 fixed point, valid where the
+  // flags' bits 1-3 and 0 are set. What the title's runtime calls them and
+  // keeps them within is readable in it (4D5308C9: 0x829FE378 and
+  // 0x829FEBC0); +52 and the milliseconds were found by Davi Carlos for Kixenia
+  // (https://github.com/davicarlos/kixenia, docs/kixenia/kinect/
+  // kinect-ajustes-de-camera.md).
   kSetColorSettings = 0x23,
   // Reads back the settings 0x23 set.
   kGetColorSettings = 0x24,
@@ -92,6 +98,48 @@ constexpr uint32_t kPsCamStateReady = 4;
 // graphics and exposure work.
 constexpr uint32_t kPsCamTimingFramePeriodIndex = 8;
 constexpr uint32_t kPsCamFramePeriodUs = 33333;
+constexpr uint32_t kColorExposureAutomatic = 1;
+
+// The settings a kSetColorSettings request holds.
+nui::PsCamDevice::ColorSettings ReadColorSettings(
+    const xe::be<uint32_t>* request) {
+  nui::PsCamDevice::ColorSettings settings;
+  settings.window = request[9] == 1;
+  settings.window_x = int32_t(uint32_t(request[10]));
+  settings.window_y = int32_t(uint32_t(request[11]));
+  const uint32_t flags = request[7];
+  // Bits 0 to 3 mark what a title sets: the time, then the gains. What it
+  // leaves out is the camera's to choose.
+  settings.manual_exposure =
+      request[13] != kColorExposureAutomatic && (flags & 0xF);
+  if (flags & 1) {
+    settings.exposure_ms = float(request[22]) / 65536.0f;
+  }
+  if (!cvars::kinect_color_exposure) {
+    // The gains multiply the camera's own pictures, one left out by 1.
+    std::fill_n(settings.gains, 3, 1.0f);
+  }
+  for (uint32_t i = 0; i < 3; ++i) {
+    if (flags & (2u << i)) {
+      settings.gains[i] = float(request[19 + i]) / 65536.0f;
+    }
+  }
+  return settings;
+}
+
+// With kinect_color_exposure, what titles ask the color camera for and are
+// told it uses: the first of each, then every hundredth.
+void LogColorExposure(const char* what, uint32_t& count, bool manual,
+                      float exposure_ms, const float gains[3]) {
+  if (!cvars::kinect_color_exposure || (count >= 40 && count % 100)) {
+    ++count;
+    return;
+  }
+  ++count;
+  XELOGI("Kinect: color {} #{}{}: {:.1f} ms, gains {:.2f} {:.2f} {:.2f}", what,
+         count, manual ? "" : " (the camera's own exposure)", exposure_ms,
+         gains[0], gains[1], gains[2]);
+}
 
 dword_result_t PsCamDeviceRequest_entry(lpvoid_t request_ptr,
                                         const ppc_context_t& ctx) {
@@ -159,22 +207,24 @@ dword_result_t PsCamDeviceRequest_entry(lpvoid_t request_ptr,
       request[16] = 0x1999;
       request[17] = 0xCCCC;
       request[18] = 0xCCCC;
-      for (uint32_t i = 19; i < 23; ++i) {
-        request[i] = 0x10000;
+      {
+        float exposure_ms, gains[3];
+        device->GetColorExposure(exposure_ms, gains);
+        for (uint32_t i = 0; i < 3; ++i) {
+          request[19 + i] = uint32_t(gains[i] * 65536.0f);
+        }
+        request[22] = uint32_t(exposure_ms * 65536.0f);
+        static uint32_t answers = 0;
+        LogColorExposure("read back", answers, true, exposure_ms, gains);
       }
       request[23] = 0;
       return X_STATUS_SUCCESS;
     case PsCamRequest::kSetColorSettings: {
-      nui::PsCamDevice::ColorSettings settings;
-      settings.window = request[9] == 1;
-      settings.window_x = int32_t(uint32_t(request[10]));
-      settings.window_y = int32_t(uint32_t(request[11]));
-      const uint32_t flags = request[7];
-      for (uint32_t i = 0; i < 3; ++i) {
-        if (flags & (2u << i)) {
-          settings.gains[i] = float(request[19 + i]) / 65536.0f;
-        }
-      }
+      const nui::PsCamDevice::ColorSettings settings =
+          ReadColorSettings(request);
+      static uint32_t asks = 0;
+      LogColorExposure("asked for", asks, settings.manual_exposure,
+                       settings.exposure_ms, settings.gains);
       device->SetColorSettings(settings);
       return device->QueueAsyncCompletion(request_ptr.guest_address());
     }
