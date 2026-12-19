@@ -42,6 +42,9 @@ class NuiIdentity {
   // someone it doesn't know, or can't tell yet.
   static constexpr uint32_t kAnswerNobody = 0xFFFFFFFE;
   static constexpr uint32_t kAnswerUndecided = 0xFFFFFFFD;
+  // The slot to ask a title to enroll a player in when it may pick any
+  // free one.
+  static constexpr uint32_t kAnyFreeSlot = 0xFFFFFFFE;
 
   explicit NuiIdentity(KernelState* kernel_state);
   ~NuiIdentity();

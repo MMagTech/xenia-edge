@@ -41,6 +41,7 @@ void NuiIdentity::SetHandler(uint32_t handler) {
 
 void NuiIdentity::RequestEnrollment(uint32_t tracking_id, uint32_t user_index) {
   uint32_t handler;
+  uint32_t slot;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     handler = handler_;
@@ -53,22 +54,32 @@ void NuiIdentity::RequestEnrollment(uint32_t tracking_id, uint32_t user_index) {
     }
     pending_tracking_id_ = tracking_id;
     pending_user_index_ = user_index;
-    // Someone the system recognized keeps the slot they were recognized as.
-    // Anyone else is bound only when the title says which slot it enrolled
-    // them in: binding a guessed slot first could take another player's.
-    for (const MatchAnswer& answer : match_answers_) {
-      if (answer.tracking_id == tracking_id && answer.answer < kSlotCount) {
-        BindSlot(answer.answer, user_index);
-        break;
+    // As xam 17559 asks (0x8180EE18, 0x8180E9D8): into the slot already
+    // bound to the profile, so their face is learned again where it is.
+    // Else into the slot the system recognized them as, bound to them now
+    // if it's nobody's; else into any free slot. Anyone else is bound only
+    // when the title says which slot it enrolled them in: binding a guessed
+    // slot first could take another player's.
+    if (!FindSlot(user_index, slot)) {
+      slot = kAnyFreeSlot;
+      for (const MatchAnswer& answer : match_answers_) {
+        uint32_t owner;
+        if (answer.tracking_id == tracking_id && answer.answer < kSlotCount &&
+            !FindUserIndex(answer.answer, owner)) {
+          BindSlot(answer.answer, user_index);
+          slot = answer.answer;
+          break;
+        }
       }
     }
   }
   XELOGI(
       "NUI identity: asking the title to enroll tracking ID {:X} for "
-      "user {}",
-      tracking_id, user_index);
-  // {tracking ID, user index, flags}.
-  CallHandler(handler, kMessageEnroll, {tracking_id, user_index, 1});
+      "user {} in slot {:X}",
+      tracking_id, user_index, slot);
+  // {tracking ID, slot, flags}, with xam's flags 0x21: without 0x20 the
+  // title ignores the slot and enrolls into one of its own choosing.
+  CallHandler(handler, kMessageEnroll, {tracking_id, slot, 0x21});
 }
 
 void NuiIdentity::CallHandler(uint32_t handler, uint32_t message,
