@@ -8,6 +8,7 @@
  */
 
 #include <algorithm>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -927,22 +928,62 @@ X_HRESULT_result_t XamPackageManagerGetFilePathW_entry(lpu16string_t name_ptr,
 }
 DECLARE_XAM_EXPORT1(XamPackageManagerGetFilePathW, kNone, kImplemented);
 
-// Finds the system package that holds a file indexed by name (the Kinect ID
-// setup looks for the speech database this way) and gives its path. None of
-// the system packages is indexed here, so there's no such file, which the
-// setup carries on without.
+// Finds the installed system package that holds a file by name and gives the
+// package's path, which the caller then mounts with XamContentOpenFile. The
+// Kinect ID setup finds the system's Kinect package (FFFE07DF00000008, with
+// the skeleton tracking database and the face models) this way. System
+// packages are where installing a system update puts them: the system
+// partition's content folder, one folder per title and content type.
 X_HRESULT_result_t XamPackageManagerFindPackageContainingIndexedXEX_entry(
     lpstring_t name_ptr, lpvoid_t path_ptr, dword_t path_count,
     lpvoid_t unknown_ptr) {
-  if (!name_ptr) {
+  if (!name_ptr || !path_ptr || !path_count) {
     return X_E_INVALIDARG;
   }
-  XELOGI("XamPackageManagerFindPackageContainingIndexedXEX({}): not found",
-         name_ptr.value());
+  const std::string name = name_ptr.value();
+  const std::string content_path =
+      fmt::format("{}\\Content\\0000000000000000", kSystemExtPartition);
+  auto* content = kernel_state()->file_system()->ResolvePath(content_path);
+  if (content) {
+    for (const auto& title : content->children()) {
+      for (const auto& type : title->children()) {
+        for (const auto& package_entry : type->children()) {
+          if (package_entry->attributes() & vfs::kFileAttributeDirectory) {
+            continue;
+          }
+          auto package = vfs::XContentContainerDevice::CreateContentDevice(
+              "", package_entry.get());
+          if (!package || !package->Initialize()) {
+            continue;
+          }
+          vfs::Device& device = *package;
+          auto* root = device.ResolvePath("/");
+          if (!root || !root->GetChild(name)) {
+            continue;
+          }
+          const std::string path =
+              fmt::format("{}\\{}\\{}\\{}", content_path, title->name(),
+                          type->name(), package_entry->name());
+          if (path.size() >= path_count) {
+            return X_E_INVALIDARG;
+          }
+          char* out = path_ptr.as<char*>();
+          std::memcpy(out, path.c_str(), path.size() + 1);
+          XELOGI("XamPackageManagerFindPackageContainingIndexedXEX({}): {}",
+                 name, package_entry->name());
+          return X_E_SUCCESS;
+        }
+      }
+    }
+  }
+  XELOGI(
+      "XamPackageManagerFindPackageContainingIndexedXEX({}): no installed "
+      "system package has it",
+      name);
   return kPackageFileNotFound;
 }
 DECLARE_XAM_EXPORT1(XamPackageManagerFindPackageContainingIndexedXEX, kNone,
-                    kStub);
+                    kImplemented);
 
 void XamLoaderTerminateTitle_entry() { kernel_state()->ExitToDashboard(); }
 DECLARE_XAM_EXPORT1(XamLoaderTerminateTitle, kNone, kSketchy);
