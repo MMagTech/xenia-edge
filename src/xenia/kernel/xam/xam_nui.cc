@@ -451,16 +451,6 @@ dword_result_t XamNuiCameraElevationSetAngle_entry(int_t degrees) {
 }
 DECLARE_XAM_EXPORT1(XamNuiCameraElevationSetAngle, kNone, kImplemented);
 
-dword_result_t XamNuiCameraElevationStopMovement_entry() {
-  nui::KinectMotor* motor = GetTiltMotor();
-  if (!motor) {
-    return X_E_DEVICE_NOT_CONNECTED;
-  }
-  motor->StopTilt();
-  return X_E_SUCCESS;
-}
-DECLARE_XAM_EXPORT1(XamNuiCameraElevationStopMovement, kNone, kImplemented);
-
 void StartTunerStepAtStart();
 
 // The floor plane of a NUI skeleton frame, by value: its normal, and the
@@ -555,6 +545,7 @@ constexpr uint32_t kTiltAutoTiltReport = 0x2B006;
 constexpr uint32_t kTiltReverseAutoTilt = 0x2B00A;
 constexpr uint32_t kTiltAdjust = 0x2B00B;
 constexpr uint32_t kTiltAdjustReport = 0x2B00C;
+constexpr uint32_t kTiltStopped = 0x2B009;
 // Console setting 7/9's flag for a tilt the Tuner found by itself; a manual
 // tilt clears it (Guide.NuiTroubleshooter 0x9011307C).
 constexpr uint32_t kConsoleNuiAutoTilt = 0x2;
@@ -579,19 +570,25 @@ X_HRESULT CallTitleTiltEngine(uint32_t message, const uint32_t* words,
     // What a title's engine answers for a message it doesn't take.
     return X_E_UNEXPECTED;
   }
+  // A message with no words goes with a null pointer, as xam sends 0x2B009.
   Memory* memory = kernel_state()->memory();
-  const uint32_t buffer = memory->SystemHeapAlloc(word_count * 4);
-  if (!buffer) {
-    return X_E_FAIL;
-  }
-  auto guest = memory->TranslateVirtual<xe::be<uint32_t>*>(buffer);
-  for (uint32_t i = 0; i < word_count; ++i) {
-    guest[i] = words[i];
+  uint32_t buffer = 0;
+  if (word_count) {
+    buffer = memory->SystemHeapAlloc(word_count * 4);
+    if (!buffer) {
+      return X_E_FAIL;
+    }
+    auto guest = memory->TranslateVirtual<xe::be<uint32_t>*>(buffer);
+    for (uint32_t i = 0; i < word_count; ++i) {
+      guest[i] = words[i];
+    }
   }
   uint64_t args[] = {message, buffer};
   const auto result = X_HRESULT(kernel_state()->processor()->Execute(
       thread->thread_state(), engine, args, xe::countof(args)));
-  memory->SystemHeapFree(buffer);
+  if (buffer) {
+    memory->SystemHeapFree(buffer);
+  }
   return result;
 }
 
@@ -606,6 +603,22 @@ struct TunerReport {
 };
 TunerReport tuner_report;
 }  // namespace
+
+// Stops the motor, then tells the title's tilt engine with 0x2B009 (both
+// parameters 0) whatever the stop returned, so a tilt the engine is still
+// running ends as cancelled instead of going on (xam 17559 0x816FA520). Fruit
+// Ninja's engine, for one, then sets its tilt state to cancelled and ends the
+// pending request as aborted on its next camera frame.
+dword_result_t XamNuiCameraElevationStopMovement_entry() {
+  nui::KinectMotor* motor = GetTiltMotor();
+  if (!motor) {
+    return X_E_DEVICE_NOT_CONNECTED;
+  }
+  motor->StopTilt();
+  CallTitleTiltEngine(kTiltStopped, nullptr, 0);
+  return X_E_SUCCESS;
+}
+DECLARE_XAM_EXPORT1(XamNuiCameraElevationStopMovement, kNone, kImplemented);
 
 // The Kinect Tuner's auto tilt: distance is the value the Tuner keeps in
 // console setting 7/9 at +4.
@@ -718,10 +731,9 @@ TunerStepResult xeXamNuiRunTunerStep() {
       std::memcpy(report, tuner_report.words, sizeof(report));
     }
     if (!received) {
-      // The Tuner then stops the motor.
-      if (nui::KinectMotor* motor = GetTiltMotor()) {
-        motor->StopTilt();
-      }
+      // The Tuner then stops the motor through xam, which also tells the
+      // title's engine, so its auto tilt ends instead of going on.
+      XamNuiCameraElevationStopMovement_entry();
     }
   }
   {
