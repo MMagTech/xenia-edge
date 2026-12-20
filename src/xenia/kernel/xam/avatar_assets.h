@@ -150,6 +150,27 @@ std::vector<std::pair<uint32_t, uint32_t>> GetAvatarManifestCustomAssets(
 // normal's z negated. The vertex flip follows Kixenia
 // (github.com/davicarlos/kixenia, src/xenia/kernel/xam/xam_avatar_assets.cc).
 void FlipAvatarAssetsHandedness(AvatarAssets* assets);
+// A title's animation object as XamAvatarLoadAnimation fills it.
+constexpr size_t kAvatarAnimationSize = 0x5990;
+struct AvatarAnimationInfo {
+  // Whether the pack has the animation.
+  bool found = false;
+  // The data's size; also set when it does not fit.
+  uint32_t size = 0;
+  // The counts of the three track lists and of the pairs.
+  std::array<uint32_t, 3> tracks = {};
+  uint32_t pairs = 0;
+};
+// Fills a title's animation object (kAvatarAnimationSize bytes, big-endian)
+// with the pack's animation asset id (16 bytes), as the console's xam does:
+// the header fields and the track tables, and the data copied into data, the
+// buffer the object names at +0x598C with its room at +0x5988. flip turns
+// the tracks to the other handedness, for titles whose coordinate mode is
+// not 1. False if the pack has no such animation, it does not fit or it is
+// malformed.
+bool LoadAvatarAnimation(const uint8_t* id, uint8_t* animation,
+                         std::span<uint8_t> data, bool flip,
+                         AvatarAnimationInfo* info);
 // The result and GPU data sizes that hold any avatar's components in the mask.
 void GetAvatarAssetsSizes(uint32_t component_mask, uint32_t* result_size,
                           uint32_t* gpu_size);

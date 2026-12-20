@@ -47,6 +47,7 @@ constexpr uint8_t kTocMagic[16] = {0x8A, 0x76, 0x2D, 0xF4, 0xC0, 0x67,
 constexpr size_t kTocHeaderSize = 0x28;
 constexpr size_t kTocRecordSize = 0xF8;
 
+constexpr uint32_t kStrbBlockAnimation = 1;
 constexpr uint32_t kStrbBlockTexture = 2;
 constexpr uint32_t kStrbBlockModel = 3;
 constexpr uint32_t kStrbBlockShapeOverrides = 4;
@@ -1446,6 +1447,210 @@ void FlipAvatarAssetsHandedness(AvatarAssets* assets) {
       }
     }
   }
+}
+
+namespace {
+
+// Animations, ported from Kixenia (Davi Carlos, Kixenia's Xenia Edge copy,
+// src/xenia/kernel/xam/xam_avatar_assets.cc: LoadAnimation,
+// ReadAnimationTracks, ReadAnimationPairs and ReadAnimationQuantization),
+// checked against xam 17559's avatarcore (0x81968390 and the readers it
+// calls from 0x81977310).
+
+// The lattice steps track values are quantized to, the same the vertex
+// positions use (0x81A975B4, set up at 0x81A70E98): 2, sqrt(6) * 2/3 and
+// sqrt(3).
+constexpr float kAnimationLatticeStep[3] = {2.0f, 1.63299316f, 1.73205081f};
+
+// The title's animation object: three lists of tracks (+0, +0x2BEC and
+// +0x57D8), a list of pairs (+0x591C), the header fields (+0x5964 to
+// +0x5984), the size of the data and where it goes (+0x5988, +0x598C).
+constexpr size_t kAnimationBodyTracks = 0;
+constexpr size_t kAnimationSecondTracks = 0x2BEC;
+constexpr size_t kAnimationThirdTracks = 0x57D8;
+constexpr size_t kAnimationPairs = 0x591C;
+constexpr size_t kAnimationDataSize = 0x5988;
+constexpr size_t kQuantizationSize = 0x34;
+
+void StoreBE32(uint8_t* p, uint32_t value) {
+  xe::store_and_swap<uint32_t>(p, value);
+}
+
+// A track's quantization (0x81976D78): +0 its scale, +4 the steps (the
+// scale times the lattice's), +0x10 the origin and +0x28 the bit widths of
+// its three values.
+void ReadAnimationQuantization(const BitReader& bits, size_t at, uint8_t* out) {
+  const uint32_t scale_bits = bits.Read(at, 32);
+  float scale;
+  std::memcpy(&scale, &scale_bits, sizeof(scale));
+  StoreBE32(out, scale_bits);
+  for (uint32_t i = 0; i < 3; ++i) {
+    StoreBE32Float(out + 4 + i * 4, scale * kAnimationLatticeStep[i]);
+    StoreBE32(out + 0x10 + i * 4, bits.Read(at + 0x20 + i * 0x20, 32));
+    StoreBE32(out + 0x28 + i * 4, bits.Read(at + 0x80 + i * 6, 6));
+  }
+}
+
+// A list of tracks (0x81977218 with 0x819770F0, three quantizations a
+// track; 0x81977010 with 0x81976F18, two), read from the first
+// stream_size bytes of its part of the data: +0 the part's first word, +4
+// the count, +8 the bits a key frame takes (the sum of every width), +0xC
+// the tracks, the last one read first.
+bool ReadAnimationTracks(std::span<const uint8_t> data, size_t stream_size,
+                         uint32_t max_count, uint32_t per_track, uint8_t* out) {
+  // xam fails a part shorter than the read: its stream read (0x8197AB40)
+  // copies what there is and reports failure unless it got every byte.
+  if (data.size() < stream_size) {
+    return false;
+  }
+  const BitReader bits(data.subspan(0, stream_size));
+  StoreBE32(out, bits.Read(0, 32));
+  const uint32_t count = bits.Read(0x20, 32);
+  if (count > max_count) {
+    return false;
+  }
+  StoreBE32(out + 4, count);
+  const size_t track_size = per_track * kQuantizationSize;
+  const size_t track_bits = per_track * 0x92;
+  uint32_t key_bits = 0;
+  for (uint32_t k = 0; k < count; ++k) {
+    uint8_t* track = out + 0xC + (count - 1 - k) * track_size;
+    for (uint32_t q = 0; q < per_track; ++q) {
+      uint8_t* quantization = track + q * kQuantizationSize;
+      ReadAnimationQuantization(bits, 0x40 + k * track_bits + q * 0x92,
+                                quantization);
+      for (uint32_t w = 0; w < 3; ++w) {
+        key_bits += xe::load_and_swap<uint32_t>(quantization + 0x28 + w * 4);
+      }
+    }
+  }
+  StoreBE32(out + 8, key_bits);
+  return true;
+}
+
+// The pairs (0x81976E58 with 0x81976CB0), from the first 0x30 bytes of the
+// last part: +0 its first word, +4 the count, +8 the sum of the pairs' second
+// values, +0xC the pairs of 12 bytes, the last one read first, each with its
+// second value first.
+bool ReadAnimationPairs(std::span<const uint8_t> data, uint8_t* out) {
+  // A shorter part fails, as for the tracks.
+  if (data.size() < 0x30) {
+    return false;
+  }
+  const BitReader bits(data.subspan(0, 0x30));
+  StoreBE32(out, bits.Read(0, 32));
+  const uint32_t count = bits.Read(0x20, 32);
+  // The room before the header fields holds 5.
+  if (count > 5) {
+    return false;
+  }
+  StoreBE32(out + 4, count);
+  uint32_t sum = 0;
+  for (uint32_t k = 0; k < count; ++k) {
+    uint8_t* pair = out + 0xC + (count - 1 - k) * 0xC;
+    StoreBE32(pair + 4, bits.Read(0x40 + k * 0x40, 32));
+    const uint32_t second = bits.Read(0x60 + k * 0x40, 32);
+    StoreBE32(pair, second);
+    sum += second;
+  }
+  StoreBE32(out + 8, sum);
+  return true;
+}
+
+// For the other handedness, 0x81977310 negates, in every slot of the track
+// lists (counted or not), the z of the first quantization's step and origin
+// and the x and y of the second's.
+void FlipAnimationTracks(uint8_t* tracks, uint32_t slots, size_t track_size) {
+  auto negate = [](uint8_t* p) {
+    StoreBE32Float(p, -xe::load_and_swap<float>(p));
+  };
+  for (uint32_t i = 0; i < slots; ++i) {
+    uint8_t* first = tracks + 0xC + i * track_size;
+    uint8_t* second = first + kQuantizationSize;
+    negate(first + 0xC);
+    negate(first + 0x18);
+    for (size_t offset : {0x4, 0x8, 0x10, 0x14}) {
+      negate(second + offset);
+    }
+  }
+}
+
+}  // namespace
+
+bool LoadAvatarAnimation(const uint8_t* id, uint8_t* animation,
+                         std::span<uint8_t> data, bool flip,
+                         AvatarAnimationInfo* info) {
+  const AvatarAssetPack* pack = AvatarAssetPack::Get();
+  if (!pack || !IsPackAssetId(*pack, id + 4)) {
+    return false;
+  }
+  // {slots, index << 16 | gender, the pack's 8 bytes}; the record's own
+  // slots must agree.
+  const uint32_t index = xe::load_and_swap<uint32_t>(id + 4) >> 16;
+  const AvatarAssetPack::Record* record = pack->GetRecord(index);
+  std::vector<uint8_t> block;
+  if (!record || record->slots != xe::load_and_swap<uint32_t>(id) ||
+      !pack->ReadBlock(index, kStrbBlockAnimation, &block) ||
+      block.size() < 0x28) {
+    return false;
+  }
+  if (info) {
+    info->found = true;
+  }
+  // 0x81977310: a 0x28-byte header (the data's size at bit 0x120), then the
+  // data, copied whole to the title's buffer; the key frames stay packed for
+  // the title's avatar library to play.
+  const BitReader header(std::span<const uint8_t>(block.data(), 0x28));
+  const uint32_t size = header.Read(0x120, 32);
+  if (size > data.size() || 0x28 + size_t(size) > block.size()) {
+    if (info) {
+      info->size = size;
+    }
+    return false;
+  }
+  StoreBE32(animation + kAnimationDataSize, size);
+  static const std::pair<uint32_t, uint32_t> kFields[] = {
+      {0x00, 0x5964}, {0x20, 0x5968}, {0x40, 0x596C},
+      {0x60, 0x5970}, {0xA0, 0x5978}, {0x80, 0x5974},
+      {0xC0, 0x597C}, {0xE0, 0x5984}, {0x100, 0x5980}};
+  for (const auto& [bit, offset] : kFields) {
+    StoreBE32(animation + offset, header.Read(bit, 32));
+  }
+  std::memcpy(data.data(), block.data() + 0x28, size);
+  // The data's parts end at +0x597C, +0x5980 and +0x5984.
+  const std::span<const uint8_t> body(block.data() + 0x28, size);
+  const uint32_t first = xe::load_and_swap<uint32_t>(animation + 0x597C);
+  const uint32_t second = xe::load_and_swap<uint32_t>(animation + 0x5980);
+  const uint32_t third = xe::load_and_swap<uint32_t>(animation + 0x5984);
+  if (first > second || second > third || third > size ||
+      !ReadAnimationTracks(body.subspan(0, first), 0xF6E, 0x48, 3,
+                           animation + kAnimationBodyTracks) ||
+      !ReadAnimationTracks(body.subspan(first, second - first), 0xF6E, 0x48, 3,
+                           animation + kAnimationSecondTracks) ||
+      !ReadAnimationTracks(body.subspan(second, third - second), 0x76, 3, 2,
+                           animation + kAnimationThirdTracks) ||
+      !ReadAnimationPairs(body.subspan(third), animation + kAnimationPairs)) {
+    return false;
+  }
+  if (flip) {
+    FlipAnimationTracks(animation + kAnimationBodyTracks, 0x48,
+                        3 * kQuantizationSize);
+    FlipAnimationTracks(animation + kAnimationSecondTracks, 0x48,
+                        3 * kQuantizationSize);
+    FlipAnimationTracks(animation + kAnimationThirdTracks, 3,
+                        2 * kQuantizationSize);
+  }
+  if (info) {
+    info->size = size;
+    info->tracks[0] =
+        xe::load_and_swap<uint32_t>(animation + kAnimationBodyTracks + 4);
+    info->tracks[1] =
+        xe::load_and_swap<uint32_t>(animation + kAnimationSecondTracks + 4);
+    info->tracks[2] =
+        xe::load_and_swap<uint32_t>(animation + kAnimationThirdTracks + 4);
+    info->pairs = xe::load_and_swap<uint32_t>(animation + kAnimationPairs + 4);
+  }
+  return true;
 }
 
 bool SetAvatarManifestCustomAsset(std::span<uint8_t> manifest,

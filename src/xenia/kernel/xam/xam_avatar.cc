@@ -170,6 +170,8 @@ namespace {
 // The coordinate mode the title initialized the avatar system with; 1, what
 // titles that draw avatars themselves ask, unless it said otherwise.
 std::atomic<uint32_t> avatar_coordinate_mode{1};
+// The version the title initialized it with (0x81B4B238); 0 before.
+std::atomic<uint32_t> avatar_version{0};
 }  // namespace
 
 dword_result_t XamAvatarInitialize_entry(
@@ -183,6 +185,7 @@ dword_result_t XamAvatarInitialize_entry(
   // xam keeps the mode (0x81A975E0) and hands assets and the skeleton out
   // in the other handedness when it isn't 1.
   avatar_coordinate_mode = coordinate_mode;
+  avatar_version = version;
   XELOGI("Avatars: initialized as version {}, coordinate mode {}",
          uint32_t(version), uint32_t(coordinate_mode));
   if (kernel_state()->title_id() == kAvatarEditorID) {
@@ -635,33 +638,63 @@ const static std::map<uint64_t, std::string> XAnimationTypeMap = {
 dword_result_t XamAvatarLoadAnimation_entry(
     lpqword_t asset_id_ptr, dword_t flags, lpvoid_t output,
     pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
-  /* Notes:
-      - unknown[4] & unknown[0] = 0x10000000
-      - Calls XMsgStartIORequestEx(0xf3, 0x60000F, overlapped_ptr, stack1, 0x18,
-     unknown) 0xf2 12611
-  */
-  assert_true(asset_id_ptr);
-
-  std::string summary = "Request to load avatar animation: ";
-
-  if (XAnimationTypeMap.contains(*asset_id_ptr)) {
-    summary += XAnimationTypeMap.at(*asset_id_ptr);
-  } else {
-    summary += fmt::format("Unknown animation 0x{:016x}",
-                           static_cast<uint64_t>(*asset_id_ptr));
+  // The stub sends message 0x60000F to avatarcore, which reads the animation
+  // from the asset pack into the title's animation object (0x81968390).
+  std::string name;
+  if (asset_id_ptr && XAnimationTypeMap.contains(*asset_id_ptr)) {
+    name = XAnimationTypeMap.at(*asset_id_ptr);
+  } else if (asset_id_ptr) {
+    name = fmt::format("{:016X}", static_cast<uint64_t>(*asset_id_ptr));
   }
-
-  XELOGD("{}", summary);
-
+  // The stub (0x81674D48) checks no argument and avatarcore uses them as
+  // they are; without an ID or an object the title is told success with
+  // nothing written, as before.
+  X_HRESULT result = X_E_SUCCESS;
+  if (asset_id_ptr && output) {
+    uint8_t* animation = output.as<uint8_t*>();
+    const uint32_t room = xe::load_and_swap<uint32_t>(animation + 0x5988);
+    const uint32_t data_ptr = xe::load_and_swap<uint32_t>(animation + 0x598C);
+    // xam turns the tracks round for any coordinate mode but 1, from
+    // version 2 on (0x81977310).
+    const bool flip = avatar_version > 1 && avatar_coordinate_mode != 1;
+    AvatarAnimationInfo info;
+    if (data_ptr &&
+        LoadAvatarAnimation(
+            reinterpret_cast<const uint8_t*>(asset_id_ptr.host_address()),
+            animation,
+            {kernel_state()->memory()->TranslateVirtual<uint8_t*>(data_ptr),
+             room},
+            flip, &info)) {
+      XELOGI(
+          "Avatars: animation {}: {:X} bytes of room {:X}, tracks {}, {} and "
+          "{}, {} pairs{}",
+          name, info.size, room, info.tracks[0], info.tracks[1], info.tracks[2],
+          info.pairs, flip ? ", flipped" : "");
+      result = X_E_SUCCESS;
+    } else if (!info.found) {
+      // The console's system pack holds every stock animation; a pack here
+      // may be missing or a disc's copy. The title is told it has the
+      // animation, with nothing in it, so it keeps its avatar renderer
+      // (4D53093B gives it up when one of its idles fails).
+      XELOGW("Avatars: animation {} is not in the avatar pack", name);
+      result = X_E_SUCCESS;
+    } else {
+      XELOGW(
+          "Avatars: animation {} of {:X} bytes does not fit room {:X} or "
+          "is malformed",
+          name, info.size, room);
+      result = X_E_FAIL;
+    }
+  }
   if (overlapped_ptr) {
-    kernel_state()->CompleteOverlappedImmediate(overlapped_ptr,
-                                                X_ERROR_SUCCESS);
+    kernel_state()->CompleteOverlappedImmediateEx(
+        overlapped_ptr,
+        XFAILED(result) ? X_ERROR_FUNCTION_FAILED : X_ERROR_SUCCESS, result, 0);
     return X_ERROR_IO_PENDING;
   }
-
-  return X_STATUS_SUCCESS;
+  return result;
 }
-DECLARE_XAM_EXPORT1(XamAvatarLoadAnimation, kAvatars, kStub);
+DECLARE_XAM_EXPORT1(XamAvatarLoadAnimation, kAvatars, kSketchy);
 
 dword_result_t XamAvatarGenerateMipMaps_entry(
     lpdword_t avatar_assets_ptr, dword_t flags, dword_t buffer_size,
