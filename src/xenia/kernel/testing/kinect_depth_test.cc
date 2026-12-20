@@ -18,8 +18,11 @@
 
 namespace {
 
+using xe::kernel::nui::KinectCalibration;
 using xe::kernel::nui::KinectCamera;
 using xe::kernel::nui::KinectRawDepthToMillimeters;
+using xe::kernel::nui::kKinectDepthTableSize;
+using xe::kernel::nui::MakeKinectDepthTable;
 using xe::kernel::nui::MillimetersToKinectRawDepth;
 using xe::kernel::nui::PackKinectDepth;
 using xe::kernel::nui::UnpackKinectDepth;
@@ -58,6 +61,53 @@ TEST_CASE("Kinect raw depth from millimeters", "[kinect]") {
     REQUIRE(MillimetersToKinectRawDepth(0) == kNoReading);
     REQUIRE(MillimetersToKinectRawDepth(100) == kNoReading);
     REQUIRE(MillimetersToKinectRawDepth(9000) == kNoReading);
+  }
+}
+
+TEST_CASE("Kinect depth table", "[kinect]") {
+  uint16_t table[kKinectDepthTableSize];
+
+  SECTION("Only distances from 800 to 4000 mm, growing") {
+    KinectCalibration calibration;
+    calibration.emitter_distance = 7.5f;
+    calibration.color_distance = 2.3f;
+    calibration.reference_distance = 120.0f;
+    calibration.reference_pixel_size = 0.1042f;
+    calibration.const_shift = 200;
+    for (const KinectCalibration* c :
+         {static_cast<const KinectCalibration*>(nullptr),
+          static_cast<const KinectCalibration*>(&calibration)}) {
+      MakeKinectDepthTable(c, table);
+      REQUIRE(table[0] == 0);
+      REQUIRE(table[2047] == 0);
+      uint16_t last = 0;
+      uint32_t filled = 0;
+      for (uint32_t raw = 1; raw < kKinectDepthTableSize; ++raw) {
+        if (table[raw]) {
+          ++filled;
+          REQUIRE(table[raw] >= 800);
+          REQUIRE(table[raw] < 4000);
+          REQUIRE(table[raw] >= last);
+          last = table[raw];
+        }
+      }
+      REQUIRE(filled > 300);
+    }
+  }
+
+  SECTION("The reference distance, then the sensor's correction") {
+    KinectCalibration calibration;
+    calibration.emitter_distance = 7.5f;
+    calibration.reference_distance = 120.0f;
+    calibration.reference_pixel_size = 0.1042f;
+    calibration.const_shift = 200;
+    // No shift but the constant one is the reference distance.
+    MakeKinectDepthTable(&calibration, table);
+    REQUIRE(table[800] == 1200);
+    calibration.depth_scale = 1.25f;
+    calibration.depth_offset = -50.0f;
+    MakeKinectDepthTable(&calibration, table);
+    REQUIRE(table[800] == 1000);
   }
 }
 

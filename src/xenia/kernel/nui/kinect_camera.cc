@@ -31,6 +31,7 @@
 #include "xenia/base/filesystem.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/math.h"
+#include "xenia/base/memory.h"
 #include "xenia/base/platform.h"
 #include "xenia/base/string.h"
 #include "xenia/kernel/nui/kinect_libusb.h"
@@ -162,7 +163,32 @@ class KinectCameraPlayback : public KinectCamera {
     }
     XELOGI("Kinect: playing the recording {}",
            xe::strip_pii(xe::path_to_utf8(path)));
+    // The sensor's calibration comes first, in recordings that have it, and
+    // in those made by builds that know more of the sensor, with more after
+    // the part read here.
+    KinectRecordingFrame header;
+    has_calibration_ =
+        fread(&header, sizeof(header), 1, file_) == 1 &&
+        header.stream == uint32_t(KinectRecorder::Stream::kCalibration) &&
+        header.size >= sizeof(calibration_) &&
+        fread(&calibration_, sizeof(calibration_), 1, file_) == 1;
+    std::fseek(file_, 0, SEEK_SET);
+    if (has_calibration_) {
+      XELOGI(
+          "Kinect: the recording's calibration: correction {:.4f} and {:.1f} "
+          "mm, calibration card {:.4f} and {:.1f} mm",
+          calibration_.depth_scale, calibration_.depth_offset,
+          calibration_.field_scale, calibration_.field_offset);
+    } else {
+      XELOGI(
+          "Kinect: the recording holds no calibration, so depth goes by the "
+          "general formula");
+    }
     return true;
+  }
+
+  const KinectCalibration* GetCalibration() const override {
+    return has_calibration_ ? &calibration_ : nullptr;
   }
 
   bool Start(FrameCallback depth_callback,
@@ -218,8 +244,10 @@ class KinectCameraPlayback : public KinectCamera {
         std::this_thread::sleep_for(std::min<clock::duration>(
             due - clock::now(), std::chrono::milliseconds(50)));
       }
-      // A webcam's own pictures aren't for titles.
-      if (header.stream == uint32_t(KinectRecorder::Stream::kWebcam)) {
+      // A webcam's own pictures aren't for titles, and the calibration was
+      // read as the recording opened.
+      if (header.stream == uint32_t(KinectRecorder::Stream::kWebcam) ||
+          header.stream == uint32_t(KinectRecorder::Stream::kCalibration)) {
         continue;
       }
       const bool color =
@@ -241,6 +269,8 @@ class KinectCameraPlayback : public KinectCamera {
   std::atomic<bool> running_ = false;
   std::atomic<bool> color_registered_ = false;
   std::thread thread_;
+  bool has_calibration_ = false;
+  KinectCalibration calibration_;
 };
 
 // With a recording playing, a motor that reaches any tilt it's given about
@@ -342,6 +372,39 @@ uint16_t KinectRawDepthToMillimeters(uint32_t raw) {
     return 0;
   }
   return uint16_t(meters * 1000.0 + 0.5);
+}
+
+// As the console's camera driver does (kernel 17559, 0x8014E330), found by Davi
+// Carlos for Kixenia (https://github.com/davicarlos/kixenia, src/xenia/kernel/
+// util/depth_table.h); the curve itself is the one libfreenect has (https://
+// github.com/OpenKinect/libfreenect, src/registration.c). Microsoft's Kinect
+// for Windows driver (SDK 1.8) builds its own the same way, with the same
+// constants, 2048 entries and 800 to 4000 mm window, but without either
+// correction.
+void MakeKinectDepthTable(const KinectCalibration* calibration,
+                          uint16_t table[kKinectDepthTableSize]) {
+  constexpr double kNearestMm = 800.0;
+  constexpr double kFarthestMm = 4000.0;
+  table[0] = 0;
+  for (uint32_t raw = 1; raw < kKinectDepthTableSize; ++raw) {
+    double mm = 0.0;
+    if (calibration) {
+      const KinectCalibration& c = *calibration;
+      const double shift = (double(raw) - 4.0 * c.const_shift) * 0.25 *
+                           double(c.reference_pixel_size);
+      const double z = 10.0 * (shift * double(c.reference_distance) /
+                                   (double(c.emitter_distance) - shift) +
+                               double(c.reference_distance));
+      if (z > 0.0) {
+        mm = ((z - double(c.depth_offset)) / double(c.depth_scale) -
+              double(c.field_offset)) /
+             double(c.field_scale);
+      }
+    } else {
+      mm = KinectRawDepthToMillimeters(raw);
+    }
+    table[raw] = mm > kNearestMm && mm < kFarthestMm ? uint16_t(mm) : 0;
+  }
 }
 
 uint16_t MillimetersToKinectRawDepth(uint32_t millimeters) {
@@ -524,6 +587,23 @@ void StoreLe16(uint8_t* p, uint16_t v) {
   p[1] = uint8_t(v >> 8);
 }
 
+// The sensor's calibration, read as the console's camera driver does as the
+// sensor starts. Which commands, and where what is in their replies, was found
+// by Davi Carlos for Kixenia (https://github.com/davicarlos/kixenia,
+// src/xenia/hid/kinect/usb_camera_libusb.cc), the first two being known from
+// libfreenect (src/cameras.c). The last is a file in its flash, with the
+// depth correction from the console's calibration card.
+constexpr uint16_t kCommandGetFixedParameters = 0x04;
+constexpr size_t kFixedParametersDistances = 94;
+constexpr uint16_t kCommandGetParameter = 0x16;
+constexpr uint16_t kParameterConstShift = 0x00;
+constexpr uint16_t kParameterDepthCorrection = 0xC0;
+constexpr uint16_t kCommandListFiles = 0x13;
+constexpr uint16_t kCommandReadFile = 0x10;
+constexpr int kFileEntryBytes = 22;
+constexpr uint32_t kFieldCalibrationFlashOffset = 0x3E00;
+constexpr int kFieldCalibrationBytes = 16;
+
 // The color sensor chip's own registers, which the camera reads and writes for
 // the host with command 0x95 (as libfreenect does, https://github.com/
 // OpenKinect/libfreenect, src/flags.c): 1, the register, with the top bit to
@@ -702,7 +782,12 @@ class KinectCameraLinux : public KinectCamera {
          ++i) {
     }
     XELOGI("Kinect: camera opened");
+    ReadCalibration();
     return true;
+  }
+
+  const KinectCalibration* GetCalibration() const override {
+    return has_calibration_ ? &calibration_ : nullptr;
   }
 
   bool Start(FrameCallback depth_callback,
@@ -966,6 +1051,131 @@ class KinectCameraLinux : public KinectCamera {
     const int reply_size = length - 8;
     std::memcpy(reply, in + 8, std::min(reply_size, reply_capacity));
     return reply_size;
+  }
+
+  // A command that only reads, tried again if not answered in full: a status,
+  // then what's asked for.
+  bool ReadReply(uint16_t command, const uint8_t* payload,
+                 uint16_t payload_size, uint8_t* reply, int reply_size) {
+    int result = 0;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+      result = SendCommand(command, payload, payload_size, reply, reply_size);
+      if (result >= reply_size && !LoadLe16(reply)) {
+        return true;
+      }
+      if (result == LIBUSB_ERROR_NO_DEVICE) {
+        break;
+      }
+    }
+    XELOGW("Kinect: the camera didn't answer command {:02X} ({}, {})", command,
+           result, result >= 2 ? LoadLe16(reply) : 0);
+    return false;
+  }
+
+  bool ReadParameter(uint16_t parameter, uint8_t* reply, int reply_size) {
+    // As the Windows driver asks: the parameter, 0, 640x480, 30 fps, 0.
+    uint8_t payload[10] = {};
+    StoreLe16(payload, parameter);
+    StoreLe16(payload + 4, 1);
+    StoreLe16(payload + 6, 30);
+    return ReadReply(kCommandGetParameter, payload, sizeof(payload), reply,
+                     reply_size);
+  }
+
+  static float LoadLeFloat(const uint8_t* p) {
+    const uint32_t bits = LoadLe32(p);
+    float value;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+  }
+
+  void ReadCalibration() {
+    KinectCalibration c;
+    uint8_t reply[kFixedParametersDistances + 16];
+    const uint8_t none[2] = {};
+    if (!ReadReply(kCommandGetFixedParameters, none, sizeof(none), reply,
+                   sizeof(reply))) {
+      return;
+    }
+    const uint8_t* distances = reply + kFixedParametersDistances;
+    c.emitter_distance = LoadLeFloat(distances);
+    c.color_distance = LoadLeFloat(distances + 4);
+    c.reference_distance = LoadLeFloat(distances + 8);
+    c.reference_pixel_size = LoadLeFloat(distances + 12);
+    if (!ReadParameter(kParameterConstShift, reply, 4)) {
+      return;
+    }
+    c.const_shift = LoadLe16(reply + 2);
+    // Four bytes that aren't used, the scale and the offset.
+    if (ReadParameter(kParameterDepthCorrection, reply, 14)) {
+      c.depth_scale = LoadLeFloat(reply + 6);
+      c.depth_offset = LoadLeFloat(reply + 10);
+    }
+    ReadFieldCalibration(c);
+    // A scale the console takes for a correction that isn't there.
+    auto check = [](float& scale, float& offset) {
+      if (!(scale >= 0.5f && scale <= 1.5f) || !std::isfinite(offset)) {
+        scale = 1.0f;
+        offset = 0.0f;
+      }
+    };
+    check(c.depth_scale, c.depth_offset);
+    check(c.field_scale, c.field_offset);
+    if (!(c.emitter_distance > 0.0f && c.emitter_distance < 100.0f &&
+          c.reference_distance > 0.0f && c.reference_distance < 1000.0f &&
+          c.reference_pixel_size > 0.0f && c.reference_pixel_size < 10.0f)) {
+      XELOGW("Kinect: the camera's calibration makes no sense");
+      return;
+    }
+    calibration_ = c;
+    has_calibration_ = true;
+    XELOGI(
+        "Kinect: calibration: projector {:.2f} cm, color {:.2f} cm, {:.4f} cm "
+        "a pixel at {:.1f} cm, shift {}, correction {:.4f} and {:.1f} mm, "
+        "calibration card {:.4f} and {:.1f} mm",
+        c.emitter_distance, c.color_distance, c.reference_pixel_size,
+        c.reference_distance, c.const_shift, c.depth_scale, c.depth_offset,
+        c.field_scale, c.field_offset);
+  }
+
+  void ReadFieldCalibration(KinectCalibration& c) {
+    uint8_t reply[0x200];
+    uint8_t file_id[2];
+    bool found = false;
+    for (uint16_t next = 0; !found && next < 256;) {
+      uint8_t payload[2];
+      StoreLe16(payload, next);
+      const int result = SendCommand(kCommandListFiles, payload,
+                                     sizeof(payload), reply, sizeof(reply));
+      const int entries = result >= 2 ? (result - 2) / kFileEntryBytes : 0;
+      if (entries <= 0) {
+        return;
+      }
+      for (int i = 0; i < entries && !found; ++i) {
+        const uint8_t* entry = reply + 2 + i * kFileEntryBytes;
+        if (LoadLe32(entry + 8) == kFieldCalibrationFlashOffset) {
+          std::memcpy(file_id, entry, sizeof(file_id));
+          found = true;
+        }
+      }
+      next = uint16_t(next + entries);
+    }
+    if (!found) {
+      return;
+    }
+    // The file, from its start.
+    uint8_t payload[6] = {file_id[0], file_id[1]};
+    const int result = SendCommand(kCommandReadFile, payload, sizeof(payload),
+                                   reply, sizeof(reply));
+    if (result < 2 + kFieldCalibrationBytes) {
+      return;
+    }
+    // Big-endian, as the console stores them, after eight bytes.
+    auto load = [&reply](int offset) {
+      return xe::load_and_swap<float>(reply + 2 + offset);
+    };
+    c.field_scale = load(8);
+    c.field_offset = load(12);
   }
 
   // Now and then the camera doesn't answer a command (at the first depth or
@@ -1482,6 +1692,9 @@ class KinectCameraLinux : public KinectCamera {
   Stream depth_;
   Stream color_;
   std::thread event_thread_;
+  // Set as the camera opens.
+  bool has_calibration_ = false;
+  KinectCalibration calibration_;
   // With EndSignals.
   int end_signals_ = 0;
   // The color chip's exposure, with kinect_color_exposure. Frames being read

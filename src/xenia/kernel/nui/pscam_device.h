@@ -57,6 +57,10 @@ class PsCamDevice {
   // simulated one. Without the lock: KernelState asks under its own.
   bool NeedsSimulatedMotor() const { return needs_simulated_motor_; }
 
+  // The millimeters each raw depth value stands for (0x18), and whether they
+  // come from the sensor's calibration.
+  bool GetDepthTable(uint16_t* table);
+
   // Queues the frame buffer described by the request (code 0x05) at
   // request_address. Its completion routine runs once a frame fills it.
   X_STATUS QueueFrameBuffer(uint32_t request_address);

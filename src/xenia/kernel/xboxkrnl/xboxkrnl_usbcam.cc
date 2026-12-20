@@ -121,6 +121,10 @@ constexpr uint32_t kPsCamStateReady = 4;
 constexpr uint32_t kPsCamTimingFramePeriodIndex = 8;
 constexpr uint32_t kPsCamFramePeriodUs = 33333;
 constexpr uint32_t kColorExposureAutomatic = 1;
+constexpr uint32_t kPsCamDepthTableSize = 8192;
+// Whether the last depth table came from the sensor's calibration, for the
+// request log.
+static bool depth_table_calibrated = false;
 
 // The settings a kSetColorSettings request holds.
 nui::PsCamDevice::ColorSettings ReadColorSettings(
@@ -428,9 +432,11 @@ void LogPsCamRequest(const AskedWords& asked, const xe::be<uint32_t>* request,
           },
           [&] {
             return fmt::format(
-                "{}, {} entries from a general formula, mode ignored, "
-                "nothing cut below 800 or above 4000 mm",
-                status(), std::min<uint32_t>(asked[3], 8192));
+                "{}, {} entries from {}, mode ignored, "
+                "0 up to 800 mm and from 4000 mm",
+                status(), asked[3],
+                depth_table_calibrated ? "the sensor's calibration"
+                                       : "a general formula");
           });
       return;
     case PsCamRequest::kGetTiming:
@@ -634,18 +640,20 @@ X_STATUS AnswerPsCamRequest(lpvoid_t request_ptr, nui::PsCamDevice* device) {
     case PsCamRequest::kQueueFrameBuffer:
       return device->QueueFrameBuffer(request_ptr.guest_address());
     case PsCamRequest::kGetDepthTable: {
-      // +8 the table, +0xC its entry count. The title reads distances under
-      // 4000 as valid, so millimeters.
+      // +8 the table, +0xC its entry count, of which those past the raw values
+      // there are stay 0.
       const uint32_t table_ptr = request[2];
-      const uint32_t count = std::min(uint32_t(request[3]), uint32_t(8192));
-      if (!table_ptr) {
+      const uint32_t count = request[3];
+      if (!table_ptr || count != kPsCamDepthTableSize) {
         return X_STATUS_INVALID_PARAMETER;
       }
+      uint16_t distances[nui::kKinectDepthTableSize];
+      depth_table_calibrated = device->GetDepthTable(distances);
       auto table =
           kernel_state()->memory()->TranslateVirtual<xe::be<uint16_t>*>(
               table_ptr);
       for (uint32_t raw = 0; raw < count; ++raw) {
-        table[raw] = nui::KinectRawDepthToMillimeters(raw);
+        table[raw] = raw < nui::kKinectDepthTableSize ? distances[raw] : 0;
       }
       return X_STATUS_SUCCESS;
     }

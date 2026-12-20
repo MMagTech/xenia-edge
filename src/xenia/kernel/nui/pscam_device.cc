@@ -213,6 +213,15 @@ void PsCamDevice::OpenCamera() {
   }
 }
 
+bool PsCamDevice::GetDepthTable(uint16_t* table) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  OpenCamera();
+  const KinectCalibration* calibration =
+      camera_ ? camera_->GetCalibration() : nullptr;
+  MakeKinectDepthTable(calibration, table);
+  return calibration != nullptr;
+}
+
 X_STATUS PsCamDevice::QueueFrameBuffer(uint32_t request_address) {
   std::lock_guard<std::mutex> lock(mutex_);
   OpenCamera();
@@ -354,6 +363,11 @@ void PsCamDevice::StartStreaming() {
   if (camera_ && !cvars::kinect_record_path.empty()) {
     recorder_ = std::make_unique<KinectRecorder>(cvars::kinect_record_path);
     camera_->SetRecorder(recorder_.get());
+    if (const KinectCalibration* calibration = camera_->GetCalibration()) {
+      recorder_->AddFrame(KinectRecorder::Stream::kCalibration,
+                          reinterpret_cast<const uint8_t*>(calibration),
+                          sizeof(*calibration));
+    }
   }
   if (camera_ &&
       !camera_->Start([this](const uint8_t* data, size_t size,

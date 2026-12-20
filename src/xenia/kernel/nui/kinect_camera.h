@@ -28,6 +28,35 @@ namespace nui {
 // than one from the sensor's own calibration.
 uint16_t KinectRawDepthToMillimeters(uint32_t raw);
 
+// What a Kinect's camera knows about itself from the factory, which the
+// console's camera driver reads as the sensor starts.
+struct KinectCalibration {
+  // Centimeters: from its depth camera to its infrared projector and to its
+  // color camera, and the distance, with the size of a depth pixel there (at
+  // 1280 pixels across), the raw values are measured from.
+  float emitter_distance = 0.0f;
+  float color_distance = 0.0f;
+  float reference_distance = 0.0f;
+  float reference_pixel_size = 0.0f;
+  // What is added to the raw values, in steps of four.
+  uint32_t const_shift = 0;
+  // The sensor's own correction: millimeters = (calculated - offset) / scale.
+  float depth_scale = 1.0f;
+  float depth_offset = 0.0f;
+  // The same from the console's Kinect calibration card, if it was ever used
+  // with the sensor, which keeps it.
+  float field_scale = 1.0f;
+  float field_offset = 0.0f;
+};
+
+// The millimeters each raw depth value stands for, as the console's camera
+// driver works them out from the sensor's calibration, or, without one, as
+// KinectRawDepthToMillimeters does. As on the console, 0 for what isn't
+// between 800 and 4000 mm.
+constexpr uint32_t kKinectDepthTableSize = 2048;
+void MakeKinectDepthTable(const KinectCalibration* calibration,
+                          uint16_t table[kKinectDepthTableSize]);
+
 class KinectRecorder;
 
 // A Kinect for Xbox 360 (model 1414) on the host, read over USB with libusb,
@@ -66,6 +95,8 @@ class KinectCamera {
   // what the depth pixel in its place does, rather than as the Kinect's color
   // camera, beside its depth camera, sees it.
   virtual bool IsColorRegistered() const { return false; }
+  // The sensor's calibration, null if it has none to read.
+  virtual const KinectCalibration* GetCalibration() const { return nullptr; }
   // Whether titles should be given a simulated tilt motor, the camera having
   // none of its own.
   virtual bool NeedsSimulatedMotor() const { return false; }
@@ -193,6 +224,9 @@ class KinectRecorder {
     // each) and how much of the webcam's view it shows (a float, see
     // kinect_webcam_fov), then RGB, 3 bytes a pixel. Not for titles.
     kWebcam = 3,
+    // The sensor's KinectCalibration, once, before its frames. Recordings
+    // made by builds that know more of the sensor hold more after it.
+    kCalibration = 4,
   };
 
   explicit KinectRecorder(const std::filesystem::path& path);
