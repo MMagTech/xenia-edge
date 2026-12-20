@@ -482,6 +482,32 @@ dword_result_t XamNuiCameraRememberFloor_entry(qword_t normal_xy,
 }
 DECLARE_XAM_EXPORT1(XamNuiCameraRememberFloor, kNone, kImplemented);
 
+// The sensor's serial number: 12 characters and a zero (xam 17559,
+// 0x817F99A0). Never the real sensor's, which would let a title tell one
+// person's sensor from another's: every sensor answers the same here.
+dword_result_t XamNuiGetDeviceSerialNumber_entry(lpvoid_t buffer_ptr,
+                                                 dword_t buffer_size) {
+  constexpr char kSerialNumber[] = "000000000000";
+  constexpr uint32_t kSuccess = 0x10000000;
+  constexpr uint32_t kNoSensor = 0xD000009D;
+  if (!kernel_state()->kinect_motor()) {
+    return kNoSensor;
+  }
+  if (!buffer_ptr) {
+    return X_E_INVALIDARG;
+  }
+  // Too small a buffer gets an empty string, and no error.
+  if (buffer_size < sizeof(kSerialNumber)) {
+    if (buffer_size) {
+      *buffer_ptr.as<char*>() = 0;
+    }
+    return 0;
+  }
+  std::memcpy(buffer_ptr.as<char*>(), kSerialNumber, sizeof(kSerialNumber));
+  return kSuccess;
+}
+DECLARE_XAM_EXPORT1(XamNuiGetDeviceSerialNumber, kNone, kImplemented);
+
 dword_result_t XamNuiCameraTiltReportStatus_entry(dword_t message,
                                                   lpvoid_t status_ptr) {
   // How the title's tilting is going, for the system's Kinect UI.
