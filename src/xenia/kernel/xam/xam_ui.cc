@@ -1700,6 +1700,7 @@ dword_result_t XamShowNuiTroubleshooterUI_entry(dword_t user_index,
              "feet) above the floor and try again. Nothing was saved.");
         break;
       case TunerStepOutcome::kTimedOut:
+      case TunerStepOutcome::kRefused:
       case TunerStepOutcome::kFailed:
         show("Kinect Tuner",
              "Kinect could not find the floor and its viewing angle. Nothing "

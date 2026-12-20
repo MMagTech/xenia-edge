@@ -48,9 +48,12 @@ uint32_t LookupXuiStringTable(uint32_t table, uint32_t index);
 // XamShowNuiTroubleshooterUI runs in place of the console's Tuner screens.
 enum class TunerStepOutcome {
   kSaved,
-  // The title's tilt engine refused the request, or its report said it
-  // failed.
+  // The title's tilt engine's report said it failed, or the motor couldn't
+  // be read.
   kFailed,
+  // The title's tilt engine refused the request, as it does while it is
+  // tilting by itself.
+  kRefused,
   // The camera is less than 0.6 m above the floor.
   kTooLow,
   // No report within 45 s.

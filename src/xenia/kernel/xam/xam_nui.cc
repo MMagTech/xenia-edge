@@ -45,6 +45,13 @@ DEFINE_bool(kinect_tuner_step, true,
             "XCONFIG_CONSOLE_NUI for every title. Off, a message box is shown "
             "instead.",
             "Kernel");
+DEFINE_bool(kinect_tuner_step_at_start, false,
+            "Run the Kinect Tuner's floor and tilt step once, without a box, "
+            "in the first Kinect title of the run that finds the floor, once "
+            "its own tilting has ended: a way for a front end to calibrate "
+            "the Kinect by starting any Kinect title, and for tests. The "
+            "outcome is logged (\"Kinect Tuner\"). Needs kinect_tuner_step.",
+            "Kernel");
 
 namespace xe {
 namespace kernel {
@@ -454,6 +461,8 @@ dword_result_t XamNuiCameraElevationStopMovement_entry() {
 }
 DECLARE_XAM_EXPORT1(XamNuiCameraElevationStopMovement, kNone, kImplemented);
 
+void StartTunerStepAtStart();
+
 // The floor plane of a NUI skeleton frame, by value: its normal, and the
 // camera's distance from it in millimeters (0 for no floor). Kept with
 // gravity's direction of the moment (xam 17559, 0x816FA618). With reset, the
@@ -497,6 +506,9 @@ dword_result_t XamNuiCameraRememberFloor_entry(qword_t normal_xy,
   std::memcpy(nui_floor.gravity, gravity, sizeof(gravity));
   if (uint32_t(reset) != 0 && floor_forgotten.exchange(false)) {
     XELOGI("XamNuiCameraRememberFloor: the title found the floor again");
+  }
+  if (cvars::kinect_tuner_step_at_start && plane[3] > 0.0f) {
+    StartTunerStepAtStart();
   }
   return X_E_SUCCESS;
 }
@@ -718,7 +730,7 @@ TunerStepResult xeXamNuiRunTunerStep() {
   }
   if (!received) {
     step.outcome = XSUCCEEDED(asked) ? TunerStepOutcome::kTimedOut
-                                     : TunerStepOutcome::kFailed;
+                                     : TunerStepOutcome::kRefused;
     XELOGI("Kinect Tuner: no auto tilt report; nothing saved");
     return step;
   }
@@ -753,7 +765,53 @@ TunerStepResult xeXamNuiRunTunerStep() {
   }
   step.outcome = TunerStepOutcome::kSaved;
   step.angle = angle;
+  XELOGI("Kinect Tuner: saved, distance value {}, angle {}",
+         int32_t(BitsFloat(report[2])), angle);
   return step;
+}
+
+// kinect_tuner_step_at_start: on a thread of its own, as titles' engines are
+// called for the system elsewhere (NuiIdentity::CallHandler). It waits for
+// the motor to be still for 3 s (at most a minute), then runs the step,
+// trying again every 2 s while the title's engine is busy (at most 5 times).
+void StartTunerStepAtStart() {
+  static std::atomic<bool> started{false};
+  if (started.exchange(true)) {
+    return;
+  }
+  KernelState* state = kernel_state();
+  // Kept for the run, and never destroyed after the kernel is.
+  static auto* thread = new object_ref<XHostThread>();
+  *thread = object_ref<XHostThread>(new XHostThread(
+      state, 64 * 1024, 0,
+      []() {
+        XThread* self = XThread::GetCurrentThread();
+        auto sleep_ms = [self](int ms) {
+          self->Delay(0, 0, uint64_t(-int64_t(ms) * 10000));
+        };
+        int still_ms = 0;
+        for (int waited = 0; waited < 60000 && still_ms < 3000; waited += 100) {
+          sleep_ms(100);
+          X_NUI_TILT_STATUS status;
+          if (XFAILED(GetTiltStatus(status))) {
+            return 0;
+          }
+          still_ms = (status.motor_state & kNuiTiltMoving) ? 0 : still_ms + 100;
+        }
+        for (int attempt = 1; attempt <= 5; ++attempt) {
+          const TunerStepResult step = xeXamNuiRunTunerStep();
+          XELOGI("Kinect Tuner: at start, try {}: outcome {}", attempt,
+                 int(step.outcome));
+          if (step.outcome != TunerStepOutcome::kRefused) {
+            break;
+          }
+          sleep_ms(2000);
+        }
+        return 0;
+      },
+      state->GetSystemProcess()));
+  (*thread)->set_name("Kinect Tuner step");
+  (*thread)->Create();
 }
 
 dword_result_t XamNuiCameraGetTiltControllerType_entry() {
