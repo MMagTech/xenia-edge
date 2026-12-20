@@ -530,6 +530,13 @@ dword_result_t XamNuiGetDeviceSerialNumber_entry(lpvoid_t buffer_ptr,
 }
 DECLARE_XAM_EXPORT1(XamNuiGetDeviceSerialNumber, kNone, kImplemented);
 
+// The sensor's fan rate, one byte. xam 17559 (0x816F9BF0) asks the sensor for
+// its property 0x838 and copies the low byte of the value; when it can't read
+// it, the caller's byte is left as it was. The camera here has no way to read
+// the sensor's properties, so the byte is left as on a failed read.
+void XamNuiGetFanRate_entry(lpvoid_t rate_ptr) {}
+DECLARE_XAM_EXPORT1(XamNuiGetFanRate, kNone, kStub);
+
 // The system's tilt requests to the running title. On a console xam sends
 // each, as one message, to the title's tilt engine (the callback it registered
 // with XamNuiCameraTiltSetCallback), which does the work and reports how it
