@@ -44,6 +44,29 @@ X_HRESULT LoadXuiStringTable(XModule& module, std::string_view section,
 // The string at |index| in a table LoadXuiStringTable loaded, or 0.
 uint32_t LookupXuiStringTable(uint32_t table, uint32_t index);
 
+// The Kinect Tuner's floor and tilt step (xam_nui.cc), which
+// XamShowNuiTroubleshooterUI runs in place of the console's Tuner screens.
+enum class TunerStepOutcome {
+  kSaved,
+  // The title's tilt engine refused the request, or its report said it
+  // failed.
+  kFailed,
+  // The camera is less than 0.6 m above the floor.
+  kTooLow,
+  // No report within 45 s.
+  kTimedOut,
+};
+struct TunerStepResult {
+  TunerStepOutcome outcome = TunerStepOutcome::kFailed;
+  // The motor's angle saved, in degrees.
+  int32_t angle = 0;
+};
+// Whether the step can run: a Kinect with its motor, a title whose NUI
+// runtime registered its tilt engine, on a guest thread.
+bool xeXamNuiCanRunTunerStep();
+// Runs the step on the calling guest thread and saves console setting 7/9 on
+// success; it blocks until the title's engine reports, or for 45 s.
+TunerStepResult xeXamNuiRunTunerStep();
 // Has xam forget the floor, as it does when it starts the Kinect sensor:
 // titles see kNuiTiltFloorForgotten in the tilt status until they remember
 // one with reset.

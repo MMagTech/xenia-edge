@@ -103,11 +103,13 @@ struct StoredSettingInfo {
 };
 
 constexpr StoredSettingInfo kStoredSettings[] = {
-    // The Kinect's: flags (0x2 the tilt was calibrated, 0x8 the chat
-    // microphone is off), the play space distance in mm as a float, and the
-    // calibrated tilt in degrees as an int; the rest is kept as written. The
-    // Kinect Tuner and xam write it, after reading it, and the titles' Kinect
-    // libraries read it for their default angle. All of them pass 0x1C bytes.
+    // The Kinect's: flags (0x2 the Tuner found the tilt by itself, 0x8 the
+    // chat microphone is off), the Tuner's play space value in mm as a float
+    // (what titles' Kinect libraries aim the top of the view at, 1800 when
+    // under 500), and the Tuner's tilt in degrees as an int; the rest is kept
+    // as written. The Kinect Tuner and xam write it, after reading it, and the
+    // titles' Kinect libraries read it for their default angle. All of them
+    // pass 0x1C bytes.
     {XCONFIG_CONSOLE_CATEGORY, XCONFIG_CONSOLE_NUI, 0x1C, "console_nui.bin"},
 };
 

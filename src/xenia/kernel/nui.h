@@ -37,6 +37,14 @@ class NUIController {
   uint32_t GetNUIDataPtr();
   char GetUnknown2();
   void SetTiltCallback(uint32_t callback);
+  // The title's tilt engine, set by XamNuiCameraTiltSetCallback.
+  uint32_t GetTiltCallback() const { return tilt_callback_; }
+  // Who hears the title's tilt reports, set by
+  // XamNuiCameraElevationSetCallback (on a console, the Kinect Tuner).
+  void SetTiltStatusListener(uint32_t listener) {
+    tilt_status_listener_ = listener;
+  }
+  uint32_t GetTiltStatusListener() const { return tilt_status_listener_; }
   uint32_t GetEngagedTrackingId();
   void SetEngagedTrackingId(uint32_t tracking_id);
   uint32_t GetInitFlags();
@@ -54,6 +62,7 @@ class NUIController {
       0x0;  // exists at 0x118 within nui data structure
   uint64_t session_id = 0x0;
   uint32_t tilt_callback_ = 0x0;
+  uint32_t tilt_status_listener_ = 0x0;
   uint32_t init_flags_ = 0x0;
   uint64_t nui_versions_[2] = {};
 };

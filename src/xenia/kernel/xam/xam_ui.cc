@@ -1657,19 +1657,57 @@ dword_result_t XamShowNuiTroubleshooterUI_entry(dword_t user_index,
   const Emulator* emulator = kernel_state()->emulator();
   xe::ui::Window* display_window = emulator->display_window();
   xe::ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
-  if (display_window && imgui_drawer) {
+  // Shows a box and waits for the player to close it; false without a window.
+  auto show = [&](const char* title, std::string text) {
+    if (!display_window || !imgui_drawer) {
+      return false;
+    }
     xe::threading::Fence fence;
-    if (display_window->app_context().CallInUIThreadSynchronous([&]() {
-          xe::ui::ImGuiDialog::ShowMessageBox(
-              imgui_drawer, "NUI Troubleshooter",
-              "The game has indicated there is a problem with NUI (Kinect).")
+    if (!display_window->app_context().CallInUIThreadSynchronous([&]() {
+          xe::ui::ImGuiDialog::ShowMessageBox(imgui_drawer, title, text)
               ->Then(&fence);
         })) {
-      kernel_state()->xam_state()->is_xam_dialog_present_.store(true);
-      GuestScheduler::WaitOnFence(fence);
-      kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
+      return false;
+    }
+    GuestScheduler::WaitOnFence(fence);
+    return true;
+  };
+
+  kernel_state()->xam_state()->is_xam_dialog_present_.store(true);
+  // 0x400000: a title that needs a Kinect and found none.
+  if ((flags & 0x400000) || !xeXamNuiCanRunTunerStep()) {
+    show("NUI Troubleshooter",
+         "The game has indicated there is a problem with NUI (Kinect).");
+  } else {
+    // The console's Tuner step for the play space: the running title's own
+    // Kinect runtime finds the floor and the default viewing angle, and the
+    // result is kept for every title (xam_nui.cc).
+    show("Kinect Tuner",
+         "Kinect will now look for the floor and set its default viewing "
+         "angle, and keep it for your games. Keep the floor in front of the "
+         "sensor clear, then select OK.");
+    const TunerStepResult step = xeXamNuiRunTunerStep();
+    switch (step.outcome) {
+      case TunerStepOutcome::kSaved:
+        show("Kinect Tuner",
+             fmt::format("Saved. Kinect's default viewing angle is {} "
+                         "degrees.",
+                         step.angle));
+        break;
+      case TunerStepOutcome::kTooLow:
+        show("Kinect Tuner",
+             "The sensor is too low. Place it between 0.6 and 1.8 m (2 and 6 "
+             "feet) above the floor and try again. Nothing was saved.");
+        break;
+      case TunerStepOutcome::kTimedOut:
+      case TunerStepOutcome::kFailed:
+        show("Kinect Tuner",
+             "Kinect could not find the floor and its viewing angle. Nothing "
+             "was saved.");
+        break;
     }
   }
+  kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
 
   return X_ERROR_SUCCESS;
 }

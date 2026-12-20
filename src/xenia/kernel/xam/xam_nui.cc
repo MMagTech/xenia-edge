@@ -17,6 +17,7 @@
 
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
+#include "xenia/cpu/processor.h"
 #include "xenia/emulator.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/nui.h"
@@ -30,11 +31,19 @@
 #include "xenia/kernel/xam/xam_private.h"
 #include "xenia/kernel/xam/xam_state.h"
 #include "xenia/kernel/xthread.h"
+#include "xenia/memory.h"
 #include "xenia/xbox.h"
 
 DEFINE_bool(kinect_tilt, true,
             "Let Kinect titles tilt the sensor with its motor, as they do to "
             "find the floor and frame their players.",
+            "Kernel");
+DEFINE_bool(kinect_tuner_step, true,
+            "When a Kinect title opens the Kinect Tuner, let the title's own "
+            "Kinect runtime find the floor and the default viewing angle, as "
+            "the console's Tuner has it do, and save them in console setting "
+            "XCONFIG_CONSOLE_NUI for every title. Off, a message box is shown "
+            "instead.",
             "Kernel");
 
 namespace xe {
@@ -174,11 +183,22 @@ DECLARE_XAM_EXPORT1(XamNuiSkeletonGetBestSkeletonIndex, kNone, kStub);
 /* XamNuiCamera Notes
    - most require message calls to xam in 0x0002Bxxx area
 */
+// A title's NUI runtime registers its tilt engine here: the callback that
+// takes the system's tilt requests (xam 17559 0x816FA128, message 0x2B007).
 dword_result_t XamNuiCameraTiltSetCallback_entry(dword_t callback) {
   kernel_state()->nui()->SetTiltCallback(callback);
   return X_ERROR_SUCCESS;
 }
-DECLARE_XAM_EXPORT1(XamNuiCameraTiltSetCallback, kNone, kStub);
+DECLARE_XAM_EXPORT1(XamNuiCameraTiltSetCallback, kNone, kImplemented);
+
+// Who hears the title's tilt reports (0x816FA168, message 0x2B00D). On a
+// console only the Kinect Tuner registers one. It is kept, not called: when
+// and on which thread xam calls it isn't known.
+dword_result_t XamNuiCameraElevationSetCallback_entry(dword_t callback) {
+  kernel_state()->nui()->SetTiltStatusListener(callback);
+  return X_ERROR_SUCCESS;
+}
+DECLARE_XAM_EXPORT1(XamNuiCameraElevationSetCallback, kNone, kSketchy);
 
 // The Kinect's tilt, which Kinect titles' NUI runtime drives to frame its
 // players: when it doesn't know where the floor is, it sweeps the sensor from
@@ -508,12 +528,233 @@ dword_result_t XamNuiGetDeviceSerialNumber_entry(lpvoid_t buffer_ptr,
 }
 DECLARE_XAM_EXPORT1(XamNuiGetDeviceSerialNumber, kNone, kImplemented);
 
+// The system's tilt requests to the running title. On a console xam sends
+// each, as one message, to the title's tilt engine (the callback it registered
+// with XamNuiCameraTiltSetCallback), which does the work and reports how it
+// went with XamNuiCameraTiltReportStatus. Without a tilt controller xam
+// answers 0x8007048F and sends nothing (xam 17559: 0x816FA3B8 for 0x2B005,
+// 0x816FA418 for 0x2B00A, 0x816FA338 for 0x2B00B). The engine is called here
+// on the asking thread, as Kixenia does (Davi Carlos,
+// https://github.com/davicarlos/kixenia, src/xenia/kernel/xam/xam_nui.cc);
+// which thread xam calls it on isn't known.
+namespace {
+constexpr uint32_t kTiltAutoTilt = 0x2B005;
+constexpr uint32_t kTiltAutoTiltReport = 0x2B006;
+constexpr uint32_t kTiltReverseAutoTilt = 0x2B00A;
+constexpr uint32_t kTiltAdjust = 0x2B00B;
+constexpr uint32_t kTiltAdjustReport = 0x2B00C;
+// Console setting 7/9's flag for a tilt the Tuner found by itself; a manual
+// tilt clears it (Guide.NuiTroubleshooter 0x9011307C).
+constexpr uint32_t kConsoleNuiAutoTilt = 0x2;
+
+uint32_t FloatBits(float value) {
+  uint32_t bits;
+  std::memcpy(&bits, &value, sizeof(bits));
+  return bits;
+}
+
+float BitsFloat(uint32_t bits) {
+  float value;
+  std::memcpy(&value, &bits, sizeof(value));
+  return value;
+}
+
+X_HRESULT CallTitleTiltEngine(uint32_t message, const uint32_t* words,
+                              uint32_t word_count) {
+  const uint32_t engine = kernel_state()->nui()->GetTiltCallback();
+  XThread* thread = XThread::GetCurrentThread();
+  if (!engine || !thread) {
+    // What a title's engine answers for a message it doesn't take.
+    return X_E_UNEXPECTED;
+  }
+  Memory* memory = kernel_state()->memory();
+  const uint32_t buffer = memory->SystemHeapAlloc(word_count * 4);
+  if (!buffer) {
+    return X_E_FAIL;
+  }
+  auto guest = memory->TranslateVirtual<xe::be<uint32_t>*>(buffer);
+  for (uint32_t i = 0; i < word_count; ++i) {
+    guest[i] = words[i];
+  }
+  uint64_t args[] = {message, buffer};
+  const auto result = X_HRESULT(kernel_state()->processor()->Execute(
+      thread->thread_state(), engine, args, xe::countof(args)));
+  memory->SystemHeapFree(buffer);
+  return result;
+}
+
+// The first auto tilt report after the Tuner step asks for one, which is all
+// the console's Tuner listens for (Guide.NuiTroubleshooter 0x90112AA0): the
+// result, the angle, the distance value and the camera's height in meters.
+struct TunerReport {
+  std::mutex mutex;
+  bool waiting = false;
+  bool received = false;
+  uint32_t words[4] = {};
+};
+TunerReport tuner_report;
+}  // namespace
+
+// The Kinect Tuner's auto tilt: distance is the value the Tuner keeps in
+// console setting 7/9 at +4.
+dword_result_t XamNuiCameraElevationAutoTilt_entry(double_t distance) {
+  if (!GetTiltMotor()) {
+    return X_E_DEVICE_NOT_CONNECTED;
+  }
+  const uint32_t words[] = {FloatBits(float(double(distance)))};
+  return CallTitleTiltEngine(kTiltAutoTilt, words, 1);
+}
+DECLARE_XAM_EXPORT1(XamNuiCameraElevationAutoTilt, kNone, kImplemented);
+
+// The Tuner's manual tilt, with the angle the player chose.
+dword_result_t XamNuiCameraElevationReverseAutoTilt_entry(dword_t angle) {
+  if (!GetTiltMotor()) {
+    return X_E_DEVICE_NOT_CONNECTED;
+  }
+  const uint32_t words[] = {uint32_t(angle)};
+  return CallTitleTiltEngine(kTiltReverseAutoTilt, words, 1);
+}
+DECLARE_XAM_EXPORT1(XamNuiCameraElevationReverseAutoTilt, kNone, kImplemented);
+
+// Flags in r3 and two floats in f1 and f2, sent in that order.
+dword_result_t XamNuiCameraAdjustTilt_entry(dword_t flags, double_t first,
+                                            double_t second) {
+  if (!GetTiltMotor()) {
+    return X_E_DEVICE_NOT_CONNECTED;
+  }
+  const uint32_t words[] = {uint32_t(flags), FloatBits(float(double(first))),
+                            FloatBits(float(double(second)))};
+  return CallTitleTiltEngine(kTiltAdjust, words, 3);
+}
+DECLARE_XAM_EXPORT1(XamNuiCameraAdjustTilt, kNone, kImplemented);
+
+// The title's engine reports how a system tilt request went: 0x2B006 (0x10
+// bytes) for an auto or manual tilt, 0x2B00C (0xE0 bytes) for an adjust. xam
+// passes those to the listener and returns any other message unchanged
+// (0x816FA1A8).
 dword_result_t XamNuiCameraTiltReportStatus_entry(dword_t message,
                                                   lpvoid_t status_ptr) {
-  // How the title's tilting is going, for the system's Kinect UI.
+  if (message != kTiltAutoTiltReport && message != kTiltAdjustReport) {
+    return uint32_t(message);
+  }
+  if (message == kTiltAutoTiltReport && status_ptr) {
+    std::lock_guard<std::mutex> lock(tuner_report.mutex);
+    if (tuner_report.waiting && !tuner_report.received) {
+      auto words = status_ptr.as<xe::be<uint32_t>*>();
+      for (int i = 0; i < 4; ++i) {
+        tuner_report.words[i] = words[i];
+      }
+      tuner_report.received = true;
+    }
+  }
   return X_E_SUCCESS;
 }
-DECLARE_XAM_EXPORT1(XamNuiCameraTiltReportStatus, kNone, kSketchy);
+DECLARE_XAM_EXPORT1(XamNuiCameraTiltReportStatus, kNone, kImplemented);
+
+// The console Kinect Tuner's floor and tilt step, done the way the Tuner does
+// it (Guide.NuiTroubleshooter, its script and 0x90113020): it reads console
+// setting 7/9, asks the title's tilt engine for an auto tilt with the
+// distance value kept there, takes the first report, and gives up after 45 s
+// (checking every 3 s). On success, with the camera at least 0.6 m above the
+// floor, it writes 7/9 back with flag 0x2 (auto tilt), the reported distance
+// value as a whole number at +4 and the motor's angle at +8, and keeps the
+// rest. A setting never written is taken as all zeros.
+bool xeXamNuiCanRunTunerStep() {
+  X_NUI_TILT_STATUS status;
+  return cvars::kinect_tuner_step && GetTiltMotor() &&
+         XSUCCEEDED(GetTiltStatus(status)) && XThread::GetCurrentThread() &&
+         kernel_state()->nui()->GetTiltCallback();
+}
+
+TunerStepResult xeXamNuiRunTunerStep() {
+  TunerStepResult step;
+  XThread* thread = XThread::GetCurrentThread();
+  X_NUI_TILT_STATUS status;
+  if (!xeXamNuiCanRunTunerStep()) {
+    return step;
+  }
+
+  XConfig* xconfig = kernel_state()->xconfig();
+  constexpr uint32_t kSize = 0x1C;
+  uint8_t setting[kSize] = {};
+  if (xconfig->GetSettingSize(XCONFIG_CONSOLE_CATEGORY, XCONFIG_CONSOLE_NUI) ==
+      kSize) {
+    xconfig->ReadSetting(XCONFIG_CONSOLE_CATEGORY, XCONFIG_CONSOLE_NUI,
+                         setting);
+  }
+  const int32_t distance =
+      int32_t(BitsFloat(xe::load_and_swap<uint32_t>(setting + 4)));
+
+  {
+    std::lock_guard<std::mutex> lock(tuner_report.mutex);
+    tuner_report.waiting = true;
+    tuner_report.received = false;
+  }
+  const uint32_t words[] = {FloatBits(float(distance))};
+  const X_HRESULT asked = CallTitleTiltEngine(kTiltAutoTilt, words, 1);
+  XELOGI("Kinect Tuner: auto tilt asked with distance {}: {:08X}", distance,
+         uint32_t(asked));
+  bool received = false;
+  uint32_t report[4] = {};
+  if (XSUCCEEDED(asked)) {
+    constexpr int kTimeoutMs = 45000;
+    constexpr int kPollMs = 100;
+    for (int waited = 0; waited < kTimeoutMs && !received; waited += kPollMs) {
+      thread->Delay(0, 0, uint64_t(-int64_t(kPollMs) * 10000));
+      std::lock_guard<std::mutex> lock(tuner_report.mutex);
+      received = tuner_report.received;
+      std::memcpy(report, tuner_report.words, sizeof(report));
+    }
+    if (!received) {
+      // The Tuner then stops the motor.
+      if (nui::KinectMotor* motor = GetTiltMotor()) {
+        motor->StopTilt();
+      }
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock(tuner_report.mutex);
+    tuner_report.waiting = false;
+  }
+  if (!received) {
+    step.outcome = XSUCCEEDED(asked) ? TunerStepOutcome::kTimedOut
+                                     : TunerStepOutcome::kFailed;
+    XELOGI("Kinect Tuner: no auto tilt report; nothing saved");
+    return step;
+  }
+  const float camera_height = BitsFloat(report[3]);
+  XELOGI(
+      "Kinect Tuner: auto tilt result {}, angle {}, distance {}, camera "
+      "{:.2f} m up",
+      report[0], int32_t(report[1]), BitsFloat(report[2]), camera_height);
+  if (report[0] != 0) {
+    step.outcome = TunerStepOutcome::kFailed;
+    return step;
+  }
+  // The Tuner's "sensor too low".
+  if (camera_height < 0.6f) {
+    step.outcome = TunerStepOutcome::kTooLow;
+    return step;
+  }
+  if (XFAILED(GetTiltStatus(status))) {
+    step.outcome = TunerStepOutcome::kFailed;
+    return step;
+  }
+  const int32_t angle = TiltDegreesFromGravity(status);
+  xe::store_and_swap<uint32_t>(
+      setting, xe::load_and_swap<uint32_t>(setting) | kConsoleNuiAutoTilt);
+  xe::store_and_swap<uint32_t>(setting + 4,
+                               FloatBits(float(int32_t(BitsFloat(report[2])))));
+  xe::store_and_swap<uint32_t>(setting + 8, uint32_t(angle));
+  if (!xconfig->WriteStoredSetting(XCONFIG_CONSOLE_CATEGORY,
+                                   XCONFIG_CONSOLE_NUI, setting, kSize)) {
+    step.outcome = TunerStepOutcome::kFailed;
+    return step;
+  }
+  step.outcome = TunerStepOutcome::kSaved;
+  step.angle = angle;
+  return step;
+}
 
 dword_result_t XamNuiCameraGetTiltControllerType_entry() {
   /* Notes:
