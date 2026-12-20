@@ -950,6 +950,34 @@ dword_result_t XamShowNuiDirtyDiscErrorUI_entry(dword_t tracking_id) {
 }
 DECLARE_XAM_EXPORT1(XamShowNuiDirtyDiscErrorUI, kUI, kStub);
 
+// Tells a Kinect player to pick up a controller, as xam 17559 does
+// (0x816C21C8): the system's Kinect check, then a message box that waits for
+// the player to close it. While another system screen is up, xam's box tries
+// again every millisecond until it can show (0x816E0F60), so the title waits.
+dword_result_t XamShowNuiControllerRequiredUI_entry(dword_t tracking_id) {
+  auto result = kernel_state()->nui()->NuiHudCheck(tracking_id);
+  XELOGI("XamShowNuiControllerRequiredUI({:08X}): {:X}", uint32_t(tracking_id),
+         result);
+  if (result) {
+    return result;
+  }
+  while (kernel_state()->xam_state()->is_xam_dialog_present_.exchange(true)) {
+    GuestScheduler::SpinYield(std::chrono::milliseconds(1));
+  }
+  const Emulator* emulator = kernel_state()->emulator();
+  const uint32_t player = tracking_id;
+  return xeXamDispatchDialog<MessageBoxDialog>(
+      [&]() {
+        auto* dialog = new MessageBoxDialog(
+            emulator->imgui_drawer(), emulator->input_system(),
+            "Controller needed", "Use a controller for this part.", {"OK"}, 0);
+        dialog->EnableKinectCursor(player);
+        return dialog;
+      },
+      [](MessageBoxDialog*) -> X_RESULT { return X_ERROR_SUCCESS; }, 0);
+}
+DECLARE_XAM_EXPORT1(XamShowNuiControllerRequiredUI, kUI, kImplemented);
+
 dword_result_t XamShowPartyUI_entry(dword_t user_index) {
   return X_ERROR_FUNCTION_FAILED;
 }
