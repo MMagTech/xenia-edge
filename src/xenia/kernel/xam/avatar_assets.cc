@@ -1062,6 +1062,66 @@ std::string AvatarAssetPack::GetName(uint32_t index) const {
   return name;
 }
 
+bool AvatarAssetPack::MatchesEnumFilter(uint32_t index, uint32_t slots,
+                                        uint8_t gender, uint32_t flags) const {
+  if (index >= records_.size()) {
+    return false;
+  }
+  const uint8_t* r = &toc_[kTocHeaderSize + size_t(index) * kTocRecordSize];
+  // Flags byte: 1 offered in the avatar editor, 2 never listed.
+  if ((r[6] & 2) || (!(r[6] & 1) && !(flags & 2))) {
+    return false;
+  }
+  const uint32_t record_slots = xe::load_and_swap<uint32_t>(r);
+  if ((flags & 4) ? record_slots != slots : !(record_slots & slots)) {
+    return false;
+  }
+  const uint8_t record_gender = (flags & 0x10) ? r[5] : r[4];
+  return (flags & 8) ? record_gender == gender : (record_gender & gender) != 0;
+}
+
+void AvatarAssetPack::WriteEnumRecord(uint32_t index, uint32_t language,
+                                      bool with_name, uint8_t* out) const {
+  std::memset(out, 0, kAvatarEnumRecordSize);
+  if (index >= records_.size()) {
+    return;
+  }
+  const uint8_t* r = &toc_[kTocHeaderSize + size_t(index) * kTocRecordSize];
+  // The asset ID {slots, index << 16 | gender, the pack's 8 bytes with their
+  // top four bits set to 0xC}.
+  std::memcpy(out, r, 4);
+  xe::store_and_swap<uint32_t>(out + 4, index << 16 | r[4]);
+  std::memcpy(out + 8, id_namespace(), 8);
+  out[8] = (out[8] & 0x0F) | 0xC0;
+  std::memcpy(out + 0x10, r, 4);
+  out[0x14] = r[4];
+  out[0x15] = r[5];
+  xe::store_and_swap<uint32_t>(out + 0x18, r[6]);
+  std::memcpy(out + 0x1C, r + 7, 0x91);
+  std::memcpy(out + 0xC0, r + 0x98, 0x24);
+  std::memcpy(out + 0x164, r + 0xF0, 8);
+  const uint32_t version = xe::load_and_swap<uint32_t>(&toc_[0x20]);
+  out[0x2C0] = uint8_t(uint64_t(1) << ((version - 1) & 0x3F));
+  if (!with_name) {
+    return;
+  }
+  // 13 names by language; one a record lacks, or past them, is the second
+  // (English).
+  uint32_t name = 0;
+  if (language < 13) {
+    name = xe::load_and_swap<uint32_t>(r + 0xBC + 4 * language);
+  }
+  if (!name && language >= 2) {
+    name = xe::load_and_swap<uint32_t>(r + 0xC0);
+  }
+  if (name && name < toc_.size()) {
+    std::memcpy(out + 0xE4, &toc_[name],
+                std::min<size_t>(0x80, toc_.size() - name));
+    out[0x162] = 0;
+    out[0x163] = 0;
+  }
+}
+
 bool AvatarAssetPack::FindBlock(uint32_t index, uint32_t block_id,
                                 size_t* offset, size_t* length) const {
   const Record* record = GetRecord(index);

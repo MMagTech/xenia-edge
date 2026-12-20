@@ -71,6 +71,17 @@ class AvatarAssetPack {
   // A model's GPU data size (its header's total), for result sizes.
   uint32_t GetModelGpuSize(uint32_t index) const;
 
+  // Whether a record passes XamAvatarBeginEnumAssets' filter, as the
+  // console's xam tests it: a slot mask, a gender mask and flags (2 also
+  // lists records the editor does not offer, 4 and 8 match the slots and the
+  // gender exactly, 0x10 tests the record's second gender byte).
+  bool MatchesEnumFilter(uint32_t index, uint32_t slots, uint8_t gender,
+                         uint32_t flags) const;
+  // The record as XamAvatarEnumAssets lists it (kAvatarEnumRecordSize
+  // bytes), with its name in the language (XLanguage) if with_name.
+  void WriteEnumRecord(uint32_t index, uint32_t language, bool with_name,
+                       uint8_t* out) const;
+
  private:
   bool Load(std::vector<uint8_t> toc);
   bool FindBlock(uint32_t index, uint32_t block_id, size_t* offset,
@@ -109,6 +120,12 @@ struct AvatarAssets {
 
 // The avatar manifest (X_AVATAR_METADATA) is 1000 bytes.
 constexpr size_t kAvatarManifestSize = 1000;
+// XamAvatarEnumAssets lists items in records of 0x2C4 bytes: +0 the asset
+// ID, +0x10 its slots, +0x14 and +0x15 its gender bytes, +0x18 its flags,
+// +0x1C its colors, +0xC0 its subcategory, +0xC4 the asset it goes with,
+// +0xE4 its name (64 UTF-16 characters), +0x164 its STRB container's offset
+// and size, +0x2C0 the pack's version bit.
+constexpr size_t kAvatarEnumRecordSize = 0x2C4;
 
 // Builds an avatar's models with the components in component_mask. The
 // manifest's custom assets (see SetAvatarManifestCustomAsset) are given in

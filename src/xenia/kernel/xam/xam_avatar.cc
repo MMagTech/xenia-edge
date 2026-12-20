@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
+#include <mutex>
 #include <random>
 #include <vector>
 
@@ -633,51 +635,110 @@ dword_result_t XamAvatarGenerateMipMaps_entry(
 DECLARE_XAM_EXPORT1(XamAvatarGenerateMipMaps, kAvatars, kStub);
 
 // Enum
-dword_result_t XamAvatarBeginEnumAssets_entry(
-    dword_t unk1, dword_t unk2, dword_t unk3, word_t unk4, dword_t unk5,
-    pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
-  // unknown[4] & unknown[0] = 0x20080002
-  // buffer_ptr[8]
-  // XMsgStartIORequestEx(0xf3, 0x60000c, overlapped_ptr, buffer_ptr, 0x14,
-  // unknown) 0xf2 12611
+namespace {
+// The enumeration XamAvatarBeginEnumAssets starts: the installed pack's items
+// that pass its filter, in the pack's order. The console's xam goes on to
+// items stored as content (downloaded or awarded); none are kept here yet.
+struct AvatarAssetEnumeration {
+  std::mutex mutex;
+  bool active = false;
+  uint32_t max_count = 0;
+  uint32_t slots = 0;
+  uint8_t gender = 0;
+  uint32_t flags = 0;
+  uint32_t next = 0;
+};
+AvatarAssetEnumeration avatar_asset_enumeration;
 
-  if (overlapped_ptr) {
-    kernel_state()->CompleteOverlappedImmediate(overlapped_ptr,
-                                                X_ERROR_SUCCESS);
-    return X_ERROR_IO_PENDING;
+// These calls answer with an HRESULT; an overlapped gets the Win32 result
+// the console's xam gives it.
+dword_result_t CompleteAvatarEnumCall(X_HRESULT result,
+                                      uint32_t overlapped_ptr) {
+  if (!overlapped_ptr) {
+    return result;
   }
-
-  return X_STATUS_SUCCESS;
+  kernel_state()->CompleteOverlappedImmediateEx(
+      overlapped_ptr,
+      XFAILED(result) ? X_ERROR_FUNCTION_FAILED : X_ERROR_SUCCESS, result, 0);
+  return X_ERROR_IO_PENDING;
 }
-DECLARE_XAM_EXPORT1(XamAvatarBeginEnumAssets, kAvatars, kStub);
+}  // namespace
+
+dword_result_t XamAvatarBeginEnumAssets_entry(
+    dword_t sources, dword_t max_count, dword_t slots, dword_t gender,
+    dword_t flags, pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
+  // xam hands the first argument to each of its item sources; the installed
+  // pack's ignores it.
+  const AvatarAssetPack* pack = AvatarAssetPack::Get();
+  {
+    AvatarAssetEnumeration& e = avatar_asset_enumeration;
+    std::lock_guard<std::mutex> lock(e.mutex);
+    e.active = pack && !pack->records().empty();
+    e.max_count = max_count;
+    e.slots = slots;
+    e.gender = uint8_t(gender);
+    e.flags = flags;
+    e.next = 0;
+  }
+  return CompleteAvatarEnumCall(X_E_SUCCESS, overlapped_ptr.guest_address());
+}
+DECLARE_XAM_EXPORT1(XamAvatarBeginEnumAssets, kAvatars, kSketchy);
 
 dword_result_t XamAvatarEnumAssets_entry(
-    lpvoid_t unk1, lpqword_t unk2, pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
-  // unk1 pointer to a struct of size 0x8a48
-  // buffer_ptr = concat(unk1, unk2)
-  // unknown = 0x20080002
-  // XMsgStartIORequestEx(0xf3, 0x60000d, overlapped_ptr, &buffer_ptr, 8,
-  // &unknown) 0xf2 12611
-
-  return X_E_NO_MORE_FILES;  // Stop it from calling endlessly
+    lpvoid_t records_ptr, lpdword_t count_ptr,
+    pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
+  if (!count_ptr) {
+    return CompleteAvatarEnumCall(X_E_INVALIDARG,
+                                  overlapped_ptr.guest_address());
+  }
+  const AvatarAssetPack* pack = AvatarAssetPack::Get();
+  const uint32_t language = uint32_t(xeGetLanguage(false));
+  const uint32_t wanted = *count_ptr;
+  uint32_t count = 0;
+  {
+    AvatarAssetEnumeration& e = avatar_asset_enumeration;
+    std::lock_guard<std::mutex> lock(e.mutex);
+    if (wanted > e.max_count) {
+      return CompleteAvatarEnumCall(X_E_INVALIDARG,
+                                    overlapped_ptr.guest_address());
+    }
+    uint8_t* records = records_ptr.as<uint8_t*>();
+    if (records) {
+      std::memset(records, 0, wanted * kAvatarEnumRecordSize);
+    }
+    while (e.active && pack && records && count < wanted &&
+           e.next < pack->records().size()) {
+      const uint32_t index = e.next++;
+      if (pack->MatchesEnumFilter(index, e.slots, e.gender, e.flags)) {
+        pack->WriteEnumRecord(index, language, e.flags & 1,
+                              records + count * kAvatarEnumRecordSize);
+        ++count;
+      }
+    }
+  }
+  *count_ptr = count;
+  // Nothing left ends a title's loop whether it tests the count or the
+  // result.
+  return CompleteAvatarEnumCall(count ? X_E_SUCCESS : X_E_NO_MORE_FILES,
+                                overlapped_ptr.guest_address());
 }
-DECLARE_XAM_EXPORT1(XamAvatarEnumAssets, kAvatars, kStub);
+DECLARE_XAM_EXPORT1(XamAvatarEnumAssets, kAvatars, kSketchy);
 
 dword_result_t XamAvatarEndEnumAssets_entry(
     pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
-  // unknown[4]
-  // unknown[0] = 0x20080002
-  // XMsgStartIORequestEx(0xf2,0x60000e,overlapped_ptr,0,0,unknown); 12611
-
-  if (overlapped_ptr) {
-    kernel_state()->CompleteOverlappedImmediate(overlapped_ptr,
-                                                X_ERROR_SUCCESS);
-    return X_ERROR_IO_PENDING;
+  {
+    AvatarAssetEnumeration& e = avatar_asset_enumeration;
+    std::lock_guard<std::mutex> lock(e.mutex);
+    e.active = false;
+    e.max_count = 0;
+    e.slots = 0;
+    e.gender = 0;
+    e.flags = 0;
+    e.next = 0;
   }
-
-  return X_STATUS_SUCCESS;
+  return CompleteAvatarEnumCall(X_E_SUCCESS, overlapped_ptr.guest_address());
 }
-DECLARE_XAM_EXPORT1(XamAvatarEndEnumAssets, kAvatars, kStub);
+DECLARE_XAM_EXPORT1(XamAvatarEndEnumAssets, kAvatars, kSketchy);
 
 // Other
 dword_result_t XamAvatarWearNow_entry(
