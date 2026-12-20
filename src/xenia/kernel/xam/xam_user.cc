@@ -476,6 +476,23 @@ dword_result_t XamUserReadUserPreference_entry(
 }
 DECLARE_XAM_EXPORT1(XamUserReadUserPreference, kUserProfiles, kImplemented);
 
+// The console sends the mask of users to the XGI app and returns a Win32
+// error, or ERROR_IO_PENDING when the title gives an overlapped.
+dword_result_t XamUserProfileSync_entry(
+    dword_t user_index_mask, pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
+  const uint32_t request_ptr = kernel_memory()->SystemHeapAlloc(4);
+  xe::store_and_swap<uint32_t>(kernel_memory()->TranslateVirtual(request_ptr),
+                               user_index_mask);
+  const X_HRESULT result = kernel_state()->app_manager()->DispatchMessageAsync(
+      0xFB, 0x000B0004, request_ptr, 4, overlapped_ptr.guest_address());
+  kernel_memory()->SystemHeapFree(request_ptr);
+  if (XFAILED(result) && result != X_HRESULT_FROM_WIN32(X_ERROR_IO_PENDING)) {
+    return X_ERROR_FUNCTION_FAILED;
+  }
+  return overlapped_ptr ? X_ERROR_IO_PENDING : X_ERROR_SUCCESS;
+}
+DECLARE_XAM_EXPORT1(XamUserProfileSync, kUserProfiles, kImplemented);
+
 dword_result_t XamUserWriteUserPreference_entry(
     dword_t user_index, dword_t preference, dword_t value,
     pointer_t<XAM_OVERLAPPED> overlapped_ptr) {

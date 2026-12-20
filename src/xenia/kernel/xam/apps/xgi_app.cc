@@ -492,6 +492,15 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
   // NOTE: buffer_length may be zero or valid.
   auto buffer = memory_->TranslateVirtual(buffer_ptr);
   switch (message) {
+    case 0x000B0004: {
+      // XamUserProfileSync: the users in the mask get their profiles synced
+      // with Xbox Live. Profiles here are written to storage as they change
+      // and have no Live copy, so there is nothing left to do.
+      assert_true(!buffer_length || buffer_length == sizeof(uint32_t));
+      XELOGD("XamUserProfileSync({:08X})",
+             buffer_length ? xe::load_and_swap<uint32_t>(buffer) : 0);
+      return X_E_SUCCESS;
+    }
     case 0x000B0006: {
       assert_true(!buffer_length ||
                   buffer_length == sizeof(XGI_XUSER_SET_CONTEXT));
