@@ -547,6 +547,15 @@ constexpr uint16_t kChipMode = 0x106;
 constexpr uint16_t kChipModeAutoExposure = 0x4000;
 constexpr uint16_t kChipConsoleMode = 0x7482;
 constexpr uint16_t kChipExposureLimits = 0x237;
+// The part of the picture the chip's own exposure measures, which the chip's
+// datasheet (Micron MT9M111, SOC1310 Rev. C) calls its auto exposure window:
+// 0x226 its right boundary in the high byte and its left one in the low byte,
+// 0x227 its bottom and top, each in 128ths of the picture from its left or top
+// edge. The chip uses it with the mode's bits 2 and 3, backlight
+// compensation, clear, as the console's mode has them; the Kinect's own mode
+// has them set and measures a small middle window four times as heavily.
+constexpr uint16_t kChipMeteringX = 0x226;
+constexpr uint16_t kChipMeteringY = 0x227;
 constexpr float kShutterUnitMs = 0.0542f;
 // A shutter longer than a frame (615 units at 30 frames a second) is kept: the
 // chip lengthens its own frames to fit, with the vertical blanking as it was
@@ -590,13 +599,22 @@ constexpr uint16_t kChipConsoleSettings[][2] = {{0x238, 0x0440},
                                                 {kChipMode, kChipConsoleMode},
                                                 {0x22E, 0x1044},
                                                 {0x22F, 0x9100},
-                                                {0x226, 0x730C},
-                                                {0x227, 0x730C},
+                                                {kChipMeteringX, 0x730C},
+                                                {kChipMeteringY, 0x730C},
                                                 {kChipExposureLimits, 0x8080}};
 
 float ChipGainToFloat(uint16_t value) {
   return float(value & 0x7F) / 32.0f * (value & 0x80 ? 2.0f : 1.0f) *
          (value & 0x100 ? 2.0f : 1.0f);
+}
+
+// A metering window's boundaries along one side, as 0x226 and 0x227 hold
+// them, from a title's fractions of the picture. Rounded down: the console's
+// own window, 0.1 to 0.9, is the 0x730C it writes.
+uint16_t FractionsToMetering(float from, float size) {
+  const int start = std::clamp(int(from * 128.0f), 0, 127);
+  const int end = std::clamp(int((from + size) * 128.0f), start + 1, 128);
+  return uint16_t(end << 8 | start);
 }
 
 uint16_t FloatToChipGain(float gain) {
@@ -703,6 +721,8 @@ class KinectCameraLinux : public KinectCamera {
     has_color_exposure_ = exposure_leaving_ = false;
     exposure_wanted_ = ColorExposure();
     exposure_wanted_manual_ = exposure_changed_ = false;
+    metering_changed_ = false;
+    metering_log_count_ = 0;
     exposure_frames_left_ = 0;
     if (color_configured && cvars::kinect_color_exposure) {
       SetUpColorExposure();
@@ -771,6 +791,44 @@ class KinectCameraLinux : public KinectCamera {
   }
 
   float GetColorGainLeft() const override { return exposure_gain_left_; }
+
+  bool SetColorMetering(const float window[4]) override {
+    std::lock_guard<std::mutex> lock(exposure_mutex_);
+    if (!has_color_exposure_) {
+      return false;
+    }
+    // With kinect_mirror the camera mirrors color after the chip has made it
+    // (taken to be so: the mirroring is the camera's register 0x47, not the
+    // chip's), so a window the title sees on the left is on the chip's right.
+    const float left =
+        cvars::kinect_mirror ? 1.0f - window[0] - window[2] : window[0];
+    const uint16_t wanted[2] = {FractionsToMetering(left, window[2]),
+                                FractionsToMetering(window[1], window[3])};
+    if (!std::memcmp(wanted, metering_wanted_, sizeof(wanted))) {
+      return true;
+    }
+    std::memcpy(metering_wanted_, wanted, sizeof(wanted));
+    metering_changed_ = true;
+    exposure_wake_.notify_all();
+    return true;
+  }
+
+  bool GetColorMetering(float window[4]) const override {
+    std::lock_guard<std::mutex> lock(exposure_mutex_);
+    if (!has_color_exposure_) {
+      return false;
+    }
+    for (int i = 0; i < 2; ++i) {
+      const int start = metering_now_[i] & 0xFF;
+      const int end = metering_now_[i] >> 8;
+      window[i] = start / 128.0f;
+      window[2 + i] = std::max(end - start, 0) / 128.0f;
+    }
+    if (cvars::kinect_mirror) {
+      window[0] = 1.0f - window[0] - window[2];
+    }
+    return true;
+  }
 
   bool IsColorStreaming() const override { return color_streaming_; }
 
@@ -996,6 +1054,17 @@ class KinectCameraLinux : public KinectCamera {
         return;
       }
     }
+    {
+      std::lock_guard<std::mutex> lock(exposure_mutex_);
+      for (int i = 0; i < 2; ++i) {
+        const uint16_t reg = i ? kChipMeteringY : kChipMeteringX;
+        for (const auto& setting : kChipConsoleSettings) {
+          if (setting[0] == reg) {
+            metering_wanted_[i] = metering_now_[i] = setting[1];
+          }
+        }
+      }
+    }
     has_color_exposure_ = true;
     XELOGI(
         "Kinect: color exposure as titles ask; the sensor's own is {:.1f} ms, "
@@ -1118,6 +1187,32 @@ class KinectCameraLinux : public KinectCamera {
     LogColorExposure("set", exposure, left);
   }
 
+  // A title's metering window, with the first changes and every hundredth
+  // logged as the chip reads them back.
+  void SendColorMetering(const uint16_t wanted[2]) {
+    WriteChip(kChipMeteringX, wanted[0]);
+    WriteChip(kChipMeteringY, wanted[1]);
+    uint16_t read[2] = {};
+    const bool was_read =
+        ReadChip(kChipMeteringX, read[0]) && ReadChip(kChipMeteringY, read[1]);
+    {
+      std::lock_guard<std::mutex> lock(exposure_mutex_);
+      std::memcpy(metering_now_, was_read ? read : wanted, sizeof(read));
+    }
+    const uint32_t count = metering_log_count_++;
+    if (count >= 40 && count % 100) {
+      return;
+    }
+    XELOGI(
+        "Kinect: color metering window {:.2f} to {:.2f} across, {:.2f} to "
+        "{:.2f} down, set as {:04X} {:04X}; the sensor reads {}",
+        (wanted[0] & 0xFF) / 128.0f, (wanted[0] >> 8) / 128.0f,
+        (wanted[1] & 0xFF) / 128.0f, (wanted[1] >> 8) / 128.0f, wanted[0],
+        wanted[1],
+        was_read ? fmt::format("{:04X} {:04X}", read[0], read[1])
+                 : std::string("nothing"));
+  }
+
   // The first changes and every hundredth, with what the chip reads back.
   void LogColorExposure(const char* what, const ColorExposure& exposure,
                         float left) {
@@ -1147,7 +1242,8 @@ class KinectCameraLinux : public KinectCamera {
     while (true) {
       const bool woken =
           exposure_wake_.wait_for(lock, std::chrono::seconds(1), [this]() {
-            return !running_ || exposure_leaving_ || exposure_changed_;
+            return !running_ || exposure_leaving_ || exposure_changed_ ||
+                   metering_changed_;
           });
       if (!running_ || exposure_leaving_) {
         return;
@@ -1163,6 +1259,20 @@ class KinectCameraLinux : public KinectCamera {
           exposure_wake_.notify_all();
         }
         continue;
+      }
+      if (metering_changed_) {
+        uint16_t metering[2];
+        std::memcpy(metering, metering_wanted_, sizeof(metering));
+        metering_changed_ = false;
+        exposure_busy_ = true;
+        lock.unlock();
+        SendColorMetering(metering);
+        lock.lock();
+        exposure_busy_ = false;
+        exposure_wake_.notify_all();
+        if (!exposure_changed_) {
+          continue;
+        }
       }
       const ColorExposure wanted = exposure_wanted_;
       const bool manual = exposure_wanted_manual_;
@@ -1321,6 +1431,12 @@ class KinectCameraLinux : public KinectCamera {
   std::atomic<int> exposure_frames_left_ = 0;
   std::atomic<float> exposure_gain_left_ = 1.0f;
   uint32_t exposure_log_count_ = 0;
+  // A title's metering window, as 0x226 and 0x227 are to hold it and as they
+  // read back.
+  uint16_t metering_wanted_[2] = {};
+  uint16_t metering_now_[2] = {};
+  bool metering_changed_ = false;
+  uint32_t metering_log_count_ = 0;
 };
 
 // The motor device: the tilt motor, its accelerometer and the LED.

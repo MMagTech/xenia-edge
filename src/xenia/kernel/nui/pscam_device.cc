@@ -290,6 +290,13 @@ void PsCamDevice::ApplyColorExposure() {
   exposure.time_ms = settings.exposure_ms;
   std::copy_n(settings.gains, 3, exposure.gains);
   camera_->SetColorExposure(settings.manual_exposure ? &exposure : nullptr);
+  camera_->SetColorMetering(settings.metering);
+}
+
+bool PsCamDevice::GetColorMetering(float window[4]) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return cvars::kinect_color_exposure && camera_ &&
+         camera_->GetColorMetering(window);
 }
 
 void PsCamDevice::GetColorExposure(float& exposure_ms, float gains[3]) {

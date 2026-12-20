@@ -84,6 +84,11 @@ class KinectCamera {
   virtual bool SetColorExposure(const ColorExposure* exposure) { return false; }
   // Whether color frames don't have what SetColorExposure last asked for yet.
   virtual bool IsColorExposurePending() const { return false; }
+  // The part of the color picture the camera's own exposure measures, as
+  // fractions of it: left, top, width, height. False if it can't be told or
+  // can't tell. Set on another thread, once the streams run.
+  virtual bool SetColorMetering(const float window[4]) { return false; }
+  virtual bool GetColorMetering(float window[4]) const { return false; }
   // What the frames are still to be multiplied by, if more was asked for than
   // the camera reaches.
   virtual float GetColorGainLeft() const { return 1.0f; }

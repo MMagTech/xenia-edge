@@ -145,6 +145,17 @@ nui::PsCamDevice::ColorSettings ReadColorSettings(
       settings.gains[i] = float(request[19 + i]) / 65536.0f;
     }
   }
+  // The metering window, +60 to +72, 16.16 fractions of the picture: left,
+  // top, width, height. One outside the picture is left as it was.
+  float metering[4];
+  for (uint32_t i = 0; i < 4; ++i) {
+    metering[i] = float(int32_t(uint32_t(request[15 + i]))) / 65536.0f;
+  }
+  if (metering[0] >= 0.0f && metering[1] >= 0.0f && metering[2] > 0.0f &&
+      metering[3] > 0.0f && metering[0] + metering[2] <= 1.001f &&
+      metering[1] + metering[3] <= 1.001f) {
+    std::copy_n(metering, 4, settings.metering);
+  }
   return settings;
 }
 
@@ -496,7 +507,9 @@ void LogPsCamRequest(const AskedWords& asked, const xe::be<uint32_t>* request,
       const bool metering_default =
           near(asked[15], 0.1f) && near(asked[16], 0.1f) &&
           near(asked[17], 0.8f) && near(asked[18], 0.8f);
-      if (!metering_default) {
+      if (on_chip) {
+        answered += ", metering window set on the sensor";
+      } else if (!metering_default) {
         answered += ", metering window dropped";
         answer = Answer::kDropped;
       }
@@ -524,17 +537,17 @@ void LogPsCamRequest(const AskedWords& asked, const xe::be<uint32_t>* request,
           code, Answer::kFixed,
           KeyOf({uint64_t(Tenths(time)), uint64_t(Tenths(gains[0])),
                  uint64_t(Tenths(gains[1])), uint64_t(Tenths(gains[2])),
-                 on_chip}),
+                 request[15], request[16], request[17], request[18], on_chip}),
           [&] { return "to read the color settings back"; },
           [&] {
             return fmt::format(
-                "{} {:.1f} ms, gains {:.2f} {:.2f} {:.2f}; fixed flags "
-                "{:08X}, color mode {}, metering {:.2f} {:.2f} {:.2f} "
-                "{:.2f}, mains {}",
+                "{} {:.1f} ms, gains {:.2f} {:.2f} {:.2f}, metering {:.2f} "
+                "{:.2f} {:.2f} {:.2f}; fixed flags {:08X}, color mode {}, "
+                "mains {}",
                 on_chip ? "the sensor's" : "fixed", time, gains[0], gains[1],
-                gains[2], uint32_t(request[7]), uint32_t(request[8]),
-                Fixed16(request[15]), Fixed16(request[16]),
+                gains[2], Fixed16(request[15]), Fixed16(request[16]),
                 Fixed16(request[17]), Fixed16(request[18]),
+                uint32_t(request[7]), uint32_t(request[8]),
                 uint32_t(request[23]));
           });
       return;
@@ -627,10 +640,21 @@ X_STATUS AnswerPsCamRequest(lpvoid_t request_ptr, nui::PsCamDevice* device) {
       for (uint32_t i = 9; i < 15; ++i) {
         request[i] = 0;
       }
-      request[15] = 0x1999;
-      request[16] = 0x1999;
-      request[17] = 0xCCCC;
-      request[18] = 0xCCCC;
+      {
+        // The metering window the camera's own exposure uses, else the
+        // kit's default, 0.1 0.1 0.8 0.8.
+        float metering[4];
+        if (device->GetColorMetering(metering)) {
+          for (uint32_t i = 0; i < 4; ++i) {
+            request[15 + i] = uint32_t(std::lround(metering[i] * 65536.0f));
+          }
+        } else {
+          request[15] = 0x1999;
+          request[16] = 0x1999;
+          request[17] = 0xCCCC;
+          request[18] = 0xCCCC;
+        }
+      }
       {
         float exposure_ms, gains[3];
         device->GetColorExposure(exposure_ms, gains);

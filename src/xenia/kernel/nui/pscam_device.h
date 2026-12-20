@@ -81,12 +81,18 @@ class PsCamDevice {
     bool manual_exposure = false;
     float exposure_ms = 0.0f;
     float gains[3] = {};
+    // The part of the picture the camera's own exposure measures, as
+    // fractions of it: left, top, width, height. 4D5308C9 moves it.
+    float metering[4] = {0.1f, 0.1f, 0.8f, 0.8f};
   };
   // In effect once the request setting them completes (QueueAsyncCompletion).
   void SetColorSettings(const ColorSettings& settings);
   // The exposure time in milliseconds and the gains in use, as a title reads
   // them back.
   void GetColorExposure(float& exposure_ms, float gains[3]);
+  // The metering window the camera uses, as ColorSettings has it; false if
+  // it's not the camera's.
+  bool GetColorMetering(float window[4]);
   // Whether the exposure titles ask for is set on the sensor's color chip
   // (kinect_color_exposure, with a Kinect whose chip answers), rather than
   // left to the camera.
