@@ -29,6 +29,7 @@
 #include "xenia/kernel/xam/xam_state.h"
 #include "xenia/kernel/xenumerator.h"
 #include "xenia/kernel/xsession.h"
+#include "xenia/kernel/xthread.h"
 #include "xenia/xbox.h"
 
 #include "third_party/stb/stb_image.h"
@@ -1215,7 +1216,19 @@ dword_result_t XamWriteGamerTile_entry(
     dword_t user_index, dword_t title_id, dword_t big_tile_id,
     dword_t small_tile_id, dword_t for_enumerate,
     pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
+  // xam 17559 (body 0x81670E08) sends the request through its shared helper
+  // 0x816A3128. Called without an overlapped, that helper waits for it and
+  // stores the request's extended error as the thread's last error (0 when it
+  // worked), and the call returns 0 or ERROR_FUNCTION_FAILED. Titles rely on
+  // it: Fruit Ninja ignores the return value of XUserAwardGamerPicture and
+  // reads GetLastError(), so a value left over from an earlier failed call on
+  // the same thread made it report the profile as unavailable.
+  // xam has no early way out here: a bad user index fails in the request, so
+  // it gets the same extended error as a user with no profile.
   if (user_index >= XUserMaxUserCount) {
+    if (!overlapped_ptr) {
+      XThread::SetLastError(X_E_INVALIDARG);
+    }
     return X_ERROR_FUNCTION_FAILED;
   }
 
@@ -1301,7 +1314,9 @@ dword_result_t XamWriteGamerTile_entry(
     uint32_t extended_error, length;
     X_RESULT result = WriteGamerTileByKey(extended_error, length);
 
-    return result == X_ERROR_SUCCESS ? result : extended_error;
+    XThread::SetLastError(extended_error);
+    return result == X_ERROR_SUCCESS ? X_ERROR_SUCCESS
+                                     : X_ERROR_FUNCTION_FAILED;
   }
 
   kernel_state()->CompleteOverlappedDeferredEx(WriteGamerTileByKey,
