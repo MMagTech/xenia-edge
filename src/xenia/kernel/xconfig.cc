@@ -14,11 +14,13 @@
 #include <iterator>
 #include <span>
 
+#include "xenia/base/filesystem.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/memory.h"
 #include "xenia/base/system.h"
 #include "xenia/base/xxhash.h"
 #include "xenia/config.h"
+#include "xenia/emulator.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/util/shim_utils.h"
 #include "xenia/kernel/xam/profile_manager.h"
@@ -89,6 +91,58 @@ constexpr uint16_t kMaxSettingSize = 0x40;
 // A Microsoft block from while the 360 was made. XLink Kai only forwards
 // frames from console vendors.
 constexpr uint8_t kMacPrefix[] = {0x00, 0x1D, 0xD8};
+
+// Settings no cvar stands for, which the console keeps in its flash for every
+// title. Here each is a file in the storage root's xconfig folder. One that was
+// never written reads as before: success with no bytes filled in.
+struct StoredSettingInfo {
+  X_CONFIG_CATEGORY category;
+  uint16_t setting;
+  uint16_t size;
+  const char* file_name;
+};
+
+constexpr StoredSettingInfo kStoredSettings[] = {
+    // The Kinect's: flags (0x2 the tilt was calibrated, 0x8 the chat
+    // microphone is off), the play space distance in mm as a float, and the
+    // calibrated tilt in degrees as an int; the rest is kept as written. The
+    // Kinect Tuner and xam write it, after reading it, and the titles' Kinect
+    // libraries read it for their default angle. All of them pass 0x1C bytes.
+    {XCONFIG_CONSOLE_CATEGORY, XCONFIG_CONSOLE_NUI, 0x1C, "console_nui.bin"},
+};
+
+const StoredSettingInfo* FindStoredSetting(X_CONFIG_CATEGORY category,
+                                           uint16_t setting) {
+  for (const auto& info : kStoredSettings) {
+    if (info.category == category && info.setting == setting) {
+      return &info;
+    }
+  }
+  return nullptr;
+}
+
+constexpr uint32_t StoredSettingKey(X_CONFIG_CATEGORY category,
+                                    uint16_t setting) {
+  return (uint32_t(category) << 16) | setting;
+}
+
+std::filesystem::path StoredSettingPath(const StoredSettingInfo& info) {
+  return kernel_state()->emulator()->storage_root() / "xconfig" /
+         info.file_name;
+}
+
+// The Kinect setting's values, for the log.
+std::string DescribeStoredSetting(const StoredSettingInfo& info,
+                                  const std::vector<uint8_t>& bytes) {
+  if (info.category == XCONFIG_CONSOLE_CATEGORY &&
+      info.setting == XCONFIG_CONSOLE_NUI && bytes.size() >= 12) {
+    return fmt::format("flags {:08X}, distance {} mm, tilt {}",
+                       xe::load_and_swap<uint32_t>(bytes.data()),
+                       xe::load_and_swap<float>(bytes.data() + 4),
+                       xe::load_and_swap<int32_t>(bytes.data() + 8));
+  }
+  return fmt::format("{} bytes", bytes.size());
+}
 
 // Fills |out| (>= kMaxSettingSize bytes) with the guest-formatted bytes of the
 // requested setting and returns its size, or 0 if the setting is unhandled.
@@ -326,8 +380,63 @@ const std::array<uint8_t, 6>& XConfig::mac_address() {
   return mac_address_;
 }
 
+std::vector<uint8_t> XConfig::StoredSetting(const X_CONFIG_CATEGORY category,
+                                            const uint16_t setting_id) {
+  std::lock_guard<std::mutex> lock(stored_mutex_);
+  if (!stored_loaded_) {
+    stored_loaded_ = true;
+    for (const auto& info : kStoredSettings) {
+      auto bytes = xe::filesystem::ReadAllBytes(StoredSettingPath(info));
+      if (bytes.size() != info.size) {
+        continue;
+      }
+      XELOGI("XConfig: setting {}/{} from the storage: {}",
+             uint32_t(info.category), info.setting,
+             DescribeStoredSetting(info, bytes));
+      stored_[StoredSettingKey(info.category, info.setting)] = std::move(bytes);
+    }
+  }
+  const auto it = stored_.find(StoredSettingKey(category, setting_id));
+  return it != stored_.cend() ? it->second : std::vector<uint8_t>();
+}
+
+bool XConfig::WriteStoredSetting(const X_CONFIG_CATEGORY category,
+                                 const uint16_t setting_id, const void* buffer,
+                                 uint32_t buffer_size) {
+  const StoredSettingInfo* info = FindStoredSetting(category, setting_id);
+  if (!info) {
+    return false;
+  }
+  if (!buffer || buffer_size != info->size) {
+    XELOGW("XConfig: setting {}/{} written with {} bytes, not {}; not kept",
+           uint32_t(category), setting_id, buffer_size, info->size);
+    return true;
+  }
+  StoredSetting(category, setting_id);  // Loads the others first.
+  const auto* data = static_cast<const uint8_t*>(buffer);
+  std::vector<uint8_t> bytes(data, data + info->size);
+  const auto path = StoredSettingPath(*info);
+  if (!xe::filesystem::CreateParentFolder(path) ||
+      !xe::filesystem::WriteAllBytes(path, bytes)) {
+    XELOGE("XConfig: setting {}/{} could not be saved in the storage",
+           uint32_t(category), setting_id);
+  }
+  XELOGI("XConfig: setting {}/{} written: {}", uint32_t(category), setting_id,
+         DescribeStoredSetting(*info, bytes));
+  std::lock_guard<std::mutex> lock(stored_mutex_);
+  stored_[StoredSettingKey(category, setting_id)] = std::move(bytes);
+  return true;
+}
+
 void XConfig::ReadSetting(const X_CONFIG_CATEGORY category,
                           const uint16_t setting_id, void* buffer) {
+  if (FindStoredSetting(category, setting_id)) {
+    const auto bytes = StoredSetting(category, setting_id);
+    if (!bytes.empty()) {
+      std::memcpy(buffer, bytes.data(), bytes.size());
+    }
+    return;
+  }
   uint8_t scratch[kMaxSettingSize] = {};
   const uint16_t size = BuildSetting(category, setting_id, *this, scratch);
   if (size) {
@@ -337,6 +446,9 @@ void XConfig::ReadSetting(const X_CONFIG_CATEGORY category,
 
 uint16_t XConfig::GetSettingSize(const X_CONFIG_CATEGORY category,
                                  const uint16_t setting_id) {
+  if (FindStoredSetting(category, setting_id)) {
+    return uint16_t(StoredSetting(category, setting_id).size());
+  }
   uint8_t scratch[kMaxSettingSize];
   return BuildSetting(category, setting_id, *this, scratch);
 }

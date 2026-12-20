@@ -65,6 +65,13 @@ dword_result_t ExSetXConfigSetting_entry(word_t category, word_t setting,
       Handles settings the only have a single flag/value like
      XCONFIG_USER_VIDEO_FLAGS to swap
   */
+  if (kernel_state()->xconfig()->WriteStoredSetting(
+          static_cast<X_CONFIG_CATEGORY>(category.value()), setting.value(),
+          buffer_ptr ? kernel_memory()->TranslateVirtual<void*>(buffer_ptr)
+                     : nullptr,
+          buffer_size)) {
+    return X_STATUS_SUCCESS;
+  }
   kernel_state()->xconfig()->WriteSetting(
       static_cast<X_CONFIG_CATEGORY>(category.value()), setting.value(),
       kernel_memory()->TranslateVirtual<void*>(buffer_ptr));

@@ -16,6 +16,7 @@
 #include <map>
 #include <mutex>
 #include <string_view>
+#include <vector>
 
 #include "xenia/base/byte_order.h"
 
@@ -444,12 +445,27 @@ class XConfig {
   uint16_t GetSettingSize(const X_CONFIG_CATEGORY category,
                           const uint16_t setting_id);
 
+  // Stores a setting that no cvar stands for and that the console keeps for
+  // every title, such as XCONFIG_CONSOLE_NUI. Kept in the storage root, so
+  // what one title writes, a later title reads, across runs. False if the
+  // setting isn't one of these; a write of the wrong size is not kept.
+  bool WriteStoredSetting(const X_CONFIG_CATEGORY category,
+                          const uint16_t setting_id, const void* buffer,
+                          uint32_t buffer_size);
+
  private:
   void ResolveOwner();
+  // The bytes of a stored setting, empty if it was never written.
+  std::vector<uint8_t> StoredSetting(const X_CONFIG_CATEGORY category,
+                                     const uint16_t setting_id);
 
   std::once_flag owner_once_;
   uint64_t owner_xuid_ = 0;
   std::array<uint8_t, 6> mac_address_ = {};
+
+  std::mutex stored_mutex_;
+  bool stored_loaded_ = false;
+  std::map<uint32_t, std::vector<uint8_t>> stored_;
 };
 
 }  // namespace kernel
