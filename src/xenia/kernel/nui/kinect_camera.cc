@@ -34,6 +34,7 @@
 #include "xenia/base/platform.h"
 #include "xenia/base/string.h"
 #include "xenia/kernel/nui/kinect_libusb.h"
+#include "xenia/kernel/nui/pscam_device.h"
 
 #if XE_PLATFORM_LINUX
 #include <fcntl.h>
@@ -803,6 +804,8 @@ class KinectCameraLinux : public KinectCamera {
     if (!running_) {
       return;
     }
+    // The process is ending without a Shutdown, which would log this.
+    LogKinectRequestSummary();
     // Nothing else may talk to the camera meanwhile: the exposure thread
     // finishes what it's sending, and sends nothing more.
     if (has_color_exposure_) {

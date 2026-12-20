@@ -32,6 +32,10 @@ namespace nui {
 class KinectCamera;
 class KinectRecorder;
 
+// How many of each request titles made of the sensor, and what each was
+// answered with, as one info line (xboxkrnl_usbcam.cc).
+void LogKinectRequestSummary();
+
 // The console's Kinect camera driver as titles see it through
 // PsCamDeviceRequest: frame buffers a title's NUI runtime queues are filled
 // with depth from the host's Kinect and handed back through the completion
@@ -83,6 +87,10 @@ class PsCamDevice {
   // The exposure time in milliseconds and the gains in use, as a title reads
   // them back.
   void GetColorExposure(float& exposure_ms, float gains[3]);
+  // Whether the exposure titles ask for is set on the sensor's color chip
+  // (kinect_color_exposure, with a Kinect whose chip answers), rather than
+  // left to the camera.
+  bool HasChipExposure();
 
   void Shutdown();
 

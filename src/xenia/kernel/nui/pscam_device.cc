@@ -315,6 +315,13 @@ void PsCamDevice::GetColorExposure(float& exposure_ms, float gains[3]) {
   std::copy_n(exposure.gains, 3, gains);
 }
 
+bool PsCamDevice::HasChipExposure() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  KinectCamera::ColorExposure exposure;
+  return cvars::kinect_color_exposure && camera_ &&
+         camera_->GetColorExposure(exposure);
+}
+
 void PsCamDevice::StartWorker() {
   if (worker_) {
     return;
@@ -619,6 +626,7 @@ void PsCamDevice::CompleteFrameBuffer(uint32_t request_address,
 }
 
 void PsCamDevice::Shutdown() {
+  LogKinectRequestSummary();
   {
     std::lock_guard<std::mutex> lock(mutex_);
     stopping_ = true;

@@ -8,6 +8,12 @@
  */
 
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <mutex>
 #include <string>
 
 #include "xenia/base/cvar.h"
@@ -65,8 +71,16 @@ enum class PsCamRequest : uint32_t {
   // title starts its streams, and 2 is streaming. Still 4 once a title has
   // started, it takes the sensor as stopped and its NUI runtime goes idle.
   kGetState = 0x00,
+  // Stops the streams.
+  kStop = 0x02,
   // A frame buffer to fill, completed through the routine it names.
   kQueueFrameBuffer = 0x05,
+  // The depth to color matching in the older form, 0x1090 bytes out.
+  kGetOldColorMatching = 0x0B,
+  // The sensor's version, which picks the older or the newer matching.
+  kGetVersion = 0x0D,
+  // The depth to color matching in the newer form.
+  kGetColorMatching = 0x0E,
   // Sets the camera's timing, completed later.
   kSetTiming = 0x0F,
   // A 8192-entry table of the millimeters each raw depth value stands for,
@@ -76,6 +90,13 @@ enum class PsCamRequest : uint32_t {
   // Fourteen timing values in microseconds, which the runtime multiplies by
   // 50 into timebase ticks.
   kGetTiming = 0x19,
+  // Starts the streams, +28 the color mode: 1 for 8-bit Bayer at 30 frames a
+  // second, 3 for YUV at 15.
+  kStart = 0x1B,
+  // Unpacks a packed depth frame.
+  kUnpackDepth = 0x1E,
+  // +28 not 0: depth is to be handed over packed.
+  kSetPackedDepth = 0x21,
   // Sets the color stream's settings, completed later: from +28, flags, and
   // at +36 1 for a window of the sensor's full resolution rather than all of
   // it, whose center is +40, +44 full-resolution pixels from the sensor's
@@ -141,6 +162,400 @@ void LogColorExposure(const char* what, uint32_t& count, bool manual,
          gains[0], gains[1], gains[2]);
 }
 
+// The always-on record of what titles ask of the sensor and what they were
+// answered: an info line the first time each request is made, whether or not
+// any switch is on, so nothing a title asks for goes unanswered in silence.
+// Each line ends with one word for what the answer was: honoured (the sensor
+// does it), software (done to the picture or a number afterwards), fixed (a
+// constant) or dropped (success, nothing done). Request numbers and settings
+// only: no frame contents and nothing that identifies a sensor or a player.
+//
+// To keep it cheap, each request shows its first 3, then only one whose
+// settings or answer changed, at most one a second; and once a minute a line
+// counts all of them, as a summary does when the sensor stops.
+enum class Answer { kHonoured, kSoftware, kFixed, kDropped, kCount };
+const char* const kAnswerWords[] = {"honoured", "software", "fixed", "dropped"};
+
+class PsCamRequestLog {
+ public:
+  static PsCamRequestLog& Get() {
+    static PsCamRequestLog log;
+    return log;
+  }
+
+  // Whether the request with these settings and answer (key) gets a line.
+  // A request made for several streams in turn is kept apart by stream.
+  bool Wants(uint32_t code, uint32_t stream, uint64_t key) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = std::chrono::steady_clock::now();
+    if (minute_start_ == std::chrono::steady_clock::time_point()) {
+      minute_start_ = now;
+    } else if (now - minute_start_ >= std::chrono::minutes(1)) {
+      LogCounts("in the last minute", minute_);
+      minute_.clear();
+      minute_start_ = now;
+    }
+    Code& c = codes_[uint64_t(stream) << 32 | code];
+    if (c.shown < kShownInFull ||
+        (key != c.key && now - c.last_shown >= std::chrono::seconds(1))) {
+      ++c.shown;
+      c.key = key;
+      c.last_shown = now;
+      return true;
+    }
+    return false;
+  }
+
+  void Count(uint32_t code, Answer answer) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ++minute_[code][size_t(answer)];
+    ++run_[code][size_t(answer)];
+  }
+
+  void Summary() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!run_.empty()) {
+      LogCounts("this run", run_);
+    }
+    run_.clear();
+    minute_.clear();
+  }
+
+ private:
+  static constexpr uint32_t kShownInFull = 3;
+  struct Code {
+    uint32_t shown = 0;
+    uint64_t key = 0;
+    std::chrono::steady_clock::time_point last_shown;
+  };
+  using Counts =
+      std::map<uint32_t, std::array<uint64_t, size_t(Answer::kCount)>>;
+
+  static void LogCounts(const char* when, const Counts& counts) {
+    if (counts.empty()) {
+      return;
+    }
+    std::string text;
+    uint64_t totals[size_t(Answer::kCount)] = {};
+    for (const auto& [code, answers] : counts) {
+      text += fmt::format("{}0x{:02X}", text.empty() ? "" : ", ", code);
+      for (size_t i = 0; i < answers.size(); ++i) {
+        if (answers[i]) {
+          text += fmt::format(" {} {}", answers[i], kAnswerWords[i]);
+          totals[i] += answers[i];
+        }
+      }
+    }
+    XELOGI(
+        "Kinect: requests {}: {}. In all {} honoured, {} software, {} fixed, "
+        "{} dropped",
+        when, text, totals[0], totals[1], totals[2], totals[3]);
+  }
+
+  std::mutex mutex_;
+  std::map<uint64_t, Code> codes_;
+  Counts minute_;
+  Counts run_;
+  std::chrono::steady_clock::time_point minute_start_;
+};
+
+// FNV-1a, over the words that make a request or its answer what it is.
+uint64_t KeyOf(std::initializer_list<uint64_t> words) {
+  uint64_t key = 0xCBF29CE484222325ull;
+  for (uint64_t word : words) {
+    key = (key ^ word) * 0x100000001B3ull;
+  }
+  return key;
+}
+
+float Fixed16(uint32_t value) { return float(int32_t(value)) / 65536.0f; }
+
+// A gain or a time in tenths of a doubling, so that the small steps a chip's
+// own exposure makes, or a title's loop, don't each count as a change.
+int64_t Tenths(float value) {
+  return value > 0.0f ? std::lround(std::log2(value) * 10.0f) : -1000;
+}
+
+// What a request asked, as it was before it was answered: up to 0x80 bytes,
+// no further than the end of its page.
+struct AskedWords {
+  uint32_t words[32] = {};
+  explicit AskedWords(lpvoid_t request_ptr) {
+    const uint32_t address = request_ptr.guest_address();
+    const uint32_t bytes =
+        std::min<uint32_t>(sizeof(words), 0x1000 - (address & 0xFFF)) & ~3u;
+    const auto* source = request_ptr.as<const xe::be<uint32_t>*>();
+    for (uint32_t i = 0; i < bytes / 4; ++i) {
+      words[i] = source[i];
+    }
+  }
+  uint32_t operator[](size_t i) const { return words[i]; }
+};
+
+// The text of a line is only made when it's shown.
+template <typename Asked, typename Answered>
+void LogRequest(uint32_t code, Answer answer, uint64_t key, Asked asked,
+                Answered answered, uint32_t stream = 0) {
+  PsCamRequestLog& log = PsCamRequestLog::Get();
+  log.Count(code, answer);
+  if (log.Wants(code, stream, key)) {
+    XELOGI("Kinect: title asks 0x{:02X} {}. Answered: {} ({})", code,
+           std::string(asked()), std::string(answered()),
+           kAnswerWords[size_t(answer)]);
+  }
+}
+
+// What a request asked and what the handler above answered, read from the
+// request as it was before (asked) and after (request).
+void LogPsCamRequest(const AskedWords& asked, const xe::be<uint32_t>* request,
+                     X_STATUS result, nui::PsCamDevice* device) {
+  const uint32_t code = asked[0];
+  auto status = [result]() {
+    return result == X_STATUS_SUCCESS ? std::string("success")
+           : result == X_STATUS_PENDING
+               ? std::string("pending")
+               : fmt::format("{:08X}", uint32_t(result));
+  };
+  switch (PsCamRequest(code)) {
+    case PsCamRequest::kGetState: {
+      const uint32_t state = request[1];
+      LogRequest(
+          code, Answer::kHonoured, state, [&] { return "the sensor's state"; },
+          [&] {
+            return fmt::format("{} ({})", state,
+                               state == 0   ? "no sensor"
+                               : state == 2 ? "streaming"
+                               : state == 4 ? "ready"
+                                            : "?");
+          });
+      return;
+    }
+    case PsCamRequest::kStop:
+      LogRequest(
+          code, Answer::kDropped, 0, [&] { return "stop"; },
+          [&] {
+            return "success; the streams keep running and the buffers waiting "
+                   "are kept";
+          });
+      return;
+    case PsCamRequest::kQueueFrameBuffer: {
+      const uint32_t stream = asked[6];
+      const uint32_t size = asked[8];
+      LogRequest(
+          code, Answer::kHonoured, KeyOf({stream, size, result}),
+          [&] {
+            return fmt::format("a frame buffer for {}, {:X} bytes",
+                               stream == 4   ? "depth"
+                               : stream == 2 ? "color"
+                                             : fmt::format("stream {}", stream),
+                               size);
+          },
+          [&] { return status(); }, stream);
+      return;
+    }
+    case PsCamRequest::kGetOldColorMatching:
+      LogRequest(
+          code, Answer::kDropped, 0,
+          [&] { return "the depth to color matching (older form)"; },
+          [&] {
+            return "success, nothing written; color is shifted by a fixed "
+                   "amount instead";
+          });
+      return;
+    case PsCamRequest::kGetVersion:
+      LogRequest(
+          code, Answer::kDropped, 0, [&] { return "the sensor's version"; },
+          [&] {
+            return "success, nothing written (reads as 0.0, so titles take the "
+                   "older matching)";
+          });
+      return;
+    case PsCamRequest::kGetColorMatching:
+      LogRequest(
+          code, Answer::kDropped, 0,
+          [&] { return "the depth to color matching (newer form)"; },
+          [&] { return "success, nothing written"; });
+      return;
+    case PsCamRequest::kSetTiming: {
+      const bool zero = !(asked[7] | asked[8] | asked[9] | asked[10]);
+      LogRequest(
+          code, Answer::kDropped, zero,
+          [&] {
+            return fmt::format("frame timing for stream {:X}{}", asked[6],
+                               zero ? ", all zero" : "");
+          },
+          [&] { return "completed, nothing sent to the sensor"; }, asked[6]);
+      return;
+    }
+    case PsCamRequest::kGetDepthTable:
+      LogRequest(
+          code, Answer::kSoftware, KeyOf({asked[1], asked[3], result}),
+          [&] {
+            return fmt::format("the depth table, mode {}, {} entries", asked[1],
+                               asked[3]);
+          },
+          [&] {
+            return fmt::format(
+                "{}, {} entries from a general formula, mode ignored, "
+                "nothing cut below 800 or above 4000 mm",
+                status(), std::min<uint32_t>(asked[3], 8192));
+          });
+      return;
+    case PsCamRequest::kGetTiming:
+      LogRequest(
+          code, Answer::kFixed, 0, [&] { return "the timing figures"; },
+          [&] {
+            return fmt::format(
+                "frame period {} us, the other 13 zero (the "
+                "timing isn't steered)",
+                uint32_t(request[1 + kPsCamTimingFramePeriodIndex]));
+          });
+      return;
+    case PsCamRequest::kStart: {
+      const uint32_t mode = asked[7];
+      LogRequest(
+          code, mode == 1 ? Answer::kHonoured : Answer::kDropped, mode,
+          [&] { return fmt::format("start, color mode {}", mode); },
+          [&] {
+            return mode == 1 ? std::string(
+                                   "success; streams from the first buffer, "
+                                   "color 8-bit Bayer at 30 a second")
+                             : fmt::format(
+                                   "success; color stays mode 1 "
+                                   "(mode {} isn't supported)",
+                                   mode);
+          });
+      return;
+    }
+    case PsCamRequest::kUnpackDepth:
+      LogRequest(
+          code, Answer::kDropped, 0, [&] { return "to unpack a depth frame"; },
+          [&] {
+            return "success, nothing done (frames are handed over unpacked)";
+          });
+      return;
+    case PsCamRequest::kSetPackedDepth: {
+      const bool packed = asked[7] != 0;
+      LogRequest(
+          code, packed ? Answer::kDropped : Answer::kHonoured, packed,
+          [&] {
+            return packed ? "depth handed over packed"
+                          : "depth handed over unpacked";
+          },
+          [&] {
+            return packed ? "success; depth stays unpacked to 16 bits"
+                          : "success";
+          });
+      return;
+    }
+    case PsCamRequest::kSetColorSettings: {
+      // Words as in ReadColorSettings: +28 flags, +32 the color mode, +36 to
+      // +44 the window, +48 the exposure compensation, +52 the exposure
+      // mode, +56 the auto exposure's frames, +60 to +72 the metering window,
+      // +76 to +84 the gains, +88 the time, +92 to +100 three more.
+      const uint32_t flags = asked[7];
+      const bool automatic = asked[13] == kColorExposureAutomatic;
+      const bool manual = !automatic && (flags & 0xF);
+      const float time = Fixed16(asked[22]);
+      const float gains[3] = {Fixed16(asked[19]), Fixed16(asked[20]),
+                              Fixed16(asked[21])};
+      const bool on_chip = device->HasChipExposure();
+      auto asked_text = [&]() {
+        return fmt::format(
+            "color settings: flags {:08X}, color mode {}, window {}, "
+            "compensation {:.2f}, exposure mode {} ({}), auto frames {}, "
+            "metering {:.2f} {:.2f} {:.2f} {:.2f}, time {:.1f} ms, gains "
+            "{:.2f} "
+            "{:.2f} {:.2f}, then {:X} {:X} {:X}",
+            flags, asked[8], asked[9] == 1 ? "on" : "off", Fixed16(asked[12]),
+            asked[13],
+            automatic        ? "camera's own"
+            : asked[13] == 0 ? "manual"
+            : asked[13] == 2 ? "title's own"
+                             : "?",
+            asked[14], Fixed16(asked[15]), Fixed16(asked[16]),
+            Fixed16(asked[17]), Fixed16(asked[18]), time, gains[0], gains[1],
+            gains[2], asked[23], asked[24], asked[25]);
+      };
+      std::string answered;
+      Answer answer;
+      if (on_chip) {
+        answered = manual ? "time and gains set on the sensor"
+                          : "the sensor's own exposure";
+        answer = Answer::kHonoured;
+      } else {
+        answered = manual ? "the sensor keeps its own exposure, time dropped, "
+                            "gains multiply the picture"
+                          : "the sensor's own exposure";
+        answer = manual ? Answer::kDropped : Answer::kHonoured;
+      }
+      // What the console's driver would also set, and isn't here.
+      auto near = [](uint32_t value, float fraction) {
+        return std::abs(Fixed16(value) - fraction) < 0.005f;
+      };
+      const bool metering_default =
+          near(asked[15], 0.1f) && near(asked[16], 0.1f) &&
+          near(asked[17], 0.8f) && near(asked[18], 0.8f);
+      if (!metering_default) {
+        answered += ", metering window dropped";
+        answer = Answer::kDropped;
+      }
+      if (asked[12]) {
+        answered += ", compensation dropped";
+        answer = Answer::kDropped;
+      }
+      answered +=
+          asked[9] == 1 ? ", window enlarged from the 640x480 picture" : "";
+      LogRequest(code, answer,
+                 KeyOf({flags, asked[8], asked[9] == 1, asked[12], asked[13],
+                        asked[14], asked[15], asked[16], asked[17], asked[18],
+                        uint64_t(Tenths(time)), uint64_t(Tenths(gains[0])),
+                        uint64_t(Tenths(gains[1])), uint64_t(Tenths(gains[2])),
+                        asked[23], asked[24], asked[25], on_chip}),
+                 asked_text, [&] { return answered; });
+      return;
+    }
+    case PsCamRequest::kGetColorSettings: {
+      const float time = Fixed16(request[22]);
+      const float gains[3] = {Fixed16(request[19]), Fixed16(request[20]),
+                              Fixed16(request[21])};
+      const bool on_chip = device->HasChipExposure();
+      LogRequest(
+          code, Answer::kFixed,
+          KeyOf({uint64_t(Tenths(time)), uint64_t(Tenths(gains[0])),
+                 uint64_t(Tenths(gains[1])), uint64_t(Tenths(gains[2])),
+                 on_chip}),
+          [&] { return "to read the color settings back"; },
+          [&] {
+            return fmt::format(
+                "{} {:.1f} ms, gains {:.2f} {:.2f} {:.2f}; fixed flags "
+                "{:08X}, color mode {}, metering {:.2f} {:.2f} {:.2f} "
+                "{:.2f}, mains {}",
+                on_chip ? "the sensor's" : "fixed", time, gains[0], gains[1],
+                gains[2], uint32_t(request[7]), uint32_t(request[8]),
+                Fixed16(request[15]), Fixed16(request[16]),
+                Fixed16(request[17]), Fixed16(request[18]),
+                uint32_t(request[23]));
+          });
+      return;
+    }
+    default:
+      LogRequest(
+          code, Answer::kDropped, 0,
+          [&] {
+            std::string bytes;
+            for (uint32_t i = 0; i < 32; ++i) {
+              bytes += fmt::format("{}{:08X}", i ? " " : "", asked[i]);
+            }
+            return "an unknown request: " + bytes;
+          },
+          [] { return "success, nothing done"; });
+      return;
+  }
+}
+
+X_STATUS AnswerPsCamRequest(lpvoid_t request_ptr, nui::PsCamDevice* device);
+
 dword_result_t PsCamDeviceRequest_entry(lpvoid_t request_ptr,
                                         const ppc_context_t& ctx) {
   if (!request_ptr) {
@@ -161,7 +576,16 @@ dword_result_t PsCamDeviceRequest_entry(lpvoid_t request_ptr,
     return X_E_FAIL;
   }
   nui::PsCamDevice* device = kernel_state()->pscam_device();
-  switch (PsCamRequest(code)) {
+  const AskedWords asked(request_ptr);
+  const X_STATUS result = AnswerPsCamRequest(request_ptr, device);
+  LogPsCamRequest(asked, request, result, device);
+  return result;
+}
+DECLARE_XBOXKRNL_EXPORT1(PsCamDeviceRequest, kNone, kStub);
+
+X_STATUS AnswerPsCamRequest(lpvoid_t request_ptr, nui::PsCamDevice* device) {
+  auto request = request_ptr.as<xe::be<uint32_t>*>();
+  switch (PsCamRequest(uint32_t(request[0]))) {
     case PsCamRequest::kGetState:
       request[1] = !device->IsAvailable()  ? 0
                    : device->IsStreaming() ? kPsCamStateStreaming
@@ -238,9 +662,13 @@ dword_result_t PsCamDeviceRequest_entry(lpvoid_t request_ptr,
       return X_STATUS_SUCCESS;
   }
 }
-DECLARE_XBOXKRNL_EXPORT1(PsCamDeviceRequest, kNone, kStub);
 
 }  // namespace xboxkrnl
+
+namespace nui {
+void LogKinectRequestSummary() { xboxkrnl::PsCamRequestLog::Get().Summary(); }
+}  // namespace nui
+
 }  // namespace kernel
 }  // namespace xe
 
