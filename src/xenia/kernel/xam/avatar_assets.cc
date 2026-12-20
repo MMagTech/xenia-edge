@@ -1451,6 +1451,142 @@ void FlipAvatarAssetsHandedness(AvatarAssets* assets) {
 
 namespace {
 
+// Height and weight, after Kixenia's reading (Davi Carlos, Kixenia's Xenia
+// Edge copy, src/xenia/kernel/xam/xam_avatar_assets.cc: ScaleStockSkeleton,
+// ScaleBones, FillWeightFactors and its tables), checked against xam
+// 17559's avatarcore: 0x81975C00 and the functions it calls, the tables at
+// 0x816333B0 to 0x816335AC. xam also scales the heavier tables by 0.6
+// (0x815F87FC) before using them, which Kixenia's port does not.
+
+using BodyFactors = std::array<std::array<float, 4>, 72>;
+
+BodyFactors UnitBodyFactors() {
+  BodyFactors factors;
+  for (auto& f : factors) {
+    f = {1.0f, 1.0f, 1.0f, 1.0f};
+  }
+  return factors;
+}
+
+// 0x81974E10: each bone's scale times 1 + (factor - 1) * amount, and the
+// root's local position by the root's factor. The amount is held to [0, 1]
+// by two compares, so a NaN counts as 1.
+void ApplyBodyFactors(const BodyFactors& factors, float amount,
+                      AvatarBodyScale* scale) {
+  if (amount < 0.0f) {
+    amount = 0.0f;
+  } else if (!(amount <= 1.0f)) {
+    amount = 1.0f;
+  }
+  for (size_t i = 0; i < factors.size(); ++i) {
+    for (size_t k = 0; k < 4; ++k) {
+      scale->bones[i][k] *= (factors[i][k] - 1.0f) * amount + 1.0f;
+    }
+  }
+  for (size_t k = 0; k < 4; ++k) {
+    scale->root_position[k] *= (factors[0][k] - 1.0f) * amount + 1.0f;
+  }
+}
+
+// The bones the weight changes and their factors, one table per body type
+// and direction: the hips (bone 4), the legs (7, 9, 13, 17), the spine
+// (10), the chest (18), the head (24) and the arms (26, 27, 29, 30, 32, 35).
+struct WeightTable {
+  std::array<float, 4> hips, legs, spine, chest, head, arms;
+};
+// 0x81974EE8 and 0x81975018.
+constexpr WeightTable kHeavierMale = {
+    {1.6f, 1.6f, 2.2f, 1.0f}, {1.5f, 1.0f, 1.5f, 1.0f},
+    {1.8f, 1.0f, 1.9f, 1.0f}, {1.5f, 1.0f, 1.4f, 1.0f},
+    {1.9f, 1.0f, 1.5f, 1.0f}, {1.0f, 1.5f, 1.5f, 1.0f}};
+constexpr WeightTable kHeavierFemale = {
+    {1.5f, 1.5f, 2.0f, 1.0f}, {1.6f, 1.0f, 1.6f, 1.0f},
+    {1.6f, 1.0f, 2.0f, 1.0f}, {1.6f, 1.0f, 1.6f, 1.0f},
+    {2.0f, 1.0f, 1.6f, 1.0f}, {1.0f, 1.6f, 1.6f, 1.0f}};
+// 0x81975140 and 0x81975270, for skinning before version 3 and after.
+constexpr WeightTable kThinnerMaleOld = {
+    {0.8f, 1.0f, 0.9f, 1.0f}, {0.7f, 1.0f, 0.7f, 1.0f},
+    {0.6f, 1.0f, 0.6f, 1.0f}, {0.9f, 1.0f, 0.8f, 1.0f},
+    {0.7f, 1.0f, 0.7f, 1.0f}, {1.0f, 0.7f, 0.7f, 1.0f}};
+constexpr WeightTable kThinnerMale = {
+    {0.84f, 1.0f, 0.92f, 1.0f}, {0.76f, 1.0f, 0.76f, 1.0f},
+    {0.68f, 1.0f, 0.68f, 1.0f}, {0.92f, 1.0f, 0.84f, 1.0f},
+    {0.76f, 1.0f, 0.76f, 1.0f}, {1.0f, 0.76f, 0.76f, 1.0f}};
+constexpr WeightTable kThinnerFemaleOld = {
+    {0.65f, 1.0f, 0.7f, 1.0f}, {0.7f, 1.0f, 0.7f, 1.0f},
+    {0.7f, 1.0f, 0.5f, 1.0f},  {0.8f, 1.0f, 0.7f, 1.0f},
+    {0.7f, 1.0f, 0.7f, 1.0f},  {1.0f, 0.7f, 0.7f, 1.0f}};
+constexpr WeightTable kThinnerFemale = {
+    {0.79f, 1.0f, 0.82f, 1.0f}, {0.82f, 1.0f, 0.82f, 1.0f},
+    {0.82f, 1.0f, 0.7f, 1.0f},  {0.88f, 1.0f, 0.82f, 1.0f},
+    {0.82f, 1.0f, 0.82f, 1.0f}, {1.0f, 0.82f, 0.82f, 1.0f}};
+// How much of a heavier table is used (0x815F87FC).
+constexpr float kHeavierShare = 0.6f;
+
+BodyFactors WeightFactors(const WeightTable& table, bool heavier) {
+  BodyFactors factors = UnitBodyFactors();
+  factors[4] = table.hips;
+  for (size_t bone : {7, 9, 13, 17}) {
+    factors[bone] = table.legs;
+  }
+  factors[10] = table.spine;
+  factors[18] = table.chest;
+  factors[24] = table.head;
+  for (size_t bone : {26, 27, 29, 30, 32, 35}) {
+    factors[bone] = table.arms;
+  }
+  if (heavier) {
+    for (auto& f : factors) {
+      for (float& value : f) {
+        value = (value - 1.0f) * kHeavierShare + 1.0f;
+      }
+    }
+  }
+  return factors;
+}
+
+}  // namespace
+
+AvatarBodyScale GetAvatarBodyScale(float weight, float height,
+                                   uint8_t body_type, bool old_skinning) {
+  AvatarBodyScale scale;
+  scale.bones = UnitBodyFactors();
+  scale.root_position = {1.0f, 1.0f, 1.0f, 1.0f};
+  // The height: the root (bone 0) and bone 19 (0x819753A0 and 0x819753F0).
+  BodyFactors factors = UnitBodyFactors();
+  if (height < 0.0f) {
+    factors[0] = {0.9f, 0.9f, 0.9f, 1.0f};
+    factors[19] = {1.05f, 1.05f, 1.05f, 1.0f};
+    ApplyBodyFactors(factors, -height, &scale);
+  } else {
+    factors[0] = {1.1f, 1.1f, 1.1f, 1.0f};
+    factors[19] = {0.9f, 0.9f, 0.9f, 1.0f};
+    ApplyBodyFactors(factors, height, &scale);
+  }
+  // Then the weight, by body type.
+  if (body_type == 1) {
+    if (weight < 0.0f) {
+      ApplyBodyFactors(
+          WeightFactors(old_skinning ? kThinnerMaleOld : kThinnerMale, false),
+          -weight, &scale);
+    } else {
+      ApplyBodyFactors(WeightFactors(kHeavierMale, true), weight, &scale);
+    }
+  } else if (body_type == 2) {
+    if (weight > 0.0f) {
+      ApplyBodyFactors(WeightFactors(kHeavierFemale, true), weight, &scale);
+    } else {
+      ApplyBodyFactors(
+          WeightFactors(old_skinning ? kThinnerFemaleOld : kThinnerFemale,
+                        false),
+          -weight, &scale);
+    }
+  }
+  return scale;
+}
+
+namespace {
+
 // Animations, ported from Kixenia (Davi Carlos, Kixenia's Xenia Edge copy,
 // src/xenia/kernel/xam/xam_avatar_assets.cc: LoadAnimation,
 // ReadAnimationTracks, ReadAnimationPairs and ReadAnimationQuantization),

@@ -150,6 +150,21 @@ std::vector<std::pair<uint32_t, uint32_t>> GetAvatarManifestCustomAssets(
 // normal's z negated. The vertex flip follows Kixenia
 // (github.com/davicarlos/kixenia, src/xenia/kernel/xam/xam_avatar_assets.cc).
 void FlipAvatarAssetsHandedness(AvatarAssets* assets);
+// What an avatar's height and weight do to the skeleton titles are handed,
+// as the console's xam works it out (0x81975C00): a scale for each bone
+// (x, y, z, w) and a factor for the root bone's local position. All ones for
+// an avatar of height 0 and weight 0.
+struct AvatarBodyScale {
+  std::array<std::array<float, 4>, 72> bones;
+  std::array<float, 4> root_position;
+};
+// weight and height as the manifest holds them (+4 and +8, -1 to 1), the
+// body type (1 male, 2 female; anything else gets the height only), and
+// whether the title initialized with a version below 3 (older skinning,
+// other thinner tables).
+AvatarBodyScale GetAvatarBodyScale(float weight, float height,
+                                   uint8_t body_type, bool old_skinning);
+
 // A title's animation object as XamAvatarLoadAnimation fills it.
 constexpr size_t kAvatarAnimationSize = 0x5990;
 struct AvatarAnimationInfo {
@@ -189,7 +204,7 @@ bool GenerateAvatarManifest(uint64_t seed, uint32_t body_type,
 struct AvatarDescription {
   // 1 male, 2 female.
   uint8_t gender = 1;
-  // From -1 to 1 (not applied to the skeleton yet).
+  // From -1 to 1 (see GetAvatarBodyScale).
   float height = 0.0f;
   float weight = 0.0f;
   // Pack record indices of its items: hair, clothes, accessories and facial

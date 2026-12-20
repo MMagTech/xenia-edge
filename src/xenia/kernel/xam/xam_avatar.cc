@@ -61,9 +61,12 @@ void WriteGpuData(uint32_t address, const uint8_t* data, size_t size) {
 // The other handedness (flip) turns the skeleton as the console's xam does
 // (0x81970830 in xam 17559): each bone's z and the x and y of its rotations
 // negated. Kixenia (github.com/davicarlos/kixenia) reads it the same way.
+// The body's height and weight set each bone's scale and the root's local
+// position (0x819660A0, 0x81975C00).
 void WriteAvatarAssetsResult(uint32_t result, uint32_t result_size,
                              uint32_t gpu, uint32_t gpu_size,
-                             const AvatarAssets& assets, bool flip) {
+                             const AvatarAssets& assets, bool flip,
+                             const AvatarBodyScale& body) {
   constexpr uint32_t kSkeletonOffset = 0x40;
   constexpr uint32_t kBonesOffset = 0x100;
   Memory* memory = kernel_state()->memory();
@@ -90,13 +93,14 @@ void WriteAvatarAssetsResult(uint32_t result, uint32_t result_size,
     for (size_t k = 0; k < 3; ++k) {
       const float sign = flip && k == 2 ? -1.0f : 1.0f;
       b[4 + k] = float_bits(sign * bone.model_position[k]);
-      b[12 + k] = float_bits(sign * bone.local_position[k]);
+      const float root = i == 0 ? body.root_position[k] : 1.0f;
+      b[12 + k] = float_bits(sign * bone.local_position[k] * root);
     }
     for (size_t k = 0; k < 4; ++k) {
       const float sign = flip && k < 2 ? -1.0f : 1.0f;
       b[8 + k] = float_bits(sign * bone.model_rotation[k]);
       b[16 + k] = float_bits(sign * bone.local_rotation[k]);
-      b[20 + k] = float_bits(1.0f);
+      b[20 + k] = float_bits(body.bones[i][k]);
     }
     b[7] = b[15] = float_bits(1.0f);
   }
@@ -378,8 +382,11 @@ dword_result_t XamAvatarGetAssets_entry(
   const uint32_t result = result_buffer_ptr.guest_address();
   const uint32_t gpu = gpu_resource_buffer_ptr.guest_address();
   const bool flip = avatar_coordinate_mode != 1;
-  auto run = [manifest, custom_assets, component_mask, result, gpu, flip](
-                 uint32_t& extended_error, uint32_t& length) {
+  // Titles that never initialized get the current skinning.
+  const uint32_t version = avatar_version;
+  const bool old_skinning = version != 0 && version < 3;
+  auto run = [manifest, custom_assets, component_mask, result, gpu, flip,
+              old_skinning](uint32_t& extended_error, uint32_t& length) {
     extended_error = X_ERROR_SUCCESS;
     length = 0;
     if (!result) {
@@ -394,7 +401,21 @@ dword_result_t XamAvatarGetAssets_entry(
     }
     XELOGI("Avatars: {} models for components {:08X}", assets.models.size(),
            component_mask);
-    WriteAvatarAssetsResult(result, result_size, gpu, gpu_size, assets, flip);
+    const float weight = xe::load_and_swap<float>(&manifest[4]);
+    const float height = xe::load_and_swap<float>(&manifest[8]);
+    const uint8_t body_type = GetAvatarManifestBodyType(manifest);
+    const AvatarBodyScale body =
+        GetAvatarBodyScale(weight, height, body_type, old_skinning);
+    XELOGI(
+        "Avatars: body type {}, height {}, weight {}: root scale {} {} {}, "
+        "root position times {}, bone 19 scale {}, hips {} {} {}, "
+        "arms {} {} {}",
+        body_type, height, weight, body.bones[0][0], body.bones[0][1],
+        body.bones[0][2], body.root_position[0], body.bones[19][0],
+        body.bones[4][0], body.bones[4][1], body.bones[4][2], body.bones[26][0],
+        body.bones[26][1], body.bones[26][2]);
+    WriteAvatarAssetsResult(result, result_size, gpu, gpu_size, assets, flip,
+                            body);
     return X_ERROR_SUCCESS;
   };
   if (overlapped_ptr) {
