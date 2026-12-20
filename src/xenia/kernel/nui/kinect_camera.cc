@@ -1002,6 +1002,36 @@ class KinectCameraLinux : public KinectCamera {
         "gains {:.2f} {:.2f} {:.2f}",
         exposure_own_.time_ms, exposure_own_.gains[0], exposure_own_.gains[1],
         exposure_own_.gains[2]);
+    LogChipSettings();
+  }
+
+  // The console's settings as the chip reads them back, and what it held
+  // before: a setting the chip doesn't keep shows here.
+  void LogChipSettings() {
+    std::string differ;
+    size_t kept = 0;
+    for (size_t i = 0; i < xe::countof(kChipConsoleSettings); ++i) {
+      const uint16_t reg = kChipConsoleSettings[i][0];
+      const uint16_t wanted = kChipConsoleSettings[i][1];
+      uint16_t value = 0;
+      if (!ReadChip(reg, value)) {
+        differ += fmt::format(", {:03X} unread", reg);
+      } else if (value != wanted) {
+        differ +=
+            fmt::format(", {:03X} reads {:04X} for {:04X}", reg, value, wanted);
+      } else {
+        ++kept;
+      }
+    }
+    std::string found;
+    for (size_t i = 0; i < xe::countof(kChipConsoleSettings); ++i) {
+      found += fmt::format("{}{:03X}={:04X}", i ? " " : "",
+                           kChipConsoleSettings[i][0], chip_found_settings_[i]);
+    }
+    XELOGI(
+        "Kinect: color sensor set up as the console's driver does it: {} of {} "
+        "settings read back as written{}; it held {}",
+        kept, xe::countof(kChipConsoleSettings), differ, found);
   }
 
   // The chip as SetUpColorExposure found it.
