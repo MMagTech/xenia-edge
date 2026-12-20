@@ -401,6 +401,22 @@ dword_result_t XamLrcSetMediaState_entry(lpvoid_t media_state) {
 }
 DECLARE_XAM_EXPORT1(XamLrcSetMediaState, kInput, kStub);
 
+// The port a title takes remote control clients' messages on, and the value
+// it passes with it. xam 17559 keeps both for its remote control service and
+// always answers 0 (0x81810508).
+static std::mutex lrc_title_port_mutex;
+static uint16_t lrc_title_port = 0;
+static uint32_t lrc_title_port_value = 0;
+
+dword_result_t XamLrcSetTitlePort_entry(word_t port, dword_t value) {
+  XELOGI("XamLrcSetTitlePort({}, {:08X})", uint16_t(port), uint32_t(value));
+  std::lock_guard<std::mutex> lock(lrc_title_port_mutex);
+  lrc_title_port = port;
+  lrc_title_port_value = value;
+  return X_ERROR_SUCCESS;
+}
+DECLARE_XAM_EXPORT1(XamLrcSetTitlePort, kInput, kStub);
+
 }  // namespace xam
 }  // namespace kernel
 }  // namespace xe
