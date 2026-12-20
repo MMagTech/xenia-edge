@@ -568,13 +568,25 @@ constexpr uint16_t kChipExposure[] = {kChipShutter, kChipGreen1Gain,
 // left out: the length of a 60 and a 50 Hz flicker period in quarter rows, as
 // the chip's datasheet gives their defaults (537 and 644 there, 615 and 737
 // on a Kinect from power-up, 612 and 736 on the console). With the console's,
-// a dim room made for 12 frames a second instead of 30. The last has the chip
-// expose afresh when written, whatever its shutter and gains were set to.
+// a dim room made for 12 frames a second instead of 30. 0x153 to 0x158 are the
+// console's tone curve, the chip's gamma correction (its datasheet's gamma
+// parameters 1 to 6), which is also all the contrast a console has. Measured
+// on a Kinect for Xbox 360 (model 1414), one room, the same exposure: with the
+// Kinect's own curve 2.6% of the picture was burnt out and its darkest quarter
+// averaged 5 of 255; with the console's, none was and it averaged 29. The last
+// has the chip expose afresh when written, whatever its shutter and gains were
+// set to.
 constexpr uint16_t kChipConsoleSettings[][2] = {{0x238, 0x0440},
                                                 {0x239, 0x1302},
                                                 {0x23B, 0x1254},
                                                 {0x25C, 0x1510},
                                                 {0x25D, 0x1A15},
+                                                {0x153, 0x2B1E},
+                                                {0x154, 0x6247},
+                                                {0x155, 0x9E80},
+                                                {0x156, 0xC6B8},
+                                                {0x157, 0xE1D5},
+                                                {0x158, 0xEB10},
                                                 {kChipMode, kChipConsoleMode},
                                                 {0x22E, 0x1044},
                                                 {0x22F, 0x9100},
