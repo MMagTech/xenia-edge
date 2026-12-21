@@ -56,9 +56,9 @@ DEFINE_bool(storage_selection_dialog, false,
 DEFINE_string(kinect_dialog_auto_buttons, "",
               "For testing with a Kinect recording: the button to press (0 "
               "the first) in each Kinect dialog in turn, two seconds after it "
-              "opens, comma-separated. In the Kinect sign-in, 0 is OK, 1 "
-              "Cancel and 2 on the profiles in turn. Empty leaves them to the "
-              "player.",
+              "opens, comma-separated. In the Kinect sign-in, 0 keeps whoever "
+              "is signed in (no button), 1 is Cancel and 2 on the profiles in "
+              "turn. Empty leaves them to the player.",
               "Kernel");
 
 DECLARE_int32(license_mask);

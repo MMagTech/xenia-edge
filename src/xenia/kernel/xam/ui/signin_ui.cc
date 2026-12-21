@@ -98,7 +98,11 @@ void SigninUI::OnDraw(ImGuiIO& io) {
       ImGui::CloseCurrentPopup();
       Close();
     }
-    for (uint32_t i = 0; i < users_needed_; i++) {
+    // A Kinect player picks their own profile with their hand, as on the
+    // console, and is signed in beside whoever is already. The slot and profile
+    // lists and OK, which signs in what the lists hold, are for a controller.
+    const bool kinect_profiles = kinect_cursor_.enabled() && users_needed_ == 1;
+    for (uint32_t i = 0; !kinect_profiles && i < users_needed_; i++) {
       ImGui::BeginGroup();
 
       std::vector<const char*> combo_items;
@@ -250,9 +254,6 @@ void SigninUI::OnDraw(ImGuiIO& io) {
             ? ImVec2(ImGui::GetFontSize() * 9.0f, ImGui::GetFontSize() * 3.0f)
             : ImVec2(0.0f, 0.0f);
 
-    // A Kinect player picks their own profile with their hand, as on the
-    // console, and is signed in beside whoever is already.
-    const bool kinect_profiles = kinect_cursor_.enabled() && users_needed_ == 1;
     if (kinect_profiles) {
       for (size_t i = 0; i < profile_data_.size(); ++i) {
         const auto& [xuid, gamertag] = profile_data_[i];
@@ -269,11 +270,13 @@ void SigninUI::OnDraw(ImGuiIO& io) {
       }
       ImGui::Spacing();
     }
-    if (ImGui::Button("OK", button_size)) {
-      SignIn();
+    if (!kinect_profiles) {
+      if (ImGui::Button("OK", button_size)) {
+        SignIn();
+      }
+      kinect_cursor_.TrackItem(0);
+      ImGui::SameLine();
     }
-    kinect_cursor_.TrackItem(0);
-    ImGui::SameLine();
 
     if (ImGui::Button("Cancel", button_size)) {
       ImGui::CloseCurrentPopup();
