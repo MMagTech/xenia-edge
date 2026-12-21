@@ -24,6 +24,7 @@
 #include "xenia/kernel/nui/kinect_camera.h"
 #include "xenia/kernel/nui/nui_data_store.h"
 #include "xenia/kernel/nui/nui_identity.h"
+#include "xenia/kernel/nui/pscam_device.h"
 #include "xenia/kernel/util/shim_utils.h"
 #include "xenia/kernel/xam/user_profile.h"
 #include "xenia/kernel/xam/user_settings.h"
@@ -81,33 +82,39 @@ static_assert_size(X_NUI_DEVICE_STATUS, 0x10);
 // X_NUI_DEVICE_STATUS::status_bits bits titles test.
 constexpr uint32_t kNuiDeviceStatusPresent = 0x1;
 constexpr uint32_t kNuiDeviceStatusReady = 0x2;
+// What each part's status and the answer are with no sensor.
+constexpr uint32_t kNuiDeviceNotConnected = 0xC000009D;
 
-// Get
+uint32_t NuiDeviceStatusFlags(bool look) {
+  if (!kernel_state()->nui()->NuiInitialized()) {
+    return 0;
+  }
+  nui::PsCamDevice* camera = kernel_state()->pscam_device();
+  const bool missing = look ? !camera->IsAvailable() : camera->IsKnownMissing();
+  return missing ? 0 : kNuiDeviceStatusPresent | kNuiDeviceStatusReady;
+}
+
+// The camera's, the motor's and the microphones' status, the flags, and the
+// worst of the three as the answer (xam 17559, 0x817FC990 and 0x817FC750).
+// A sensor that is there and streaming gives 0 for each and flags 3; with
+// none, each part and the answer are 0xC000009D and the flags 0. Kinect
+// titles (Fable: The Journey) take the sensor as connected only with both
+// flags. The console's other states (starting, a part lost, switched off in
+// the settings, too hot) aren't told apart here.
 dword_result_t XamNuiGetDeviceStatus_entry(
     pointer_t<X_NUI_DEVICE_STATUS> status_ptr) {
-  /* Notes:
-     - it does return a value that is not always used
-     - returns values are X_ERROR_SUCCESS, 0xC0050006, and others
-     - 1) On func start *status_ptr = 0, status_ptr->tilt_status = 0,
-     status_ptr->mic_status = 0, and status_ptr->status_bits = 0
-     - 2) calls XamXStudioRequest(6,&var <- = 0);
-     - if return is greater than -1 && var & 0x80000000 != 0 then set
-     status_ptr->tilt_status = 0xC000009D, status_ptr->mic_status = 0xC000009D,
-     and status_ptr->status_bits = 0x20
-     - lots of branching functions after
-  */
-
   status_ptr.Zero();
-
-  const bool kinect_initialized = kernel_state()->nui()->NuiInitialized();
-
-  // Kinect titles (Fable: The Journey) take the sensor as connected only with
-  // both of these set, 0x2 being ready to stream.
-  status_ptr->status_bits =
-      kinect_initialized ? kNuiDeviceStatusPresent | kNuiDeviceStatusReady : 0;
-  return kinect_initialized ? X_ERROR_SUCCESS : 0xC0050006;
+  const uint32_t flags = NuiDeviceStatusFlags(true);
+  if (!flags) {
+    status_ptr->camera_status = kNuiDeviceNotConnected;
+    status_ptr->tilt_status = kNuiDeviceNotConnected;
+    status_ptr->mic_status = kNuiDeviceNotConnected;
+    return kNuiDeviceNotConnected;
+  }
+  status_ptr->status_bits = flags;
+  return X_ERROR_SUCCESS;
 }
-DECLARE_XAM_EXPORT1(XamNuiGetDeviceStatus, kNone, kStub);
+DECLARE_XAM_EXPORT1(XamNuiGetDeviceStatus, kNone, kImplemented);
 
 dword_result_t XamXStudioRequest_entry(dword_t request_type,
                                        lpdword_t result_ptr) {
@@ -878,17 +885,9 @@ dword_result_t XamIsNuiUIActive_entry() {
 }
 DECLARE_XAM_EXPORT1(XamIsNuiUIActive, kNone, kImplemented);
 
+// The ready flag of XamNuiGetDeviceStatus (xam 17559, 0x817F9988).
 dword_result_t XamNuiIsDeviceReady_entry() {
-  /* device_state Notes:
-   - used with XNotifyBroadcast(kXNotificationSystemNUIHardwareStatusChanged,
-   device_state)
-   - known values:
-     - 0x0001
-     - 0x0004
-     - 0x0040
-  */
-
-  return kernel_state()->nui()->NuiInitialized();
+  return (NuiDeviceStatusFlags(true) & kNuiDeviceStatusReady) != 0;
 }
 DECLARE_XAM_EXPORT1(XamNuiIsDeviceReady, kNone, kImplemented);
 

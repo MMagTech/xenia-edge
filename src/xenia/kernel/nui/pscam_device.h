@@ -48,6 +48,12 @@ class PsCamDevice {
   // Whether there's a sensor to stream from, opening the host's Kinect the
   // first time.
   bool IsAvailable();
+  // Whether the host's Kinect was looked for and wasn't there, without
+  // looking for it.
+  bool IsKnownMissing() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return camera_opened_ && !camera_ && !synthetic_;
+  }
   // Whether frames are being streamed, from the first queued frame buffer.
   bool IsStreaming() {
     std::lock_guard<std::mutex> lock(mutex_);

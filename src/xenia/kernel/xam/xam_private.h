@@ -75,6 +75,11 @@ TunerStepResult xeXamNuiRunTunerStep();
 // one with reset.
 void NuiForgetFloor();
 
+// The flags XamNuiGetDeviceStatus gives: 1 present, 2 ready. With |look|
+// the host's Kinect is opened if it hasn't been yet; without it a sensor not
+// looked for yet counts as there.
+uint32_t NuiDeviceStatusFlags(bool look);
+
 // Registration functions, one per file.
 #define XE_MODULE_EXPORT_GROUP(m, n)                                  \
   void Register##n##Exports(xe::cpu::ExportResolver* export_resolver, \
