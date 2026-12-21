@@ -1,0 +1,97 @@
+name: Kinect or avatar fault
+description: Something wrong with a Kinect, with the webcam standing in for one, or with Xbox avatars.
+body:
+  - id: scope
+    type: markdown
+    attributes:
+      value: |
+        **This fork takes Kinect and avatar faults only.** Anything else goes to the emulator it is built on, [Xenia Edge](https://github.com/has207/xenia-edge), and only if it happens on their build too: they don't support this fork's changes.
+
+        How to make a log and what to send is in [docs/kinect-testing.md](../blob/HEAD/docs/kinect-testing.md). Write as you would tell a friend; you don't need to know why it happens.
+  - id: upstream
+    type: dropdown
+    attributes:
+      label: Does it also happen on Xenia Edge itself, without this fork's changes?
+      description: |
+        Try the same thing on a build from https://github.com/has207/xenia-edge if you can. If it doesn't happen there, one of our changes may have caused it, and it is ours to look at. If it does, it was there before us. Xenia Edge can't use a Kinect, so for a fault with the sensor itself choose the last answer.
+      options:
+        - "Yes, it happens there too"
+        - "No, only on this fork"
+        - "I couldn't test it"
+    validations:
+      required: true
+  - id: title
+    type: input
+    attributes:
+      label: Game and title ID
+      description: The ID is 8 letters and digits. The log has it after "title_id".
+      placeholder: Kinect Sports, 4D5308C9
+    validations:
+      required: true
+  - id: build
+    type: input
+    attributes:
+      label: Build
+      description: The line of the log that starts with "Build:", or the release's name, or the commit.
+    validations:
+      required: true
+  - id: sensor
+    type: dropdown
+    attributes:
+      label: What stands for the Kinect
+      description: The model number is on the label under the Kinect's base.
+      options:
+        - Kinect for Xbox 360, model 1414
+        - Kinect for Xbox 360, model 1473
+        - Another Kinect (say which below)
+        - A webcam
+        - A recording
+        - None, it is about avatars
+    validations:
+      required: true
+  - id: system
+    type: input
+    attributes:
+      label: System and graphics card
+      placeholder: Fedora 45, AMD Radeon RX 7600, Mesa 26.3
+    validations:
+      required: true
+  - id: seen
+    type: textarea
+    attributes:
+      label: What did you see?
+    validations:
+      required: true
+  - id: expected
+    type: textarea
+    attributes:
+      label: What did you expect?
+      description: If you know what an Xbox 360 does here, say so.
+    validations:
+      required: true
+  - id: again
+    type: textarea
+    attributes:
+      label: How can it be seen again?
+      description: Step by step from starting the game. Every time, or now and then? How many people were in view, and how far from the sensor?
+    validations:
+      required: true
+  - id: log
+    type: textarea
+    attributes:
+      label: Log
+      description: |
+        Drag the file xenia.log here (zip it if it is large). It is beside the emulator's program. Look through it first: it can hold your profile's name and ID, and the names of your folders and webcam.
+    validations:
+      required: true
+  - id: private
+    type: checkboxes
+    attributes:
+      label: Before you send it
+      description: |
+        This page is public. A recording made with kinect_record_path, and the kinect_*.raw files log_kinect saves, show your room and the people in it.
+      options:
+        - label: Nothing I attach shows the camera's picture of me, my room or anybody else, and I attach no recording.
+          required: true
+        - label: I looked for the same fault in the issues here first.
+          required: true

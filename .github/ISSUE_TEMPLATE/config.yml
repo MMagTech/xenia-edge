@@ -1,4 +1,5 @@
+blank_issues_enabled: false
 contact_links:
-  - name: Xenia Discord server
-    url: https://discord.gg/Q9mxZf9
-    about: Tech support for Xenia belongs here.
+  - name: Anything that isn't Kinect or avatars
+    url: https://github.com/has207/xenia-edge/issues
+    about: This fork takes Kinect and avatar faults only. The rest goes to Xenia Edge, if it happens on their own build too.
