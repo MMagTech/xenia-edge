@@ -29,8 +29,31 @@ class NuiHud {
 
   ~NuiHud();
 
-  // The message's skeletons, as the title sent them (big-endian).
-  void OnSkeletonFrame(const uint8_t* message, uint32_t size);
+  struct Vec3 {
+    float x, y, z;
+  };
+
+  // What the Kinect Guide gesture did on a frame (xam 17559 0x8180A0B0).
+  struct GuideGestureResult {
+    // The longest hold so far, 0 to 1 of the time it takes.
+    float progress = 0.0f;
+    // A player held it long enough: who.
+    bool seen = false;
+    uint32_t tracking_id = 0;
+    // The frame's number, counted from the title's first one.
+    uint32_t frame = 0;
+  };
+
+  // The message's skeletons, as the title sent them (big-endian). With
+  // detect_guide_gesture, also looks for the Kinect Guide gesture in them;
+  // seated: the title asked for seated tracking (its init flag 0x200).
+  GuideGestureResult OnSkeletonFrame(const uint8_t* message, uint32_t size,
+                                     bool detect_guide_gesture = false,
+                                     bool seated = false);
+
+  // Message 0x2B001 (xam 0x816AC460, 0x81809708): no Guide gesture counts
+  // for that long, and holds so far start again.
+  void HoldBackGuideGesture(uint32_t ms);
 
   // Where the hand of the player with the tracking ID (any tracked player for
   // 0 or an ID not in view) points, 0 to 1 across and down. False with no
@@ -49,6 +72,30 @@ class NuiHud {
     Joint joints[kJointCount];
   };
 
+  // Per skeleton slot, as xam keeps it (0x2C0 bytes a slot from +0x10 of
+  // its gesture object).
+  struct GuideSlot {
+    float hold_ms = 0.0f;   // +0x1B0
+    float rearm_ms = 0.0f;  // +0x1B4, the wait before a hold counts
+    bool held = false;      // +0x1B8, the pose was held last frame
+    Vec3 forward = {};      // +0x10, the way the body faces, smoothed
+    Vec3 side = {};         // +0x20, the body's right
+    Vec3 hand_left = {};    // +0x170 to +0x1A0, smoothed
+    Vec3 shoulder_left = {};
+    Vec3 hand_right = {};
+    Vec3 shoulder_right = {};
+    bool half_logged = false;  // ours: the half-way log line of this hold
+  };
+  // xam 0x818098E0: both shoulders seen and the body turned to the sensor.
+  // Keeps the slot's facing and side directions.
+  bool GuideFacing(GuideSlot& slot, const Skeleton& skeleton, const Vec3& up);
+  // xam 0x81809AF0: the left arm held straight out and down to the side,
+  // the right arm down, the body upright.
+  bool GuidePose(GuideSlot& slot, const Skeleton& skeleton, const Vec3& up,
+                 bool seated);
+  GuideGestureResult DetectGuideGesture(float dt_ms, const Vec3& up,
+                                        bool seated);
+
   // Appends the tracked skeletons to kinect_skeleton_log, if it's set.
   void LogSkeletons();
 
@@ -60,6 +107,10 @@ class NuiHud {
   int cursor_hand_ = -1;
   float cursor_x_ = 0.5f;
   float cursor_y_ = 0.5f;
+
+  GuideSlot guide_slots_[kSkeletonCount];
+  std::chrono::steady_clock::time_point guide_frame_time_;
+  uint32_t frames_ = 0;
 
   FILE* skeleton_log_ = nullptr;
   bool skeleton_log_failed_ = false;

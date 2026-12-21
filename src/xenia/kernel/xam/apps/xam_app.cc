@@ -22,9 +22,11 @@
 #include "xenia/kernel/nui/nui_identity.h"
 #include "xenia/kernel/xam/xam_content_device.h"
 #include "xenia/kernel/xam/xam_private.h"
+#include "xenia/kernel/xam/xam_state.h"
 #include "xenia/kernel/xenumerator.h"
 
 DECLARE_bool(allow_nui_initialization);
+DECLARE_bool(kinect_guide_gesture);
 DECLARE_string(media_type);
 
 /* Notes:
@@ -39,6 +41,11 @@ DECLARE_string(media_type);
 namespace xe {
 namespace kernel {
 namespace xam {
+
+// The stand-in for the Kinect Guide (xam_ui.cc).
+bool xeXamNuiGuideIsOpen();
+void xeXamNuiGuideClose();
+
 namespace apps {
 
 XamApp::XamApp(KernelState* kernel_state) : App(kernel_state, 0xFE) {}
@@ -494,22 +501,49 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
     case 0x0002B001: {
       // Games used in:
       // 42560819, 373307D9
+      // Holds back the Kinect Guide gesture for that many ms.
       uint32_t ms_delay = xe::load_and_swap<uint32_t>(buffer);
-
-      XELOGD("XNuiDelayUI unimplemented({:08X})", ms_delay);
+      XELOGD("XNuiDelayUI({})", ms_delay);
+      kernel_state_->nui_hud()->HoldBackGuideGesture(ms_delay);
       return X_E_SUCCESS;
     }
-    case 0x0002B002:
-      // A Kinect title's skeleton frame, sent each frame for the system to
-      // spot its own Kinect Guide gesture in - which it would answer with
-      // 0x8301000B to have the title pause.
+    case 0x0002B002: {
+      // A Kinect title's skeleton frame, sent each frame (xam 17559
+      // 0x816ACC68). xam looks for its Kinect Guide gesture in it, unless a
+      // system screen other than a Kinect one is up; when the gesture is
+      // held, it tells the title with 0x6001A, or closes the Kinect screen
+      // that is up. While a system app is up the answer is 0x8301000B: the
+      // system has the players.
       if (!cvars::allow_nui_initialization) {
         break;
       }
+      const bool guide_open = xeXamNuiGuideIsOpen();
       if (buffer_ptr) {
-        kernel_state_->nui_hud()->OnSkeletonFrame(buffer, buffer_length);
+        const bool detect =
+            cvars::kinect_guide_gesture &&
+            (guide_open || !kernel_state_->xam_state()->IsUIActive());
+        const auto gesture = kernel_state_->nui_hud()->OnSkeletonFrame(
+            buffer, buffer_length, detect,
+            (kernel_state_->nui()->GetInitFlags() & 0x200) != 0);
+        if (gesture.progress > 0.0f) {
+          kernel_state_->BroadcastNotification(
+              kXNotificationSystemNUIUIApproach, 0);
+        }
+        if (gesture.seen) {
+          XELOGI("Kinect: Guide gesture seen at frame {}, tracking ID {:X}{}",
+                 gesture.frame, gesture.tracking_id,
+                 guide_open ? ", closing the Kinect Guide"
+                            : ", telling the title (0x6001A)");
+          if (guide_open) {
+            xeXamNuiGuideClose();
+          } else {
+            kernel_state_->BroadcastNotification(kXNotificationSystemNUIPause,
+                                                 gesture.tracking_id);
+          }
+        }
       }
-      return X_E_SUCCESS;
+      return guide_open ? X_HRESULT(0x8301000B) : X_E_SUCCESS;
+    }
     case 0x0002B003: {
       // Games used in:
       // 4D5309C9

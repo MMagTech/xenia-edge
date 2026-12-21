@@ -26,6 +26,17 @@ DEFINE_path(kinect_skeleton_log, "",
             "joints with their tracking states.",
             "Kernel");
 
+// Off by default until it is understood why, with it on, some replays of
+// 4D5309DF drop more skeleton frames from the time a hold first
+// starts: the notices it sends are the console's own (xam 17559 0x816AC688).
+DEFINE_bool(kinect_guide_gesture, false,
+            "Look for the Kinect Guide gesture (left arm held straight out "
+            "and down at 45 degrees for 3 seconds) in the skeletons a Kinect "
+            "title hands the system, and tell the title as a console does: "
+            "most games pause, and on their pause screen open the Kinect "
+            "Guide.",
+            "Kernel");
+
 namespace xe {
 namespace kernel {
 namespace nui {
@@ -55,11 +66,57 @@ constexpr float kCenterBelowShoulders = 0.15f;
 constexpr float kHandSwitchDistance = 0.1f;
 constexpr float kSmoothing = 0.35f;
 constexpr auto kFrameTimeout = std::chrono::milliseconds(300);
+
+// The Kinect Guide gesture, as xam 17559 looks for it (0x816AC688 and the
+// functions it calls). Its settings, set once at 0x81809558.
+// The frame's up direction (NUI_SKELETON_FRAME vNormalToGravity) and flags
+// (dwFlags) in the message; 0x4 and 0x8 mean seated tracking.
+constexpr uint32_t kUpOffset = 0x20;
+constexpr uint32_t kFrameFlagsOffset = 0xAB8;
+constexpr uint32_t kSeatedFrameFlags = 0x4 | 0x8;
+constexpr int kShoulderLeft = 4;
+constexpr int kElbowLeft = 5;
+constexpr int kHipCenter = 0;
+constexpr int kShoulderRight = 8;
+constexpr int kElbowRight = 9;
+constexpr float kGuideHoldMs = 3000.0f;   // 0x81AD21A4
+constexpr float kGuideRearmMs = 1500.0f;  // 0x81AD21A0
+// Smoothing of the hands and shoulders, and of the facing direction.
+constexpr float kGuideHandSmoothing = 0.1f;       // 0x81AD218C
+constexpr float kGuideShoulderSmoothing = 0.05f;  // 0x81AD2190
+constexpr float kGuideFacingKeep = 0.05f;         // 0x81AD21F0
+// Degrees.
+constexpr float kGuideFacingMax = 32.0f;  // 0x81AD21F4
+struct GuideLimits {
+  float left_across_min, left_across_max;  // in the body's plane
+  float left_side_min, left_side_max;      // seen from above
+  float left_bend_max;
+};
+constexpr GuideLimits kGuideStanding = {205.0f, 245.0f, 250.0f, 290.0f, 35.0f};
+constexpr GuideLimits kGuideSeated = {205.0f, 275.0f, 245.0f, 295.0f, 40.0f};
+constexpr float kGuideRightAcrossMin = 160.0f;  // 0x81AD21B8
+constexpr float kGuideRightAcrossMax = 200.0f;  // 0x81AD21BC
+constexpr float kGuideRightSideMin = 0.0f;      // 0x81AD21B0
+constexpr float kGuideRightSideMax = 360.0f;    // 0x81AD21B4
+constexpr float kGuideRightBendMax = 110.0f;    // 0x81AD21AC
+constexpr float kGuideLeanMax = 9.0f;           // 0x81AD21A8
+// Ours: one stall in the title's frames doesn't count as held time.
+constexpr float kGuideFrameMaxMs = 100.0f;
+constexpr float kDegrees = 3.14159265f / 180.0f;
 }  // namespace
 
-void NuiHud::OnSkeletonFrame(const uint8_t* message, uint32_t size) {
+static NuiHud::GuideGestureResult NoGesture(uint32_t frame) {
+  NuiHud::GuideGestureResult result;
+  result.frame = frame;
+  return result;
+}
+
+NuiHud::GuideGestureResult NuiHud::OnSkeletonFrame(const uint8_t* message,
+                                                   uint32_t size,
+                                                   bool detect_guide_gesture,
+                                                   bool seated) {
   if (size && size < kSkeletonsOffset + kSkeletonCount * kSkeletonSize) {
-    return;
+    return NoGesture(frames_);
   }
   std::lock_guard<std::mutex> lock(mutex_);
   for (int i = 0; i < kSkeletonCount; ++i) {
@@ -85,6 +142,217 @@ void NuiHud::OnSkeletonFrame(const uint8_t* message, uint32_t size) {
   }
   LogKinectTiming("skeleton", tracked);
   LogSkeletons();
+
+  // xam times the frames itself, in ms (0x816AC688).
+  float dt_ms = 0.0f;
+  if (frames_) {
+    dt_ms = std::chrono::duration<float, std::milli>(frame_time_ -
+                                                     guide_frame_time_)
+                .count();
+    dt_ms = std::clamp(dt_ms, 0.0f, kGuideFrameMaxMs);
+  }
+  guide_frame_time_ = frame_time_;
+  const uint32_t frame = frames_++;
+  if (!detect_guide_gesture) {
+    return NoGesture(frame);
+  }
+  const Vec3 up = {xe::load_and_swap<float>(message + kUpOffset),
+                   xe::load_and_swap<float>(message + kUpOffset + 4),
+                   xe::load_and_swap<float>(message + kUpOffset + 8)};
+  // Titles send the whole 0xAE0-byte message with a size of 0.
+  if (!size || size >= kFrameFlagsOffset + 4) {
+    seated |= (xe::load_and_swap<uint32_t>(message + kFrameFlagsOffset) &
+               kSeatedFrameFlags) != 0;
+  }
+  GuideGestureResult result = DetectGuideGesture(dt_ms, up, seated);
+  result.frame = frame;
+  return result;
+}
+
+namespace {
+using Vec3 = NuiHud::Vec3;
+Vec3 Sub(const Vec3& a, const Vec3& b) {
+  return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+Vec3 Lerp(const Vec3& from, const Vec3& to, float amount) {
+  return {from.x + (to.x - from.x) * amount, from.y + (to.y - from.y) * amount,
+          from.z + (to.z - from.z) * amount};
+}
+float Dot(const Vec3& a, const Vec3& b) {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+Vec3 Cross(const Vec3& a, const Vec3& b) {
+  return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+// As xam's vector code: a zero vector stays zero.
+Vec3 Normalize(const Vec3& v) {
+  const float length_squared = Dot(v, v);
+  if (length_squared == 0.0f) {
+    return v;
+  }
+  const float scale = 1.0f / std::sqrt(length_squared);
+  return {v.x * scale, v.y * scale, v.z * scale};
+}
+float AngleBetween(const Vec3& a, const Vec3& b) {
+  return std::acos(std::clamp(Dot(Normalize(a), Normalize(b)), -1.0f, 1.0f));
+}
+// atan2 from 0 to 2 pi.
+float FullAngle(float y, float x) {
+  const float angle = std::atan2(y, x);
+  return angle < 0.0f ? angle + 2.0f * 3.14159265f : angle;
+}
+bool Within(float angle, float min_degrees, float max_degrees) {
+  return angle > min_degrees * kDegrees && angle < max_degrees * kDegrees;
+}
+}  // namespace
+
+void NuiHud::HoldBackGuideGesture(uint32_t ms) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  for (GuideSlot& slot : guide_slots_) {
+    slot.rearm_ms = float(ms);
+    slot.hold_ms = 0.0f;
+    slot.held = false;
+    slot.half_logged = false;
+  }
+}
+
+bool NuiHud::GuideFacing(GuideSlot& slot, const Skeleton& skeleton,
+                         const Vec3& up) {
+  if (!skeleton.joints[kShoulderLeft].state ||
+      !skeleton.joints[kShoulderRight].state) {
+    return false;
+  }
+  const Joint& left = skeleton.joints[kShoulderLeft];
+  const Joint& right = skeleton.joints[kShoulderRight];
+  const Vec3 across = {left.x - right.x, left.y - right.y, left.z - right.z};
+  if (!(std::sqrt(Dot(across, across)) > 0.0f)) {
+    return false;
+  }
+  const Vec3 facing = Normalize(Cross(up, across));
+  slot.forward = Normalize(Lerp(facing, slot.forward, kGuideFacingKeep));
+  slot.side = Normalize(Cross(up, slot.forward));
+  // Turned toward the sensor, seen from above.
+  const Vec3 level = Normalize({facing.x, 0.0f, facing.z});
+  return AngleBetween(level, {0.0f, 0.0f, 1.0f}) < kGuideFacingMax * kDegrees;
+}
+
+bool NuiHud::GuidePose(GuideSlot& slot, const Skeleton& skeleton,
+                       const Vec3& up, bool seated) {
+  auto position = [&](int joint) -> Vec3 {
+    return {skeleton.joints[joint].x, skeleton.joints[joint].y,
+            skeleton.joints[joint].z};
+  };
+  slot.hand_left =
+      Lerp(slot.hand_left, position(kHandLeft), kGuideHandSmoothing);
+  slot.shoulder_left = Lerp(slot.shoulder_left, position(kShoulderLeft),
+                            kGuideShoulderSmoothing);
+  slot.hand_right =
+      Lerp(slot.hand_right, position(kHandRight), kGuideHandSmoothing);
+  slot.shoulder_right = Lerp(slot.shoulder_right, position(kShoulderRight),
+                             kGuideShoulderSmoothing);
+  // From each hand up to its shoulder, in the body's directions.
+  const Vec3 left = Normalize(Sub(slot.shoulder_left, slot.hand_left));
+  const Vec3 right = Normalize(Sub(slot.shoulder_right, slot.hand_right));
+  const float left_across = FullAngle(-Dot(slot.side, left), -Dot(up, left));
+  const float left_side =
+      FullAngle(-Dot(slot.side, left), Dot(slot.forward, left));
+  const float right_across = FullAngle(-Dot(slot.side, right), -Dot(up, right));
+  const float right_side =
+      FullAngle(-Dot(slot.side, right), Dot(slot.forward, right));
+  // How far each elbow bends.
+  const float left_bend =
+      AngleBetween(Sub(position(kElbowLeft), position(kShoulderLeft)),
+                   Sub(position(kHandLeft), position(kElbowLeft)));
+  const float right_bend =
+      AngleBetween(Sub(position(kElbowRight), position(kShoulderRight)),
+                   Sub(position(kHandRight), position(kElbowRight)));
+  // The body's lean to the side.
+  const Vec3 torso = Sub(position(kShoulderCenter), position(kHipCenter));
+  const float torso_forward = Dot(torso, slot.forward);
+  const Vec3 upright = {torso.x - slot.forward.x * torso_forward,
+                        torso.y - slot.forward.y * torso_forward,
+                        torso.z - slot.forward.z * torso_forward};
+  const float lean = AngleBetween(upright, up);
+
+  const GuideLimits& limits = seated ? kGuideSeated : kGuideStanding;
+  const bool left_out =
+      Within(left_across, limits.left_across_min, limits.left_across_max) &&
+      Within(left_side, limits.left_side_min, limits.left_side_max) &&
+      left_bend < limits.left_bend_max * kDegrees;
+  bool right_down =
+      (Within(right_across, kGuideRightAcrossMin, kGuideRightAcrossMax) &&
+       Within(right_side, kGuideRightSideMin, kGuideRightSideMax) &&
+       right_bend < kGuideRightBendMax * kDegrees) ||
+      !skeleton.joints[kHandRight].state ||
+      !skeleton.joints[kShoulderRight].state;
+  bool upright_enough = lean < kGuideLeanMax * kDegrees;
+  if (seated) {
+    if (skeleton.joints[kHandRight].state != kTrackingStateTracked) {
+      right_down = true;
+    }
+    upright_enough = true;
+  }
+  return right_down && left_out && upright_enough;
+}
+
+NuiHud::GuideGestureResult NuiHud::DetectGuideGesture(float dt_ms,
+                                                      const Vec3& up,
+                                                      bool seated) {
+  // 0x8180A0B0: each slot's hold (0x81809FD0); the longest one is reported,
+  // and the first to reach the hold time fires.
+  GuideGestureResult result;
+  for (int i = 0; i < kSkeletonCount; ++i) {
+    GuideSlot& slot = guide_slots_[i];
+    const Skeleton& skeleton = skeletons_[i];
+    slot.rearm_ms = std::max(slot.rearm_ms - dt_ms, 0.0f);
+    const bool was_held = slot.held;
+    bool counted = false;
+    slot.held = false;
+    if (skeleton.state == kTrackingStateTracked &&
+        GuideFacing(slot, skeleton, up)) {
+      slot.held = GuidePose(slot, skeleton, up, seated);
+      if (slot.held && slot.rearm_ms == 0.0f) {
+        slot.hold_ms += dt_ms;
+        counted = true;
+      } else if (!was_held) {
+        slot.held = false;
+      }
+    }
+    // A pose lost for one frame keeps the time held so far.
+    if (!counted && !(skeleton.state == kTrackingStateTracked && was_held)) {
+      slot.hold_ms = 0.0f;
+      slot.half_logged = false;
+    }
+    const float progress = slot.hold_ms / kGuideHoldMs;
+    if (progress >= 0.5f && !slot.half_logged) {
+      slot.half_logged = true;
+      XELOGI(
+          "Kinect: Guide gesture held half way by tracking ID {:X}, frame "
+          "{}",
+          skeleton.tracking_id, frames_ - 1);
+    }
+    if (result.progress < std::min(progress, 1.0f)) {
+      result.progress = std::min(progress, 1.0f);
+      result.tracking_id = skeleton.tracking_id;
+      if (progress >= 1.0f) {
+        slot.hold_ms = 0.0f;
+        slot.held = false;
+        slot.half_logged = false;
+        result.seen = true;
+        break;
+      }
+    }
+  }
+  if (result.seen) {
+    // 0x81809738: every player waits before a hold counts again.
+    for (GuideSlot& slot : guide_slots_) {
+      if (slot.rearm_ms < kGuideRearmMs) {
+        slot.hold_ms = 0.0f;
+        slot.rearm_ms = kGuideRearmMs;
+      }
+    }
+  }
+  return result;
 }
 
 void NuiHud::LogSkeletons() {
