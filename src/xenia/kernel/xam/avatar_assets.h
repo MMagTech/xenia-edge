@@ -155,6 +155,10 @@ void GetAvatarAssetsSizes(uint32_t component_mask, uint32_t* result_size,
                           uint32_t* gpu_size);
 // 1 male, 2 female.
 uint8_t GetAvatarManifestBodyType(std::span<const uint8_t> manifest);
+// Manifests written by earlier versions of this emulator had the head at 0x120
+// and the body at 0x140; the console keeps the body at 0x120 and the head at
+// 0x140. Swaps such a manifest's two records. True if it did.
+bool PutAvatarBodyFirst(std::span<uint8_t> manifest);
 // A random avatar of the pack's editor items: body_type 1 male, 2 female,
 // anything else either.
 bool GenerateAvatarManifest(uint64_t seed, uint32_t body_type,

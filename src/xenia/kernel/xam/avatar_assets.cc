@@ -1492,6 +1492,17 @@ void GetAvatarAssetsSizes(uint32_t component_mask, uint32_t* result_size,
   *gpu_size = total;
 }
 
+bool PutAvatarBodyFirst(std::span<uint8_t> manifest) {
+  if (manifest.size() < kAvatarManifestSize ||
+      xe::load_and_swap<uint32_t>(&manifest[0x120]) != kSlotHead ||
+      xe::load_and_swap<uint32_t>(&manifest[0x140]) != kSlotBody) {
+    return false;
+  }
+  std::swap_ranges(manifest.begin() + 0x120, manifest.begin() + 0x140,
+                   manifest.begin() + 0x140);
+  return true;
+}
+
 uint8_t GetAvatarManifestBodyType(std::span<const uint8_t> manifest) {
   if (manifest.size() < kAvatarManifestSize) {
     return 1;
@@ -1622,7 +1633,9 @@ bool WriteAvatarManifest(const AvatarDescription& avatar,
     xe::store_and_swap<uint32_t>(&manifest[0xFC + 4 * i], avatar.colors[i]);
   }
   // Components {slots, ID (its last word the slots << 16), 3 custom colors}:
-  // the head and the body (records 2 and 0 or 1), then the rest, with the
+  // the body (record 0 or 1) at 0x120 and the head (record 2) at 0x140, where
+  // the console's avatar library keeps them and where its body type check
+  // reads the body, then the rest, with the
   // hat variant of the hairstyle under a hat. Up to 4 clothes again in
   // reverse at 0x300.
   bool hat = false;
@@ -1646,7 +1659,7 @@ bool WriteAvatarManifest(const AvatarDescription& avatar,
     clothes.push_back({record->slots, index});
   }
   std::vector<Component> components = {
-      {kSlotHead, 2}, {kSlotBody, avatar.gender == 2 ? 1u : 0u}};
+      {kSlotBody, avatar.gender == 2 ? 1u : 0u}, {kSlotHead, 2}};
   components.insert(components.end(), clothes.begin(), clothes.end());
   offset = 0x120;
   for (const Component& component : components) {
