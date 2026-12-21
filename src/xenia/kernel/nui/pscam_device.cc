@@ -40,6 +40,15 @@ DEFINE_path(kinect_record_path, "",
             "kinect_playback_path. About 22 MB a second.",
             "Kernel");
 
+DEFINE_bool(kinect_test_record_motor, false,
+            "For tests only: kinect_record_path also records what the Kinect's "
+            "motor and accelerometer read with each depth frame, and playing "
+            "the recording gives titles those readings back. Without them, a "
+            "title that aims the sensor at the floor sees a floor that doesn't "
+            "fit the angle. Builds without this setting can't play such "
+            "recordings.",
+            "Kernel");
+
 DEFINE_bool(kinect_synthetic_depth, false,
             "Without a Kinect, stream empty depth frames to Kinect titles, for "
             "testing.",
@@ -391,6 +400,15 @@ void PsCamDevice::StartStreaming() {
 void PsCamDevice::OnDepthFrame(const uint8_t* data, size_t size) {
   LogKinectTiming("sensor");
   if (recorder_) {
+    if (cvars::kinect_test_record_motor) {
+      KinectMotor::State state;
+      KinectMotor* motor = kernel_state_->kinect_motor();
+      if (motor && motor->GetState(state)) {
+        recorder_->AddFrame(KinectRecorder::Stream::kMotorState,
+                            reinterpret_cast<const uint8_t*>(&state),
+                            sizeof(state));
+      }
+    }
     recorder_->AddFrame(KinectRecorder::Stream::kDepth, data, size);
   }
   std::lock_guard<std::mutex> lock(mutex_);

@@ -227,6 +227,9 @@ class KinectRecorder {
     // The sensor's KinectCalibration, once, before its frames. Recordings
     // made by builds that know more of the sensor hold more after it.
     kCalibration = 4,
+    // The motor's KinectMotor::State, before each depth frame, in recordings
+    // made with kinect_test_record_motor.
+    kMotorState = 5,
   };
 
   explicit KinectRecorder(const std::filesystem::path& path);

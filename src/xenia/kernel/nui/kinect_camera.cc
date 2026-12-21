@@ -23,6 +23,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -144,6 +145,9 @@ void KinectRecorder::AddFrame(Stream stream, const uint8_t* data, size_t size) {
 
 namespace {
 
+// What a recording says the motor read, for the simulated motor.
+void SetRecordedMotorState(const KinectMotor::State& state);
+
 // Plays a recording back, at the pace it was made, looping at its end.
 class KinectCameraPlayback : public KinectCamera {
  public:
@@ -244,17 +248,26 @@ class KinectCameraPlayback : public KinectCamera {
         std::this_thread::sleep_for(std::min<clock::duration>(
             due - clock::now(), std::chrono::milliseconds(50)));
       }
-      // A webcam's own pictures aren't for titles, and the calibration was
-      // read as the recording opened.
-      if (header.stream == uint32_t(KinectRecorder::Stream::kWebcam) ||
-          header.stream == uint32_t(KinectRecorder::Stream::kCalibration)) {
+      if (header.stream == uint32_t(KinectRecorder::Stream::kMotorState)) {
+        KinectMotor::State state;
+        if (frame.size() == sizeof(state)) {
+          std::memcpy(&state, frame.data(), sizeof(state));
+          SetRecordedMotorState(state);
+        }
         continue;
       }
+      const bool registered =
+          header.stream == uint32_t(KinectRecorder::Stream::kRegisteredColor);
       const bool color =
-          header.stream != uint32_t(KinectRecorder::Stream::kDepth);
+          registered ||
+          header.stream == uint32_t(KinectRecorder::Stream::kColor);
+      // Nothing else is for titles: a webcam's own pictures, the calibration,
+      // which was read as the recording opened, and whatever later builds add.
+      if (!color && header.stream != uint32_t(KinectRecorder::Stream::kDepth)) {
+        continue;
+      }
       if (color) {
-        color_registered_ =
-            header.stream == uint32_t(KinectRecorder::Stream::kRegisteredColor);
+        color_registered_ = registered;
       }
       const FrameCallback& callback = color ? color_callback_ : depth_callback_;
       if (running_ && callback) {
@@ -297,6 +310,18 @@ class SimulatedTilt {
     from_degrees_ = to_degrees_ = CurrentDegrees();
   }
 
+  // From here on the motor reads what it read as a recording was made,
+  // whatever is asked of it: the pictures don't move either.
+  void SetRecorded(const KinectMotor::State& state) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    recorded_ = state;
+  }
+
+  std::optional<KinectMotor::State> recorded() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return recorded_;
+  }
+
   // The angle now, and whether it's still on its way.
   float Degrees(bool* moving = nullptr) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -327,7 +352,12 @@ class SimulatedTilt {
   float from_degrees_ = 0.0f;
   float to_degrees_ = 0.0f;
   std::chrono::steady_clock::time_point move_start_;
+  std::optional<KinectMotor::State> recorded_;
 };
+
+void SetRecordedMotorState(const KinectMotor::State& state) {
+  SimulatedTilt::Get().SetRecorded(state);
+}
 
 class KinectMotorSimulated : public KinectMotor {
  public:
@@ -344,6 +374,10 @@ class KinectMotorSimulated : public KinectMotor {
   }
 
   bool GetState(State& state) override {
+    if (const auto recorded = SimulatedTilt::Get().recorded()) {
+      state = *recorded;
+      return true;
+    }
     bool moving;
     const float degrees = SimulatedTilt::Get().Degrees(&moving);
     const float radians = degrees * 3.14159265f / 180.0f;
