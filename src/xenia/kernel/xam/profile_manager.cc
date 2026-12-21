@@ -15,6 +15,7 @@
 
 #include "xenia/base/filesystem.h"
 #include "xenia/base/logging.h"
+#include "xenia/base/utf8.h"
 #include "xenia/config.h"
 #include "xenia/emulator.h"
 #include "xenia/hid/input_system.h"
@@ -33,6 +34,12 @@ DEFINE_string(logged_profile_slot_2_xuid, "",
               "XUID of the profile to load on boot in slot 2", "Profiles");
 DEFINE_string(logged_profile_slot_3_xuid, "",
               "XUID of the profile to load on boot in slot 3", "Profiles");
+DEFINE_string(kinect_test_profiles, "",
+              "For tests only: gamertags (up to 15 letters), comma-separated, "
+              "of profiles to make at the start where the storage has none by "
+              "that name. The first is signed in if nobody else is. For runs "
+              "on a new, empty storage folder.",
+              "Profiles");
 
 namespace xe {
 namespace kernel {
@@ -138,6 +145,34 @@ ProfileManager::ProfileManager(KernelState* kernel_state,
     Login(xe::string_util::from_string<uint64_t>(
               cvars::logged_profile_slot_3_xuid, true),
           3, false);
+  }
+
+  if (!cvars::kinect_test_profiles.empty()) {
+    MakeTestProfiles();
+  }
+}
+
+void ProfileManager::MakeTestProfiles() {
+  auto find = [this](std::string_view gamertag) -> uint64_t {
+    for (const auto& [xuid, account] : accounts_) {
+      if (account.GetGamertagString() == gamertag) {
+        return xuid;
+      }
+    }
+    return 0;
+  };
+  for (std::string_view gamertag :
+       xe::utf8::split(cvars::kinect_test_profiles, ",", true)) {
+    uint64_t xuid = find(gamertag);
+    if (!xuid) {
+      const bool made = CreateProfile(std::string(gamertag), false);
+      XELOGI("Kinect test: making the profile {}: {}", gamertag,
+             made ? "done" : "failed");
+      xuid = find(gamertag);
+    }
+    if (xuid && !IsAnyProfileSignedIn()) {
+      Login(xuid, 0, false);
+    }
   }
 }
 

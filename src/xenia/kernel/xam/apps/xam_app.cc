@@ -29,6 +29,12 @@ DECLARE_bool(allow_nui_initialization);
 DECLARE_bool(kinect_guide_gesture);
 DECLARE_string(media_type);
 
+DEFINE_bool(kinect_test_match_nobody, false,
+            "For tests only: whenever a Kinect title asks who a player's face "
+            "is, answer nobody, as for a player the console doesn't know. For "
+            "seeing the sign-in with a recording of someone who is known.",
+            "Kernel");
+
 /* Notes:
    - Messages ids that start with 0x00021xxx are UI calls
    - Messages ids that start with 0x00023xxx are used for the user profile
@@ -431,6 +437,9 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
         answer = last_strong;
       } else if (clear == 1) {
         answer = last_clear;
+      }
+      if (cvars::kinect_test_match_nobody) {
+        answer = nui::NuiIdentity::kAnswerNobody;
       }
       const uint32_t tracking_id =
           match_size > 0x100 || full_buffer

@@ -152,6 +152,8 @@ class ProfileManager {
   std::vector<uint64_t> FindProfiles() const;
 
   uint8_t FindFirstFreeProfileSlot() const;
+  // For kinect_test_profiles.
+  void MakeTestProfiles();
   std::bitset<XUserMaxUserCount> GetUsedUserSlots() const;
 
   std::map<uint64_t, X_XAMACCOUNTINFO> accounts_;
