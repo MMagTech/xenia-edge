@@ -63,9 +63,25 @@ constexpr uint32_t kSlotHidingTemplate = 0x1000000;
 // {slots, 'XCUS', its guest address, its size, slots << 16, 3 colors}.
 constexpr uint32_t kCustomAssetMarker = 0x58435553;
 
-// Asset y positions are quantized with a step sqrt(2/3) of x's and z's
-// (checked against titles' own avatar meshes on their skeleton).
-constexpr float kYStepScale = 0.816496581f;
+// Asset positions are three indices into a hexagonal close-packed lattice,
+// as xam's 0x81970FA0 reads them: the steps are the scale times 2,
+// sqrt(6) * 2/3 and sqrt(3) (set at 0x81A70E98), odd y layers move a third
+// of a z step and odd rows (y and z indices of different parity) half an x
+// step (0x8163338C and 0x81633390).
+void DequantizeLatticePosition(const uint32_t index[3], float scale,
+                               const float origin[3], float out[3]) {
+  const float step[3] = {2.0f * scale, 1.63299316f * scale,
+                         1.73205081f * scale};
+  out[0] = float(index[0]) * step[0] + origin[0];
+  out[1] = float(index[1]) * step[1] + origin[1];
+  out[2] = float(index[2]) * step[2] + origin[2];
+  if (index[1] & 1) {
+    out[2] += step[2] * (1.0f / 3.0f);
+  }
+  if ((index[1] ^ index[2]) & 1) {
+    out[0] += step[0] * 0.5f;
+  }
+}
 
 // Results: a header, the skeleton (at 0x40, its bones at 0x100), then per
 // model its asset ID (32 bytes), its entry (52), textures (44 each) and draw
@@ -390,8 +406,6 @@ struct ModelMesh {
   // In the model's GPU data.
   uint32_t vb_offset = 0;
   uint32_t ib_offset = 0;
-  // Its positions' minimum z (shape overrides are relative to it).
-  float minimum_z = 0.0f;
   // 24-byte draw records (6 words): type 1 binds a texture {1, slot, then
   // two halfwords: the texture's index and another}, type 3 is a color
   // parameter {3, id, r, g, b, a}.
@@ -471,10 +485,10 @@ bool DecodeModel(std::span<const uint8_t> raw, DecodedModel* model) {
     if (record + 20 > raw.size()) {
       return false;
     }
-    const float step = 2.0f * LoadLE32Float(&raw[record + 4]);
-    const float minimum[3] = {LoadLE32Float(&raw[record + 8]),
-                              LoadLE32Float(&raw[record + 12]),
-                              LoadLE32Float(&raw[record + 16])};
+    const float scale = LoadLE32Float(&raw[record + 4]);
+    const float origin[3] = {LoadLE32Float(&raw[record + 8]),
+                             LoadLE32Float(&raw[record + 12]),
+                             LoadLE32Float(&raw[record + 16])};
     const size_t descriptor = (record + 20) * 8;
     uint32_t position_widths[3];
     for (uint32_t i = 0; i < 3; ++i) {
@@ -498,7 +512,6 @@ bool DecodeModel(std::span<const uint8_t> raw, DecodedModel* model) {
       vertex_bits += width;
     }
     mesh.vertex_count = vertex_count;
-    mesh.minimum_z = minimum[2];
     mesh.uv_sets = uv_bits / 32;
     mesh.stride = 28 + 4 * mesh.uv_sets;
     const size_t stream = descriptor + 274;
@@ -511,12 +524,14 @@ bool DecodeModel(std::span<const uint8_t> raw, DecodedModel* model) {
     for (uint32_t v = 0; v < vertex_count; ++v) {
       size_t bit = stream + size_t(v) * vertex_bits;
       uint8_t* out = &model->gpu[vb_cursor + size_t(v) * mesh.stride];
-      float position[3];
+      uint32_t q[3];
       for (uint32_t i = 0; i < 3; ++i) {
-        const uint32_t q = bits.Read(bit, position_widths[i]);
+        q[i] = bits.Read(bit, position_widths[i]);
         bit += position_widths[i];
-        position[i] =
-            minimum[i] + float(q) * step * (i == 1 ? kYStepScale : 1.0f);
+      }
+      float position[3];
+      DequantizeLatticePosition(q, scale, origin, position);
+      for (uint32_t i = 0; i < 3; ++i) {
         StoreBE32Float(out + 4 * i, position[i]);
       }
       for (uint32_t i = 0; i < 4; ++i) {
@@ -630,10 +645,6 @@ void ApplyShapeOverride(std::span<const uint8_t> block,
   const uint32_t vb_size = model.header[3];
   const uint32_t ib_size = model.header[4];
   const uint32_t stride = model.meshes[0].stride;
-  // Stored minimum z are scaled by 2/sqrt(3) about the model's (fitted to
-  // the head's vertices the overrides border on, within about 2 mm).
-  constexpr float kZScale = 1.15470054f;
-  const float z_origin = model.meshes[0].minimum_z;
   const BitReader bits(block);
   size_t offset = 0;
   while (offset + 32 <= block.size()) {
@@ -671,10 +682,10 @@ void ApplyShapeOverride(std::span<const uint8_t> block,
     if (offset + 20 > block.size()) {
       return;
     }
-    const float step = 2.0f * LoadLE32Float(&block[offset]);
-    const float minimum[3] = {
-        LoadLE32Float(&block[offset + 4]), LoadLE32Float(&block[offset + 8]),
-        z_origin + (LoadLE32Float(&block[offset + 12]) - z_origin) * kZScale};
+    const float scale = LoadLE32Float(&block[offset]);
+    const float origin[3] = {LoadLE32Float(&block[offset + 4]),
+                             LoadLE32Float(&block[offset + 8]),
+                             LoadLE32Float(&block[offset + 12])};
     const size_t descriptor = (offset + 16) * 8;
     uint32_t position_widths[3];
     for (uint32_t i = 0; i < 3; ++i) {
@@ -704,12 +715,15 @@ void ApplyShapeOverride(std::span<const uint8_t> block,
         continue;
       }
       uint8_t* out = gpu + model.header[7] + vertex_offset;
+      uint32_t q[3];
       for (uint32_t i = 0; i < 3; ++i) {
-        const uint32_t q = bits.Read(bit, position_widths[i]);
+        q[i] = bits.Read(bit, position_widths[i]);
         bit += position_widths[i];
-        StoreBE32Float(
-            out + 4 * i,
-            minimum[i] + float(q) * step * (i == 1 ? kYStepScale : 1.0f));
+      }
+      float position[3];
+      DequantizeLatticePosition(q, scale, origin, position);
+      for (uint32_t i = 0; i < 3; ++i) {
+        StoreBE32Float(out + 4 * i, position[i]);
       }
       // Normal, weights, bone indices, color.
       for (uint32_t i = 0; i < 4; ++i) {
