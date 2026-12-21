@@ -114,6 +114,14 @@ enum class PsCamRequest : uint32_t {
   kSetColorSettings = 0x23,
   // Reads back the settings 0x23 set.
   kGetColorSettings = 0x24,
+  // Out +4, +8: the Kinect calibration card's scale and offset the driver
+  // works depth out with (xam's XamNuiGetLoadedDepthCalibration, 0x817FCB40).
+  kGetCardCalibration = 0x2C,
+  // +4 a selector, +8 a buffer, +0xC its size, +0x10 where the size given
+  // back goes. Selector 0x100: the lens numbers, four floats (xam's
+  // XamNuiGetCameraIntrinsics, 0x816F9B90). Selector 1 (the color exposure
+  // tables, XamNuiGetTrueColorInfo) isn't answered here.
+  kGetCameraInfo = 0x2E,
 };
 constexpr uint32_t kPsCamStateStreaming = 2;
 constexpr uint32_t kPsCamStateReady = 4;
@@ -127,6 +135,9 @@ constexpr uint32_t kPsCamDepthTableSize = 8192;
 // Whether the last depth table came from the sensor's calibration, for the
 // request log.
 static bool depth_table_calibrated = false;
+// 0x2E's selector for the lens numbers, and their size.
+constexpr uint32_t kPsCamInfoLensNumbers = 0x100;
+constexpr uint32_t kPsCamLensNumbersSize = 16;
 
 // The settings a kSetColorSettings request holds.
 nui::PsCamDevice::ColorSettings ReadColorSettings(
@@ -441,6 +452,32 @@ void LogPsCamRequest(const AskedWords& asked, const xe::be<uint32_t>* request,
                                        : "a general formula");
           });
       return;
+    case PsCamRequest::kGetCardCalibration: {
+      const auto* pair = reinterpret_cast<const xe::be<float>*>(request + 1);
+      LogRequest(
+          code, Answer::kFixed, KeyOf({uint32_t(request[1]), result}),
+          [&] { return std::string("the calibration card's pair in force"); },
+          [&] {
+            return fmt::format("{}, {:.4f} and {:.1f} mm", status(),
+                               float(pair[0]), float(pair[1]));
+          });
+      return;
+    }
+    case PsCamRequest::kGetCameraInfo:
+      LogRequest(
+          code,
+          asked[1] == kPsCamInfoLensNumbers ? Answer::kFixed : Answer::kDropped,
+          KeyOf({asked[1], asked[3], result}),
+          [&] {
+            return fmt::format("the camera's numbers, selector {:X}, {} bytes",
+                               asked[1], asked[3]);
+          },
+          [&] {
+            return asked[1] == kPsCamInfoLensNumbers
+                       ? status() + ", the color camera's nominal lens numbers"
+                       : std::string("success, nothing done");
+          });
+      return;
     case PsCamRequest::kGetTiming:
       LogRequest(
           code, Answer::kFixed, 0, [&] { return "the timing figures"; },
@@ -631,6 +668,51 @@ dword_result_t PsCamDeviceRequest_entry(lpvoid_t request_ptr,
 }
 DECLARE_XBOXKRNL_EXPORT1(PsCamDeviceRequest, kNone, kStub);
 
+// The device door of a sensor whose tilt controller is type 1, the first
+// Kinect for Xbox 360 (model 1414). Of its requests, at +8, only the serial
+// number's is answered (found by Davi Carlos for Kixenia,
+// https://github.com/davicarlos/kixenia): 0x770D4, with at +0x1C the buffer's
+// size and at +0x20 the buffer, which gets the number's characters, 16 bits
+// each, little-endian. Read so by xam 17559's XamNuiGetDeviceSerialNumber
+// (0x817F99A0) and the dashboard's Kinect calibration card, which reads it
+// itself. As there, every sensor answers twelve zeros: never the real
+// sensor's, which would let a title tell one person's sensor from another's.
+// Done at once, so the completion at +0x10 and +0x14 isn't called.
+dword_result_t DetroitDeviceRequest_entry(lpvoid_t request_ptr) {
+  constexpr uint32_t kGetSerialNumber = 0x770D4;
+  constexpr char kSerialNumber[] = "000000000000";
+  if (!request_ptr) {
+    return X_STATUS_INVALID_PARAMETER;
+  }
+  if (!kernel_state()->kinect_motor()) {
+    return X_STATUS_DEVICE_NOT_CONNECTED;
+  }
+  auto* request = request_ptr.as<xe::be<uint32_t>*>();
+  const uint32_t code = request[2];
+  if (code != kGetSerialNumber) {
+    static std::set<uint32_t> logged;
+    if (logged.insert(code).second) {
+      XELOGI("Kinect: title asks the 1414's door {:X}. Answered: not supported",
+             code);
+    }
+    return X_STATUS_NOT_SUPPORTED;
+  }
+  const uint32_t size = request_ptr.as<const xe::be<uint16_t>*>()[0xE];
+  const uint32_t buffer_ptr = request[8];
+  if (!buffer_ptr) {
+    return X_STATUS_INVALID_PARAMETER;
+  }
+  uint8_t* buffer =
+      kernel_state()->memory()->TranslateVirtual<uint8_t*>(buffer_ptr);
+  std::memset(buffer, 0, size);
+  for (uint32_t i = 0; i + 1 < sizeof(kSerialNumber) && 2 * i + 1 < size;
+       ++i) {
+    buffer[2 * i] = uint8_t(kSerialNumber[i]);
+  }
+  return X_STATUS_SUCCESS;
+}
+DECLARE_XBOXKRNL_EXPORT1(DetroitDeviceRequest, kNone, kSketchy);
+
 X_STATUS AnswerPsCamRequest(lpvoid_t request_ptr, nui::PsCamDevice* device) {
   auto request = request_ptr.as<xe::be<uint32_t>*>();
   switch (PsCamRequest(uint32_t(request[0]))) {
@@ -656,6 +738,39 @@ X_STATUS AnswerPsCamRequest(lpvoid_t request_ptr, nui::PsCamDevice* device) {
               table_ptr);
       for (uint32_t raw = 0; raw < count; ++raw) {
         table[raw] = raw < nui::kKinectDepthTableSize ? distances[raw] : 0;
+      }
+      return X_STATUS_SUCCESS;
+    }
+    case PsCamRequest::kGetCardCalibration: {
+      float pair[2];
+      if (!device->GetCardCalibration(pair)) {
+        return X_STATUS_DEVICE_NOT_CONNECTED;
+      }
+      auto* out = reinterpret_cast<xe::be<float>*>(request + 1);
+      out[0] = pair[0];
+      out[1] = pair[1];
+      return X_STATUS_SUCCESS;
+    }
+    case PsCamRequest::kGetCameraInfo: {
+      if (request[1] != kPsCamInfoLensNumbers) {
+        return X_STATUS_SUCCESS;
+      }
+      const uint32_t buffer_ptr = request[2];
+      if (!buffer_ptr || request[3] < kPsCamLensNumbersSize) {
+        return X_STATUS_INVALID_PARAMETER;
+      }
+      float numbers[4];
+      if (!device->GetLensNumbers(numbers)) {
+        return X_STATUS_DEVICE_NOT_CONNECTED;
+      }
+      auto* out = kernel_state()->memory()->TranslateVirtual<xe::be<float>*>(
+          buffer_ptr);
+      for (uint32_t i = 0; i < 4; ++i) {
+        out[i] = numbers[i];
+      }
+      if (const uint32_t size_ptr = request[4]) {
+        *kernel_state()->memory()->TranslateVirtual<xe::be<uint32_t>*>(
+            size_ptr) = kPsCamLensNumbersSize;
       }
       return X_STATUS_SUCCESS;
     }

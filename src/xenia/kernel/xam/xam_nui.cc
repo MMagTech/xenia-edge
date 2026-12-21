@@ -35,6 +35,8 @@
 #include "xenia/memory.h"
 #include "xenia/xbox.h"
 
+DECLARE_bool(allow_nui_initialization);
+
 DEFINE_bool(kinect_tilt, true,
             "Let Kinect titles tilt the sensor with its motor, as they do to "
             "find the floor and frame their players.",
@@ -187,6 +189,64 @@ dword_result_t XamNuiGetDepthCalibration_entry(
   return X_STATUS_NO_SUCH_FILE | X_FACILITY_NT_BIT;
 }
 DECLARE_XAM_EXPORT1(XamNuiGetDepthCalibration, kNone, kStub);
+
+// What xam 17559 gets back from the camera driver, as it hands it on: the
+// driver's status with 0x10000000 set.
+uint32_t CameraDriverAnswer(X_STATUS status) {
+  return uint32_t(status) | 0x10000000;
+}
+
+// The Kinect calibration card's scale and offset the camera driver is using
+// now (xam 17559, 0x817FCB40: camera request 0x2C), into two floats. The
+// card program reads it as it starts, to put it back if it leaves without
+// saving.
+dword_result_t XamNuiGetLoadedDepthCalibration_entry(lpvoid_t pair_ptr) {
+  if (!pair_ptr) {
+    return X_E_INVALIDARG;
+  }
+  if (!cvars::allow_nui_initialization) {
+    return CameraDriverAnswer(X_E_FAIL);
+  }
+  float pair[2];
+  if (!kernel_state()->pscam_device()->GetCardCalibration(pair)) {
+    return CameraDriverAnswer(X_STATUS_DEVICE_NOT_CONNECTED);
+  }
+  auto* out = pair_ptr.as<xe::be<float>*>();
+  out[0] = pair[0];
+  out[1] = pair[1];
+  return CameraDriverAnswer(X_STATUS_SUCCESS);
+}
+DECLARE_XAM_EXPORT1(XamNuiGetLoadedDepthCalibration, kNone, kImplemented);
+
+// The color camera's lens numbers: focal length across and down, then the
+// picture's center, four floats in pixels at 640x480 (xam 17559, 0x816F9B90:
+// camera request 0x2E with selector 0x100, buffer, size and where the size
+// given back goes, unchecked). The card program sizes its targets with them.
+// 0 on success, else the driver's status with 0x10000000 set.
+dword_result_t XamNuiGetCameraIntrinsics_entry(lpvoid_t buffer_ptr,
+                                               dword_t buffer_size,
+                                               lpdword_t size_out_ptr) {
+  constexpr uint32_t kLensNumbersSize = 16;
+  if (!cvars::allow_nui_initialization) {
+    return CameraDriverAnswer(X_E_FAIL);
+  }
+  if (!buffer_ptr || buffer_size < kLensNumbersSize) {
+    return CameraDriverAnswer(X_STATUS_INVALID_PARAMETER);
+  }
+  float numbers[4];
+  if (!kernel_state()->pscam_device()->GetLensNumbers(numbers)) {
+    return CameraDriverAnswer(X_STATUS_DEVICE_NOT_CONNECTED);
+  }
+  auto* out = buffer_ptr.as<xe::be<float>*>();
+  for (uint32_t i = 0; i < 4; ++i) {
+    out[i] = numbers[i];
+  }
+  if (size_out_ptr) {
+    *size_out_ptr = kLensNumbersSize;
+  }
+  return X_STATUS_SUCCESS;
+}
+DECLARE_XAM_EXPORT1(XamNuiGetCameraIntrinsics, kNone, kImplemented);
 
 // Skeleton
 qword_result_t XamNuiSkeletonGetBestSkeletonIndex_entry(int_t unk) {

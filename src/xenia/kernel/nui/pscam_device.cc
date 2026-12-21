@@ -231,6 +231,38 @@ bool PsCamDevice::GetDepthTable(uint16_t* table) {
   return calibration != nullptr;
 }
 
+bool PsCamDevice::GetCardCalibration(float pair[2]) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  OpenCamera();
+  if (!camera_ && !synthetic_) {
+    return false;
+  }
+  const KinectCalibration* calibration =
+      camera_ ? camera_->GetCalibration() : nullptr;
+  pair[0] = calibration ? calibration->field_scale : 1.0f;
+  pair[1] = calibration ? calibration->field_offset : 0.0f;
+  return true;
+}
+
+bool PsCamDevice::GetLensNumbers(float numbers[4]) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  OpenCamera();
+  if (!camera_ && !synthetic_) {
+    return false;
+  }
+  // The console's camera driver answers from a fixed table of its own, the
+  // same for every sensor, not from the sensor (found by Davi Carlos for
+  // Kixenia, https://github.com/davicarlos/kixenia); its values aren't known.
+  // The Kinect calibration card finds the card in the 640x480 color picture
+  // with them, so these are the color camera's: its published nominal focal
+  // length at that size, 531.15 pixels, and the picture's center.
+  numbers[0] = 531.15f;
+  numbers[1] = 531.15f;
+  numbers[2] = 320.0f;
+  numbers[3] = 240.0f;
+  return true;
+}
+
 X_STATUS PsCamDevice::QueueFrameBuffer(uint32_t request_address) {
   std::lock_guard<std::mutex> lock(mutex_);
   OpenCamera();

@@ -66,6 +66,14 @@ class PsCamDevice {
   // The millimeters each raw depth value stands for (0x18), and whether they
   // come from the sensor's calibration.
   bool GetDepthTable(uint16_t* table);
+  // The Kinect calibration card's scale and offset the depth is worked out
+  // with (0x2C), as the depth table uses them: what the card stored on the
+  // sensor, else 1 and 0. False without a sensor.
+  bool GetCardCalibration(float pair[2]);
+  // The color camera's lens numbers at 640x480 (0x2E with selector 0x100):
+  // the focal length across and down and the picture's center, in pixels.
+  // False without a sensor.
+  bool GetLensNumbers(float numbers[4]);
 
   // Queues the frame buffer described by the request (code 0x05) at
   // request_address. Its completion routine runs once a frame fills it.
