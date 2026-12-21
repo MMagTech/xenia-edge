@@ -598,16 +598,10 @@ bool DecodeModel(std::span<const uint8_t> raw, DecodedModel* model) {
                                 ((texture.height + 3) / 4) * block_bytes;
     const size_t packed = slice_packed * texture.slices;
     const size_t data = cursor + 41;
-    bool has_data = data + packed + 8 <= raw.size();
-    if (has_data && t + 1 < texture_count) {
-      // No data when the next texture's block follows at once.
-      const uint32_t next_offset = LoadLE32(&raw[data]);
-      const uint32_t next_format = LoadLE32(&raw[data + 8]);
-      if (next_offset == texture.offset + texture.size &&
-          (next_format & 0xFFFFFE00) == 0x1A200000) {
-        has_data = false;
-      }
-    }
+    // The header's first flag says the texture has no data of its own
+    // (0x81978680): the head's placeholders, which facial features fill.
+    const bool has_data =
+        !(raw[cursor + 32] & 1) && data + packed <= raw.size();
     if (has_data) {
       for (uint32_t s = 0; s < texture.slices; ++s) {
         const size_t slice_offset =
@@ -624,6 +618,52 @@ bool DecodeModel(std::span<const uint8_t> raw, DecodedModel* model) {
     }
     cursor = data + (has_data ? packed : 0);
     model->textures.push_back(texture);
+  }
+  // Seams (0x81971CA8): chunks of {count, base, bit width} and count values,
+  // read as pairs of byte offsets into the vertex buffers; the second vertex
+  // of each pair takes the position and the weights and bone indices of the
+  // first, so vertices split between meshes or along texture seams stay
+  // joined when the skeleton moves them. A chunk with an odd count ends the
+  // list. A list that doesn't read leaves the vertices as they are.
+  const size_t vertex_base = model->header[7];
+  const size_t vertex_room = gpu_size - vertex_base;
+  std::vector<std::pair<size_t, size_t>> seams;
+  bool seams_read = false;
+  while (cursor + 12 <= raw.size()) {
+    const uint32_t count = LoadLE32(&raw[cursor]);
+    const uint32_t base = LoadLE32(&raw[cursor + 4]);
+    const uint32_t width = LoadLE32(&raw[cursor + 8]);
+    const size_t end = cursor + size_t((uint64_t(count) * width + 0x67) >> 3);
+    if (width > 32 || end > raw.size()) {
+      break;
+    }
+    if (count & 1) {
+      seams_read = true;
+      break;
+    }
+    const size_t values = (cursor + 12) * 8;
+    bool fits = true;
+    for (uint32_t i = 0; i + 1 < count && fits; i += 2) {
+      const size_t from =
+          size_t(bits.Read(values + size_t(i) * width, width)) + base;
+      const size_t to =
+          size_t(bits.Read(values + size_t(i + 1) * width, width)) + base;
+      fits = from + 24 <= vertex_room && to + 24 <= vertex_room;
+      seams.emplace_back(from, to);
+    }
+    if (!fits) {
+      break;
+    }
+    cursor = end;
+  }
+  if (!seams_read) {
+    XELOGW("Avatars: a model's seams don't read; its vertices are as stored");
+    return true;
+  }
+  uint8_t* vertices = &model->gpu[vertex_base];
+  for (const auto& [from, to] : seams) {
+    std::memmove(vertices + to, vertices + from, 12);
+    std::memmove(vertices + to + 16, vertices + from + 16, 8);
   }
   return true;
 }
