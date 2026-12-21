@@ -903,6 +903,55 @@ X_HRESULT_result_t XdfLaunchNewImageFromCache_entry(lpstring_t name_ptr,
 }
 DECLARE_XAM_EXPORT1(XdfLaunchNewImageFromCache, kNone, kImplemented);
 
+// Loads a system extended partition module into the caller, which is how the
+// dashboard opens a plug-in (.lex) another app names in its launch data. The
+// console's xam (0x817F6980) queues the load on its download thread, adds
+// BOUND_PATH to the flags, and on completion calls XexLoadImage with them,
+// writing the handle to |hmodule_ptr| and completing |overlapped_ptr| with the
+// status as an HRESULT. Here the load is done at once.
+dword_result_t XdfLoadXex_entry(lpstring_t name_ptr, dword_t overlapped_ptr,
+                                dword_t unknown, dword_t module_flags,
+                                dword_t min_version, lpdword_t hmodule_ptr) {
+  if (!name_ptr || !overlapped_ptr || !module_flags || !hmodule_ptr) {
+    return X_E_INVALIDARG;
+  }
+  *hmodule_ptr = 0;
+  const std::string name = name_ptr.value();
+  const std::string path = FindSystemExtFile(name);
+  const uint32_t flags = module_flags | xboxkrnl::BOUND_PATH;
+  X_STATUS status = X_STATUS_NO_SUCH_FILE;
+  uint32_t hmodule = 0;
+  // XexLoadImage loads only a DLL, or with flag 0x80.
+  if (!(flags & (xboxkrnl::LOAD_DLL | 0x80))) {
+    status = X_STATUS_ACCESS_DENIED;
+  } else if (!path.empty()) {
+    hmodule = xboxkrnl::xeXexLoadImage(path);
+    if (hmodule) {
+      status = X_STATUS_SUCCESS;
+    }
+  }
+  *hmodule_ptr = hmodule;
+  XELOGI("XdfLoadXex({}, flags {:08X}, version {:08X}): {} status {:08X}",
+         name, uint32_t(module_flags), uint32_t(min_version),
+         path.empty() ? "not in the system files" : path, status);
+  // The console's completion: the HRESULT of the status as the extended
+  // error, and ERROR_FUNCTION_FAILED when it failed.
+  kernel_state()->CompleteOverlappedImmediateEx(
+      overlapped_ptr,
+      XFAILED(status) ? X_ERROR_FUNCTION_FAILED : X_ERROR_SUCCESS,
+      status | 0x10000000, 0);
+  // E_PENDING, as the console's xam returns once the load is queued.
+  return 0x8000000A;
+}
+DECLARE_XAM_EXPORT1(XdfLoadXex, kNone, kImplemented);
+
+// The console's xam (0x816CAF08) unloads the system apps it has stacked over
+// the caller. None is ever loaded here, so there is nothing to unload.
+dword_result_t XamAppUnloadStack_entry(dword_t unknown) {
+  return X_ERROR_SUCCESS;
+}
+DECLARE_XAM_EXPORT1(XamAppUnloadStack, kNone, kStub);
+
 // The package manager's error for a name no installed package has.
 constexpr X_HRESULT kPackageFileNotFound = 0x8B050009;
 
