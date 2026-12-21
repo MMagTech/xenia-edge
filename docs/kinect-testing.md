@@ -1,0 +1,162 @@
+# Testing Kinect: record, replay and report
+
+How to check your own setup, make a log, record a session and play it back, tell a real fault from an ordinary difference, and send a report that helps. What the Kinect support does and how to set it up is in [kinect.md](kinect.md). The tools are in [tools/kinect/testkit](../tools/kinect/testkit); each explains itself with `--help`.
+
+**A recording shows your room and everybody in it, like a video.** Never put one where the public can see it.
+
+## 1. Check your own setup
+
+1. Power the Kinect from its own supply and plug it into a USB port of its own. It needs most of a USB 2.0 bus: a webcam or a light gun camera beside it can leave one of them without room.
+2. Install the udev rule from [tools/kinect/51-kinect.rules](../tools/kinect/51-kinect.rules), then unplug the Kinect and plug it in again.
+3. Start a Kinect title with `allow_nui_initialization` on, and press F9 for the Kinect view: what the title sees, and the players it tracks.
+4. Stand 2 to 3 m away with your feet in view and no strong sunlight on you or the floor.
+
+If the picture in the Kinect view is right and the title still doesn't find you, that is worth a report. If there is no picture, the log says why.
+
+## 2. Make a log
+
+The log is a text file beside the emulator's program (`xenia.log`), or where `--log_file` says. A new start writes over the old one, so copy it before you start again.
+
+For a Kinect fault, add these to the command line, or set them in the title's config file:
+
+| Setting | What it adds |
+|---|---|
+| `log_fps=10` | the title's frame rate every 10 seconds |
+| `kinect_timing_log=FILE` | when each frame passed each stage (CSV, times only) |
+| `kinect_skeleton_log=FILE` | the joints of each player the title tracks (CSV, positions only) |
+| `log_kinect=true` | every request a title makes of the camera, in full |
+
+**`log_kinect` also saves pictures**: a few raw frames of what the camera sees, every 10 seconds, as `kinect_*.raw` in the `cache_host` folder. Delete those, and never send them along. The log itself holds no pictures, with or without it.
+
+### What the Kinect lines mean
+
+A line starts with its level (`!` error, `w` warning, `i` information), then the frame number after `f:`, then the thread. In the text below, N stands for a number.
+
+| Line | Meaning |
+|---|---|
+| `Kinect: camera opened` | The sensor was found and may be used |
+| `Kinect: no Kinect for Xbox 360 camera found, or no permission to open it (USB 045e:02ae needs a udev rule granting access)` | Not plugged in, no power, or the udev rule is missing |
+| `Kinect: can't claim the camera: ...` | Another program has it |
+| `Kinect: calibration: projector N cm, ...` | The sensor's own calibration was read, which its depth is worked out with |
+| `Kinect: depth and color stream started` | Pictures are on their way to the title |
+| `Kinect: titles hear the ...` | Where voice comes from |
+| `Kinect: title asks 0xNN ... Answered: ... (honoured)` | A request of the title's and its answer. `honoured` was done by the sensor, `software` was done for it, `fixed` always gets the same answer, `dropped` was accepted and nothing was done. Each kind is shown the first times and when it changes |
+| `Kinect: requests this run: ...` | How many of each, when the sensor stops (and once a minute before that) |
+| `XamNuiCameraElevationSetAngle(N): N to the sensor` | The title asks the motor to tilt to the first angle. The second is what was sent, with the sensor's own lean taken off |
+| `XamNuiCameraRememberFloor: the camera is N mm above the floor and N degrees up by it, N by gravity` | The title found the floor. The two angles should be close |
+| `XamApp: NUI identity match for N ...: ... answered N` | The title asked whose face it sees. The answer is a slot from 0 to 7, `FFFFFFFE` for nobody known, `FFFFFFFD` for can't tell yet |
+| `NUI identity: asking the title to enroll tracking ID N ...`, then `enrollment of tracking ID N finished: 00000000` | A player's face being learned. All zeros is success |
+| `NUI identity: slot N is now N` | That player is signed in. **The long number is the profile's ID** |
+| `undefined extern call to N NAME` | The title called a system function the emulator doesn't have |
+| `Unimplemented XAM message app=N, msg=N` | The same, for a message to the system |
+| `==== CRASH DUMP ====` | The title crashed |
+| `==== FATAL HOST CRASH: ... ====` | The emulator itself crashed |
+
+`WARNING: Imported kernel function NAME is unimplemented!` lines at the start only list what a title could call. They matter if a call follows.
+
+## 3. Record
+
+```
+tools/kinect/testkit/record.sh --build ~/xenia/xenia_edge --title ~/games/game.iso \
+  --name bowling --seconds 180
+```
+
+It says what it is about to do, asks, checks that the disk has room (about 22 MB for each second), and runs the title in a window for you to play. The recording is `kinect-tests/recordings/bowling.kinrec` in your home folder: depth, color, and the angle the motor was at. It holds no sound and no button presses.
+
+Builds without the setting `kinect_test_record_motor` can't play a recording that holds the motor's angle. To compare with such a build, record with `--no-motor`.
+
+The run gets a storage folder of its own with a new profile, so your saves are not touched. To begin with your own profile, give `--seed` a folder: the run gets a copy of it.
+
+What makes a recording useful for many tests: walk in from the side, stand still for a few seconds, raise each hand, reach forward, wave, crouch, turn, walk out and come back. Two people one after the other is worth more than one for long.
+
+If you use controllers and something behind the window reacts to them too, put `pad-hold --` in front of the command.
+
+## 4. Replay
+
+```
+tools/kinect/testkit/run-title.sh --build ~/xenia/xenia_edge --title ~/games/game.iso \
+  --playback ~/kinect-tests/recordings/bowling.kinrec --seconds 180
+```
+
+The title runs off screen, without sound or network, and sees the recording as if it were the Kinect, over and over. Its folder in `kinect-tests/runs` has the log and the measurements. No screenshots are taken, because a title can show the camera's picture; `--pictures` allows them, for recordings nobody is in.
+
+With `--script FILE` a controller is played from a file too, to get a title past its menus ([example-input.txt](../tools/kinect/testkit/example-input.txt) explains the file). `--script` alone, without a Kinect, does for the Avatar Editor and other titles that need none. `--shots marks` takes a screenshot at each mark in the file.
+
+### What a replay can show
+
+- whether the title starts, finds a player, signs them in and runs without a crash or a new kind of fault
+- how many frames the title answered with skeletons, how fast, and with what pauses
+- how much of the time it really saw the hands
+- which tilt angles it asks for
+
+### What it can't show
+
+- **Tilting, really.** The pictures were taken already, so nothing moves when the title asks. A title that keeps on tilting because each move changes what it sees only shows with a real sensor. A replay shows which angle it picks first.
+- **More than who was there.** One recorded person says nothing about two.
+- **Whether it is better to play.** Nobody answers what the title shows, so it mostly sits in its menus. The player in the recording doesn't react.
+- **The sensor and USB.** Cameras starting, the microphones, the light and lost USB packets need the real thing.
+
+A change to any of these needs a person in front of a Kinect.
+
+## 5. Worse, or only different?
+
+Two runs of one build on one recording don't come out the same. The recording starts at a slightly different moment of the title's loading, and from there on everything shifts. So:
+
+```
+tools/kinect/testkit/compare.sh --name floor-fix --rounds 3 \
+  --build old=~/xenia/old/xenia_edge --build new=~/xenia/new/xenia_edge \
+  -- --title ~/games/game.iso --playback ~/kinect-tests/recordings/bowling.kinrec --seconds 180
+```
+
+It runs the builds in turns, waits for a quiet computer before each run, and writes a report. Read it in this order:
+
+1. **Hard faults decide.** A crash, a run that ended early, or a kind of fault in the log that the old build doesn't have is a real difference, even in one run. Find out why.
+2. **Then look at the numbers once.** The report says for each whether the two builds' runs overlap. Overlapping means that no difference was shown. Standing apart in three runs or more is a reason to read the logs, not yet a verdict.
+3. **Don't run it again until you like the answer.** If the first look leaves a question, decide what would settle it and do that one run.
+
+How frames are counted matters. A frame is **lost** only if no answer ever came: frames handed to the title minus skeletons it answered with. An answer that comes just after the next frame was handed over is late, not lost. Counting those as lost makes a build look many times worse than it is. `pauses` counts the times no answer came for more than 70 ms, two frames and a little; that is what a player could notice.
+
+Numbers from two different computers, or from a computer that was doing something else, can't be compared.
+
+## 6. The standard check
+
+For every new build, a small fixed set of titles, the same each time. About six are enough: some from 2010 and some late ones, because each disc carries its own version of the tracking software, and at least one that shows avatars. Each runs once on a recording for about four minutes. The build passes when every title
+
+- starts and runs to the end,
+- doesn't crash, and
+- shows no kind of fault the build before didn't have.
+
+The numbers aren't judged here. A longer list isn't better: it takes longer, gets run less, and the titles after the sixth seldom find anything new.
+
+On a computer that somebody also uses, run it under the guard, which stops the test when it is told to, and only the test:
+
+```
+tools/kinect/testkit/guard.sh --process '^steam$' -- tools/kinect/testkit/compare.sh ...
+```
+
+## 7. Before a fix is offered
+
+- **The cause is known**, not guessed: what a console does here, and what the emulator does instead. A setting that happens to help in one title is not a fix.
+- **It was seen to fail and then to work**, with the same input, on two builds that differ in this change and nothing else.
+- **The standard check passes** with it.
+- **A person played it**, if it touches tracking, tilting, sound or anything else a replay can't show.
+- **It is one change in one commit**, without test settings. The ones used here (`test_input_script`, `kinect_test_profiles`, `kinect_test_match_nobody`, `kinect_test_record_motor`) are in commits of their own, marked `[Test]`, and do nothing unless they are named.
+- **The text says what was not tested**, and on which computer the rest was.
+
+## 8. Report a fault
+
+This fork takes faults of **Kinect and avatars only**. Anything else goes to [Xenia Edge](https://github.com/has207/xenia-edge), the emulator it is built on.
+
+First try the same thing on a build of Xenia Edge itself, if you can. If the fault is there too, it isn't from this fork's changes. If it is only here, one of our changes may have caused it, and it is ours to look at. Say which, or that you couldn't try.
+
+**Always send the log.** Look through it first. Your user name is taken out of paths, but it can hold
+
+- your profile's name (gamertag) and its ID, a number of 16 letters and digits,
+- the names of your folders and game files, and
+- the name of your webcam or microphone.
+
+Replace what you don't want seen. The two CSV files hold only times and the positions of joints, and help with anything about tracking.
+
+**Screenshots:** only if they don't show the camera's picture of you or anybody else.
+
+**A recording: only if you want to, and never in public.** It holds the camera's pictures of your room and the people in it, faces included. Nobody needs one to look at a report. Don't attach it to an issue and don't link to it there. If somebody asks for it and you agree, and everybody in it does, send it to that person alone.
