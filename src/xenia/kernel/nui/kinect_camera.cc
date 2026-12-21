@@ -54,11 +54,12 @@ DEFINE_path(kinect_timing_log, "",
             "filled, the skeletons it tracks.",
             "Kernel");
 
-DEFINE_bool(kinect_color_exposure, false,
-            "Have the Kinect's color camera expose as Kinect titles ask, as "
-            "the console's camera driver does. Off, the camera exposes by "
-            "itself and the gains titles ask for multiply its pictures. Off "
-            "until it's proven with players' faces.",
+DEFINE_bool(kinect_color_exposure, true,
+            "Have the Kinect's color camera expose as Kinect titles ask, and "
+            "read back what it exposes with, as the console's camera driver "
+            "does. Off, the camera exposes by itself, the gains titles ask "
+            "for multiply its pictures, and titles read back 1.0 ms and "
+            "gains of 1.0 whatever the camera uses.",
             "Kernel");
 
 DEFINE_path(kinect_playback_path, "",
