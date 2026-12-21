@@ -28,7 +28,9 @@
 
 DEFINE_bool(log_kinect, false,
             "Log the Kinect camera requests titles make, with their "
-            "parameters, and every 10 seconds what the microphones hear.",
+            "parameters, and every 10 seconds what the microphones hear. It "
+            "also saves pictures of the room, and of whoever is in it, every "
+            "300 frames, as kinect_*.raw in the cache folder.",
             "Kernel");
 DECLARE_bool(allow_nui_initialization);
 DECLARE_bool(kinect_color_exposure);
