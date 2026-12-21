@@ -111,6 +111,8 @@ class MessageBoxDialog : public XamGamepadDialog {
   void EnableKinectCursor(uint32_t tracking_id) {
     kinect_cursor_.Enable(tracking_id);
   }
+  // Closes on the next draw with the default button, as if chosen. UI thread.
+  void RequestClose() { close_requested_ = true; }
 
   void OnDraw(ImGuiIO& io) override;
   virtual ~MessageBoxDialog() {}
@@ -131,6 +133,7 @@ class MessageBoxDialog : public XamGamepadDialog {
   uint32_t default_button_ = 0;
   uint32_t chosen_button_ = 0;
   bool cancelled_ = false;
+  bool close_requested_ = false;
 };
 
 class KeyboardInputDialog : public XamGamepadDialog {

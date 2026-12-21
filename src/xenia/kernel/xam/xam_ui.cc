@@ -303,6 +303,10 @@ void MessageBoxDialog::OnDraw(ImGuiIO& io) {
       ImGui::CloseCurrentPopup();
       Close();
     }
+    if (close_requested_ && !IsClosing()) {
+      close_requested_ = false;
+      Choose(default_button_);
+    }
 
     if (description_.size()) {
       ImGui::TextWrapped("%s", description_.c_str());
@@ -1784,21 +1788,79 @@ dword_result_t XamShowNuiHardwareRequiredUI_entry(unknown_t unk1) {
 }
 DECLARE_XAM_EXPORT1(XamShowNuiHardwareRequiredUI, kNone, kImplemented);
 
-dword_result_t XamShowNuiGuideUI_entry(unknown_t tracking_id, unknown_t unk2) {
+// The Kinect Guide is a system app (xam 17559 0x816C3590 loads app 4 and
+// returns at once; the title runs on behind it). We don't have it, so a box
+// stands in for it, which the player's hand, the Guide gesture again, or a
+// controller closes. Guest threads ask, the UI thread owns the box.
+static std::atomic<bool> nui_guide_open = false;
+static MessageBoxDialog* nui_guide_dialog = nullptr;
+
+bool xeXamNuiGuideIsOpen() { return nui_guide_open.load(); }
+
+void xeXamNuiGuideClose() {
+  if (!nui_guide_open.load()) {
+    return;
+  }
+  xe::ui::Window* window = kernel_state()->emulator()->display_window();
+  if (!window) {
+    return;
+  }
+  window->app_context().CallInUIThread([]() {
+    if (nui_guide_dialog) {
+      nui_guide_dialog->RequestClose();
+    }
+  });
+}
+
+dword_result_t XamShowNuiGuideUI_entry(dword_t tracking_id, dword_t unk2) {
   auto result = kernel_state()->nui()->NuiHudCheck(tracking_id);
   if (result) {
     return result;
   }
-  /* Notes:
-   - calls xeXamNuiHudCheck, if success call XamAppRequestLoadEx(4) and if
-   succeed call XMsgSystemProcessCall and some sub function that ensures correct
-   h_result is returned
-   - if XamAppRequestLoadEx(4) fails return X_ERROR_ACCESS_DENIED
-  */
-
-  return X_ERROR_ACCESS_DENIED;
+  // 5 when another system app is up (0x816CAC60 fails).
+  if (kernel_state()->xam_state()->IsUIActive()) {
+    return X_ERROR_ACCESS_DENIED;
+  }
+  const Emulator* emulator = kernel_state()->emulator();
+  if (!emulator->display_window() || !emulator->imgui_drawer()) {
+    return X_ERROR_ACCESS_DENIED;
+  }
+  XELOGI("XamShowNuiGuideUI({:08X}, {:08X})", uint32_t(tracking_id),
+         uint32_t(unk2));
+  kernel_state()->xam_state()->is_xam_dialog_present_.store(true);
+  nui_guide_open.store(true);
+  kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
+  xe::ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
+  xe::hid::InputSystem* input_system = emulator->input_system();
+  const uint32_t player = tracking_id;
+  const bool shown = xeXamShowDialog<MessageBoxDialog>(
+      [&]() {
+        nui_guide_dialog = new MessageBoxDialog(
+            imgui_drawer, input_system, "Kinect Guide",
+            "The Kinect Guide is a system screen this emulator does not "
+            "have. Choose Back to game to go back.",
+            {"Back to game"}, 0);
+        nui_guide_dialog->EnableKinectCursor(player);
+        return nui_guide_dialog;
+      },
+      [](MessageBoxDialog*) {
+        nui_guide_dialog = nullptr;
+        std::jthread([] {
+          xe::threading::Sleep(kUIDelayMillis);
+          nui_guide_open.store(false);
+          kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
+          kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
+        }).detach();
+      });
+  if (!shown) {
+    nui_guide_open.store(false);
+    kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
+    kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
+    return X_ERROR_ACCESS_DENIED;
+  }
+  return X_ERROR_SUCCESS;
 }
-DECLARE_XAM_EXPORT1(XamShowNuiGuideUI, kNone, kStub);
+DECLARE_XAM_EXPORT1(XamShowNuiGuideUI, kNone, kSketchy);
 
 XLanguage xeGetLanguage(bool extended_languages_support);
 
