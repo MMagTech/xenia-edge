@@ -79,6 +79,9 @@ void NuiForgetFloor();
 // the host's Kinect is opened if it hasn't been yet; without it a sensor not
 // looked for yet counts as there.
 uint32_t NuiDeviceStatusFlags(bool look);
+// The Kinect Troubleshooter xam opens by itself when a title starts its
+// Kinect runtime with the sensor not ready. The title goes on behind it.
+void ShowNuiSensorTroubleshooter();
 
 // Registration functions, one per file.
 #define XE_MODULE_EXPORT_GROUP(m, n)                                  \

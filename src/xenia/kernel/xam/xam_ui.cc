@@ -978,6 +978,39 @@ dword_result_t XamShowNuiControllerRequiredUI_entry(dword_t tracking_id) {
 }
 DECLARE_XAM_EXPORT1(XamShowNuiControllerRequiredUI, kUI, kImplemented);
 
+// On a console the Troubleshooter is a system app the title goes on under,
+// told by the system UI notifications. Not shown while another screen is up.
+void ShowNuiSensorTroubleshooter() {
+  auto* xam = kernel_state()->xam_state();
+  const Emulator* emulator = kernel_state()->emulator();
+  if (!emulator->display_window() || !emulator->imgui_drawer() ||
+      xam->is_xam_dialog_present_.exchange(true)) {
+    return;
+  }
+  XELOGI("Kinect: the sensor isn't ready, showing the Kinect Troubleshooter");
+  kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
+  auto closed = [](MessageBoxDialog*) {
+    std::jthread t([] {
+      xe::threading::Sleep(kUIDelayMillis);
+      kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
+      kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
+    });
+    t.detach();
+  };
+  if (!xeXamShowDialog<MessageBoxDialog>(
+          [&]() {
+            return new MessageBoxDialog(
+                emulator->imgui_drawer(), emulator->input_system(),
+                "Kinect Troubleshooter",
+                "Kinect isn't connected. Check the sensor's cable and power.",
+                {"OK"}, 0);
+          },
+          closed)) {
+    xam->is_xam_dialog_present_.store(false);
+    kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
+  }
+}
+
 dword_result_t XamShowPartyUI_entry(dword_t user_index) {
   return X_ERROR_FUNCTION_FAILED;
 }

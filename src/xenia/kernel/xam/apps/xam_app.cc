@@ -534,10 +534,15 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
           result = X_E_SUCCESS;
         }
       }
-      if ((args->flags & 0x40000000) == 0) {
-        XELOGD(
-            "Todo: call XamNuiGetDeviceStatus and if status does not have flag "
-            "1 set but has flags 4 and 0x40 call XamShowNuiTroubleshooterUI");
+      // Unless the title asks not to, xam opens the Troubleshooter when the
+      // sensor's status lacks flag 1 or has 4 or 0x40 (xam 17559,
+      // 0x816F9D7C). Here a sensor is either ready or not there, and with
+      // the Kinect setting off (allow_nui_initialization) nothing is shown,
+      // so a player who chose no Kinect isn't told of it at every start.
+      if ((args->flags & 0x40000000) == 0 &&
+          kernel_state_->nui()->NuiInitialized() &&
+          !(NuiDeviceStatusFlags(true) & 0x1)) {
+        ShowNuiSensorTroubleshooter();
       }
 
       return result;
