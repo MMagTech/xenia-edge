@@ -903,20 +903,11 @@ X_HRESULT_result_t XdfLaunchNewImageFromCache_entry(lpstring_t name_ptr,
 }
 DECLARE_XAM_EXPORT1(XdfLaunchNewImageFromCache, kNone, kImplemented);
 
-// Loads a system extended partition module into the caller, which is how the
-// dashboard opens a plug-in (.lex) another app names in its launch data. The
-// console's xam (0x817F6980) queues the load on its download thread, adds
-// BOUND_PATH to the flags, and on completion calls XexLoadImage with them,
-// writing the handle to |hmodule_ptr| and completing |overlapped_ptr| with the
-// status as an HRESULT. Here the load is done at once.
-dword_result_t XdfLoadXex_entry(lpstring_t name_ptr, dword_t overlapped_ptr,
-                                dword_t unknown, dword_t module_flags,
-                                dword_t min_version, lpdword_t hmodule_ptr) {
-  if (!name_ptr || !overlapped_ptr || !module_flags || !hmodule_ptr) {
-    return X_E_INVALIDARG;
-  }
-  *hmodule_ptr = 0;
-  const std::string name = name_ptr.value();
+// Both of xam's ways to load a system extended partition module end the same:
+// XexLoadImage with BOUND_PATH added to the caller's flags.
+static X_STATUS LoadSystemExtModule(const char* caller, const std::string& name,
+                                    uint32_t module_flags, uint32_t min_version,
+                                    uint32_t* hmodule_out) {
   const std::string path = FindSystemExtFile(name);
   const uint32_t flags = module_flags | xboxkrnl::BOUND_PATH;
   X_STATUS status = X_STATUS_NO_SUCH_FILE;
@@ -930,10 +921,30 @@ dword_result_t XdfLoadXex_entry(lpstring_t name_ptr, dword_t overlapped_ptr,
       status = X_STATUS_SUCCESS;
     }
   }
-  *hmodule_ptr = hmodule;
-  XELOGI("XdfLoadXex({}, flags {:08X}, version {:08X}): {} status {:08X}",
-         name, uint32_t(module_flags), uint32_t(min_version),
+  *hmodule_out = hmodule;
+  XELOGI("{}({}, flags {:08X}, version {:08X}): {} status {:08X}", caller,
+         name, module_flags, min_version,
          path.empty() ? "not in the system files" : path, status);
+  return status;
+}
+
+// Loads a system extended partition module into the caller, which is how the
+// dashboard opens a plug-in (.lex) another app names in its launch data. The
+// console's xam (0x817F6980) queues the load on its download thread, adds
+// BOUND_PATH to the flags, and on completion calls XexLoadImage with them,
+// writing the handle to |hmodule_ptr| and completing |overlapped_ptr| with the
+// status as an HRESULT. Here the load is done at once.
+dword_result_t XdfLoadXex_entry(lpstring_t name_ptr, dword_t overlapped_ptr,
+                                dword_t unknown, dword_t module_flags,
+                                dword_t min_version, lpdword_t hmodule_ptr) {
+  if (!name_ptr || !overlapped_ptr || !module_flags || !hmodule_ptr) {
+    return X_E_INVALIDARG;
+  }
+  *hmodule_ptr = 0;
+  uint32_t hmodule = 0;
+  const X_STATUS status = LoadSystemExtModule(
+      "XdfLoadXex", name_ptr.value(), module_flags, min_version, &hmodule);
+  *hmodule_ptr = hmodule;
   // The console's completion: the HRESULT of the status as the extended
   // error, and ERROR_FUNCTION_FAILED when it failed.
   kernel_state()->CompleteOverlappedImmediateEx(
@@ -944,6 +955,43 @@ dword_result_t XdfLoadXex_entry(lpstring_t name_ptr, dword_t overlapped_ptr,
   return 0x8000000A;
 }
 DECLARE_XAM_EXPORT1(XdfLoadXex, kNone, kImplemented);
+
+// The same load, done before returning: the dashboard loads its Kinect library
+// (dashnui.xex) at start with it. The console's xam (0x817F5968) fails with
+// E_INVALIDARG without a name, flags or handle pointer, clears the handle, and
+// returns the status as an HRESULT.
+X_HRESULT_result_t XdfLoadXexFromCache_entry(lpstring_t name_ptr,
+                                             dword_t module_flags,
+                                             dword_t min_version,
+                                             lpdword_t hmodule_ptr) {
+  if (!name_ptr || !module_flags || !hmodule_ptr) {
+    return X_E_INVALIDARG;
+  }
+  *hmodule_ptr = 0;
+  uint32_t hmodule = 0;
+  const X_STATUS status =
+      LoadSystemExtModule("XdfLoadXexFromCache", name_ptr.value(),
+                          module_flags, min_version, &hmodule);
+  *hmodule_ptr = hmodule;
+  return status | 0x10000000;
+}
+DECLARE_XAM_EXPORT1(XdfLoadXexFromCache, kNone, kImplemented);
+
+// Which system experiences are installed, as bits. The console's xam
+// (0x816E9AC0) asks its package manager app (message 0x25005). On a console
+// with the Kinect update both bits read here are set: bit 0 lets the Kinect
+// Tuner open (XamShowNuiTroubleshooterUI checks it) and bit 1 has the
+// dashboard load its Kinect library at start, which its Kinect plug-ins, the
+// calibration card among them, need to start.
+X_HRESULT_result_t XamPackageManagerGetExperienceMode_entry(
+    lpdword_t mode_ptr) {
+  if (!mode_ptr) {
+    return X_E_INVALIDARG;
+  }
+  *mode_ptr = 0x3;
+  return X_E_SUCCESS;
+}
+DECLARE_XAM_EXPORT1(XamPackageManagerGetExperienceMode, kNone, kImplemented);
 
 // The console's xam (0x816CAF08) unloads the system apps it has stacked over
 // the caller. None is ever loaded here, so there is nothing to unload.
