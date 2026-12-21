@@ -1,0 +1,13 @@
+# Dance Central 3 (373307D9) - per-game settings it was tested with on
+# Linux. Copy to <Xenia storage root>/config/373307D9.config.toml.
+# Its songs also need a title keys file you supply, which this fork doesn't
+# include: see "Title keys file" in the README.
+
+[Console]
+# A Kinect game: lets its Kinect (NUI) runtime start. Needs a Kinect for Xbox
+# 360 on Linux (see tools/kinect/).
+allow_nui_initialization = true
+
+[Kernel]
+# Lets its avatar system start, if it uses one.
+allow_avatar_initialization = true

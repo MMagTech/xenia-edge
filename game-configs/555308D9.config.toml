@@ -1,0 +1,11 @@
+# Just Dance 2019 (555308D9) - per-game settings it was tested with on
+# Linux. Copy to <Xenia storage root>/config/555308D9.config.toml.
+
+[Console]
+# A Kinect game: lets its Kinect (NUI) runtime start. Needs a Kinect for Xbox
+# 360 on Linux (see tools/kinect/).
+allow_nui_initialization = true
+
+[Kernel]
+# Lets its avatar system start, if it uses one.
+allow_avatar_initialization = true
