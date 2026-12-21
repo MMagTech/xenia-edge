@@ -30,6 +30,7 @@
 #include "xenia/kernel/util/shim_utils.h"
 #include "xenia/kernel/xam/xam_live.h"
 #include "xenia/kernel/xam/xam_module.h"
+#include "xenia/kernel/xam/xam_private.h"
 #include "xenia/kernel/xam/xam_state.h"
 #include "xenia/kernel/xam/xam_xnet.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_memory.h"
@@ -1385,6 +1386,8 @@ void KernelState::RegisterNotifyListener(XNotifyListener* listener) {
   const auto invited = (listener->mask() & kXNotifyLive)
                            ? xam::PendingInviteUser(this)
                            : std::nullopt;
+  // Not looked for here: a title that never uses the sensor doesn't open it.
+  const uint32_t kinect_status = xam::NuiDeviceStatusFlags(false);
   auto global_lock = global_critical_region_.Acquire();
   notify_listeners_.push_back(retain_object(listener));
 
@@ -1396,6 +1399,10 @@ void KernelState::RegisterNotifyListener(XNotifyListener* listener) {
     listener->EnqueueNotification(kXNotificationSystemUI,
                                   xam_state()->IsUIActive());
     listener->EnqueueNotification(kXNotificationSystemSignInChanged, 1);
+    // The Kinect's status flags, which xam sends at every title's start
+    // (xam 17559, 0x816A94E0).
+    listener->EnqueueNotification(kXNotificationSystemNUIHardwareStatusChanged,
+                                  kinect_status);
     // Sent when a storage device comes or goes. The dashboard rescans its
     // content on it. Content can change on the host between runs so the
     // dashboard gets one at start.
