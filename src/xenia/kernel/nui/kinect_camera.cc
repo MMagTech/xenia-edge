@@ -544,6 +544,7 @@ constexpr uint16_t kChipGreen1Gain = 0x02B;
 constexpr uint16_t kChipBlueGain = 0x02C;
 constexpr uint16_t kChipRedGain = 0x02D;
 constexpr uint16_t kChipGreen2Gain = 0x02E;
+constexpr uint16_t kChipReadModeA = 0x021;
 constexpr uint16_t kChipMode = 0x106;
 constexpr uint16_t kChipModeAutoExposure = 0x4000;
 constexpr uint16_t kChipConsoleMode = 0x7482;
@@ -585,8 +586,21 @@ constexpr uint16_t kChipExposure[] = {kChipShutter, kChipGreen1Gain,
 // Kinect's own curve 2.6% of the picture was burnt out and its darkest quarter
 // averaged 5 of 255; with the console's, none was and it averaged 29. The last
 // has the chip expose afresh when written, whatever its shutter and gains were
-// set to.
+// set to. They're in the console's order.
+//
+// One of them is written at every color start, with kinect_color_exposure or
+// without, as the console's driver writes it: 0x021, the read mode. After the
+// Kinect gets power its chip holds 0x8400 there; the first color start after
+// that sets 0x8000 itself. With 0x021 at 0x8400 color comes at 15 frames a
+// second instead of 30, and nothing the camera does at a later start puts it
+// right (measured on a Kinect for Xbox 360, model 1414). 0x021 isn't put back
+// when the sensor stops: 0x8000 is what any color start gives it.
+//
+// The console's driver writes 0x106, the operating mode, at every start too.
+// That one chooses how the chip meters its exposure, so it stays with the
+// rest of the console's exposure, under kinect_color_exposure.
 constexpr uint16_t kChipConsoleSettings[][2] = {{0x238, 0x0440},
+                                                {kChipReadModeA, 0x8000},
                                                 {0x239, 0x1302},
                                                 {0x23B, 0x1254},
                                                 {0x25C, 0x1510},
@@ -603,6 +617,9 @@ constexpr uint16_t kChipConsoleSettings[][2] = {{0x238, 0x0440},
                                                 {kChipMeteringX, 0x730C},
                                                 {kChipMeteringY, 0x730C},
                                                 {kChipExposureLimits, 0x8080}};
+
+// Written at every color start, not only for the console's exposure.
+bool IsChipStartSetting(uint16_t reg) { return reg == kChipReadModeA; }
 
 float ChipGainToFloat(uint16_t value) {
   return float(value & 0x7F) / 32.0f * (value & 0x80 ? 2.0f : 1.0f) *
@@ -725,8 +742,12 @@ class KinectCameraLinux : public KinectCamera {
     metering_changed_ = false;
     metering_log_count_ = 0;
     exposure_frames_left_ = 0;
+    has_chip_start_ = false;
     if (color_configured && cvars::kinect_color_exposure) {
       SetUpColorExposure();
+    }
+    if (color_configured && !has_color_exposure_) {
+      SetUpColorChip();
     }
     running_ = true;
     if (!end_signals_) {
@@ -852,6 +873,9 @@ class KinectCameraLinux : public KinectCamera {
     if (event_thread_.joinable()) {
       event_thread_.join();
     }
+    if (has_color_exposure_ || has_chip_start_) {
+      LogChipStartSettings();
+    }
     if (has_color_exposure_) {
       PutBackChip();
     }
@@ -889,6 +913,9 @@ class KinectCameraLinux : public KinectCamera {
     WriteRegister(0x06, 0x00);
     if (color_streaming_) {
       WriteRegister(0x05, 0x00);
+    }
+    if (has_color_exposure_ || has_chip_start_) {
+      LogChipStartSettings();
     }
     if (has_color_exposure_) {
       PutBackChip();
@@ -1034,6 +1061,7 @@ class KinectCameraLinux : public KinectCamera {
   // settings for its own. What the chip had is kept, to be put back when the
   // sensor stops, so whatever uses the sensor next finds it as it was.
   void SetUpColorExposure() {
+    chip_found_read_ = false;
     ColorExposure own;
     if (!ReadChipExposure(own, chip_found_exposure_)) {
       XELOGW("Kinect: the color sensor's exposure can't be read");
@@ -1049,6 +1077,7 @@ class KinectCameraLinux : public KinectCamera {
         return;
       }
     }
+    chip_found_read_ = true;
     for (const auto& setting : kChipConsoleSettings) {
       if (!WriteChip(setting[0], setting[1])) {
         PutBackChip();
@@ -1073,6 +1102,49 @@ class KinectCameraLinux : public KinectCamera {
         exposure_own_.time_ms, exposure_own_.gains[0], exposure_own_.gains[1],
         exposure_own_.gains[2]);
     LogChipSettings();
+  }
+
+  // Without the console's exposure: the read mode its driver writes at every
+  // color start. Nothing is put back when the sensor stops.
+  void SetUpColorChip() {
+    for (size_t i = 0; i < xe::countof(kChipConsoleSettings); ++i) {
+      // Not read again if SetUpColorExposure read it and then failed, as it may
+      // have written it by then.
+      if (IsChipStartSetting(kChipConsoleSettings[i][0]) && !chip_found_read_ &&
+          !ReadChip(kChipConsoleSettings[i][0], chip_found_settings_[i])) {
+        XELOGW("Kinect: the color sensor's settings can't be read");
+        return;
+      }
+    }
+    has_chip_start_ = true;
+    std::string set;
+    for (size_t i = 0; i < xe::countof(kChipConsoleSettings); ++i) {
+      const uint16_t reg = kChipConsoleSettings[i][0];
+      if (!IsChipStartSetting(reg)) {
+        continue;
+      }
+      uint16_t value = 0;
+      if (!WriteChip(reg, kChipConsoleSettings[i][1])) {
+        set += fmt::format(" {:03X} not written", reg);
+      } else if (!ReadChip(reg, value)) {
+        set += fmt::format(" {:03X} unread", reg);
+      } else {
+        set += fmt::format(" {:03X}={:04X} (held {:04X})", reg, value,
+                           chip_found_settings_[i]);
+      }
+    }
+    XELOGI("Kinect: color sensor started as the console's driver does it:{}",
+           set);
+  }
+
+  // What the start settings read as the sensor stops, before anything is put
+  // back: whether they lasted the session.
+  void LogChipStartSettings() {
+    uint16_t read_mode = 0, mode = 0;
+    if (ReadChip(kChipReadModeA, read_mode) && ReadChip(kChipMode, mode)) {
+      XELOGI("Kinect: color sensor as it stops: 021={:04X} 106={:04X}",
+             read_mode, mode);
+    }
   }
 
   // The console's settings as the chip reads them back, and what it held
@@ -1112,7 +1184,9 @@ class KinectCameraLinux : public KinectCamera {
     }
     WriteChip(kChipSync, kChipSyncStock);
     for (size_t i = 0; i < xe::countof(kChipConsoleSettings); ++i) {
-      WriteChip(kChipConsoleSettings[i][0], chip_found_settings_[i]);
+      if (kChipConsoleSettings[i][0] != kChipReadModeA) {
+        WriteChip(kChipConsoleSettings[i][0], chip_found_settings_[i]);
+      }
     }
     exposure_manual_ = false;
     exposure_gain_left_ = 1.0f;
@@ -1414,8 +1488,12 @@ class KinectCameraLinux : public KinectCamera {
   // out and being exposed as it changes are still the old ones.
   static constexpr int kFramesToExposure = 2;
   bool has_color_exposure_ = false;
+  // Without it, the console's read mode was written (SetUpColorChip).
+  bool has_chip_start_ = false;
   uint16_t chip_found_exposure_[xe::countof(kChipExposure)] = {};
   uint16_t chip_found_settings_[xe::countof(kChipConsoleSettings)] = {};
+  // Whether SetUpColorExposure read chip_found_settings_ at this start.
+  bool chip_found_read_ = false;
   std::thread exposure_thread_;
   mutable std::mutex exposure_mutex_;
   std::condition_variable exposure_wake_;
