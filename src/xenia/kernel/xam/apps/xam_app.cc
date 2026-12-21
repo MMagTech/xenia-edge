@@ -9,6 +9,7 @@
 
 #include "xenia/kernel/xam/apps/xam_app.h"
 
+#include <cstring>
 #include <limits>
 
 #include "xenia/base/cvar.h"
@@ -285,9 +286,30 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
                        request->in_size);
           return X_E_SUCCESS;
         }
-        case 2:
-          // Titles fall back to their own defaults.
-          return X_E_NOTFOUND;
+        case 2: {
+          // A setting by name. xam 17559 (0x8180DB88) checks the name
+          // ("Nui" and at most 0x13 bytes), empties the output buffer for its
+          // whole capacity, then looks the name up in what Xbox Live sent, its
+          // saved copy of that, and five face settings of its own. A console
+          // not on Live answers 0x80151802 for any other name (0x81699FD8),
+          // the size word left as it was; titles then use their own defaults.
+          // xam's own five aren't given here, so every name gets that answer.
+          if (!request->in_ptr || !request->in_size ||
+              request->in_size > 0x13 || !request->out_size_ptr) {
+            return X_E_INVALIDARG;
+          }
+          const char* name =
+              memory_->TranslateVirtual<const char*>(request->in_ptr);
+          if (std::strncmp(name, "Nui", 3) != 0) {
+            return X_E_INVALIDARG;
+          }
+          if (request->out_ptr) {
+            std::memset(memory_->TranslateVirtual(request->out_ptr), 0,
+                        xe::load_and_swap<uint32_t>(
+                            memory_->TranslateVirtual(request->out_size_ptr)));
+          }
+          return static_cast<X_HRESULT>(0x80151802);
+        }
         default:
           XELOGW("XamApp: NUI identity service operation {} ({:X})",
                  request->operation.get(), request->parameter.get());
