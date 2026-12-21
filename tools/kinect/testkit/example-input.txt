@@ -1,0 +1,29 @@
+# A controller played from a file, for run-title.sh --script.
+#
+# Each line: how many milliseconds to wait after the line before, what to
+# hold, and for how long (150 ms if it isn't said). The clock starts when the
+# title first looks at its controller. Names are joined with + to hold them
+# together:
+#   A B X Y START BACK LB RB LT RT LS RS UP DOWN LEFT RIGHT
+#   LUP LDOWN LLEFT LRIGHT RUP RDOWN RLEFT RRIGHT   (the sticks)
+#   -                                               (nothing)
+# WAIT MARK text writes the text to the log, and with --shots marks takes a
+# screenshot there.
+#
+# This one is for the Xbox 360's Avatar Editor: it chooses a new avatar, takes
+# the first one offered, and saves. The editor then closes by itself.
+30000 MARK main menu
+300 DOWN
+400 RIGHT
+400 RIGHT
+1500 A
+3000 MARK confirm a new avatar
+300 A
+6000 MARK choose a starting point
+300 A
+6000 MARK before saving
+300 RIGHT
+400 RIGHT
+400 RIGHT
+1500 MARK save and exit
+300 A
