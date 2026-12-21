@@ -735,7 +735,8 @@ DECLARE_XAM_EXPORT1(XamWriteBiometricData, kUserProfiles, kImplemented);
 // Whether the profile signs in with Kinect ID: the console keeps it in the
 // profile's XPROFILE_NUI_BIOMETRIC_SIGNIN setting. The Kinect ID setup turns
 // it on once it has written the player's biometric data, and turning it off
-// deletes that data, as xam 17559 does (0x816DE380).
+// deletes that data and the profile's entry in the identity runtime's store
+// (app message 0x2A009), as xam 17559 does (0x816DE380).
 dword_result_t XamUserNuiEnableBiometric_entry(dword_t user_index,
                                                int_t enable) {
   if (user_index >= XUserMaxUserCount) {
@@ -752,15 +753,17 @@ dword_result_t XamUserNuiEnableBiometric_entry(dword_t user_index,
                             int32_t(enable ? 1 : 0));
   xam->user_tracker()->UpsertSetting(profile->xuid(), kDashboardID, &setting);
   if (!enable) {
-    kernel_state()->nui_data_store()->Delete(
-        nui::NuiDataStore::Kind::kProfileBiometric,
-        nui::NuiDataStore::ProfileKey(profile->xuid()));
+    nui::NuiDataStore* store = kernel_state()->nui_data_store();
+    const std::string key = nui::NuiDataStore::ProfileKey(profile->xuid());
+    store->Delete(nui::NuiDataStore::Kind::kProfileBiometric, key);
+    store->Delete(nui::NuiDataStore::Kind::kProfileCache, key);
   }
   return X_E_SUCCESS;
 }
 DECLARE_XAM_EXPORT1(XamUserNuiEnableBiometric, kNone, kImplemented);
 
-// As xam 17559 does (0x816DE330): FALSE for a user with no profile.
+// As xam 17559 does (0x816DAEE0): the profile's setting, FALSE for a user
+// with no profile.
 dword_result_t XamUserNuiIsBiometricEnabled_entry(dword_t user_index) {
   if (user_index >= XUserMaxUserCount) {
     return 0;
