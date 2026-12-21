@@ -136,13 +136,29 @@ nui::PsCamDevice::ColorSettings ReadColorSettings(
   if (flags & 1) {
     settings.exposure_ms = float(request[22]) / 65536.0f;
   }
-  if (!cvars::kinect_color_exposure) {
-    // The gains multiply the camera's own pictures, one left out by 1.
-    std::fill_n(settings.gains, 3, 1.0f);
-  }
   for (uint32_t i = 0; i < 3; ++i) {
     if (flags & (2u << i)) {
       settings.gains[i] = float(request[19 + i]) / 65536.0f;
+    }
+  }
+  if (!cvars::kinect_color_exposure) {
+    // The gains multiply the camera's own pictures, which its white balance
+    // has already balanced. A gain left out is the camera's to keep, so it
+    // follows the green one, or the one set, rather than staying at 1: a
+    // title that sets only one, as Kinect Sports (4D5308C9) does for the
+    // second while it films the players (0x822A23E0 through 0x829FEBC0,
+    // flags 0x40000005), would otherwise tint the picture with it.
+    float set = 0.0f;
+    for (int i : {1, 0, 2}) {
+      if (settings.gains[i] > 0.0f) {
+        set = settings.gains[i];
+        break;
+      }
+    }
+    for (float& gain : settings.gains) {
+      if (!(gain > 0.0f)) {
+        gain = set > 0.0f ? set : 1.0f;
+      }
     }
   }
   // The metering window, +60 to +72, 16.16 fractions of the picture: left,
