@@ -14,6 +14,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 
 #include "xenia/base/cvar.h"
@@ -211,8 +212,10 @@ class PsCamRequestLog {
   }
 
   // Whether the request with these settings and answer (key) gets a line.
-  // A request made for several streams in turn is kept apart by stream.
-  bool Wants(uint32_t code, uint32_t stream, uint64_t key) {
+  // A request made for several streams in turn is kept apart by stream. One
+  // of a kind (a nonzero kind) not seen before always gets one, so a change
+  // that comes in a burst, and is then left in place, is never hidden.
+  bool Wants(uint32_t code, uint32_t stream, uint64_t key, uint64_t kind) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto now = std::chrono::steady_clock::now();
     if (minute_start_ == std::chrono::steady_clock::time_point()) {
@@ -223,7 +226,8 @@ class PsCamRequestLog {
       minute_start_ = now;
     }
     Code& c = codes_[uint64_t(stream) << 32 | code];
-    if (c.shown < kShownInFull ||
+    const bool new_kind = kind && c.kinds.insert(kind).second;
+    if (c.shown < kShownInFull || new_kind ||
         (key != c.key && now - c.last_shown >= std::chrono::seconds(1))) {
       ++c.shown;
       c.key = key;
@@ -254,6 +258,7 @@ class PsCamRequestLog {
     uint32_t shown = 0;
     uint64_t key = 0;
     std::chrono::steady_clock::time_point last_shown;
+    std::set<uint64_t> kinds;
   };
   using Counts =
       std::map<uint32_t, std::array<uint64_t, size_t(Answer::kCount)>>;
@@ -322,10 +327,10 @@ struct AskedWords {
 // The text of a line is only made when it's shown.
 template <typename Asked, typename Answered>
 void LogRequest(uint32_t code, Answer answer, uint64_t key, Asked asked,
-                Answered answered, uint32_t stream = 0) {
+                Answered answered, uint32_t stream = 0, uint64_t kind = 0) {
   PsCamRequestLog& log = PsCamRequestLog::Get();
   log.Count(code, answer);
-  if (log.Wants(code, stream, key)) {
+  if (log.Wants(code, stream, key, kind)) {
     XELOGI("Kinect: title asks 0x{:02X} {}. Answered: {} ({})", code,
            std::string(asked()), std::string(answered()),
            kAnswerWords[size_t(answer)]);
@@ -535,13 +540,19 @@ void LogPsCamRequest(const AskedWords& asked, const xe::be<uint32_t>* request,
       }
       answered +=
           asked[9] == 1 ? ", window enlarged from the 640x480 picture" : "";
-      LogRequest(code, answer,
-                 KeyOf({flags, asked[8], asked[9] == 1, asked[12], asked[13],
-                        asked[14], asked[15], asked[16], asked[17], asked[18],
-                        uint64_t(Tenths(time)), uint64_t(Tenths(gains[0])),
-                        uint64_t(Tenths(gains[1])), uint64_t(Tenths(gains[2])),
-                        asked[23], asked[24], asked[25], on_chip}),
-                 asked_text, [&] { return answered; });
+      LogRequest(
+          code, answer,
+          KeyOf({flags, asked[8], asked[9] == 1, asked[12], asked[13],
+                 asked[14], asked[15], asked[16], asked[17], asked[18],
+                 uint64_t(Tenths(time)), uint64_t(Tenths(gains[0])),
+                 uint64_t(Tenths(gains[1])), uint64_t(Tenths(gains[2])),
+                 asked[23], asked[24], asked[25], on_chip}),
+          asked_text, [&] { return answered; }, 0,
+          // Each combination of what the title marks as set (the low
+          // four bits of the flags, their top two bits, and the
+          // exposure mode) is shown the first time it comes.
+          uint64_t(flags & 0xC000000F) << 8 | (asked[13] & 0xFF) |
+              uint64_t(1) << 40);
       return;
     }
     case PsCamRequest::kGetColorSettings: {
