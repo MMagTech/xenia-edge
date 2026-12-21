@@ -1,0 +1,227 @@
+# How the Xbox 360 runs a Kinect
+
+A reference for the code that stands in for the console: the Kinect, and the avatars Kinect games show. What works here and how to help is in [kinect.md](kinect.md).
+
+## How we know
+
+- **Games**: the Kinect library inside six games, read in a decompiler. Below they go by title ID.
+
+  | Title ID | Game | Library version |
+  |---|---|---|
+  | 4D53093B | Kinect Joy Ride | 11775 |
+  | 58410B79 | Fruit Ninja Kinect | 20500 |
+  | 4D5309DF | The Gunstringer | 20764 |
+  | 373307D2 | Dance Central 2 | 20764 |
+  | 4D5308C9 | Kinect Sports | 21076 |
+  | 373307D9 | Dance Central 3 | 21173 |
+
+- **xam**: the system layer, from Microsoft's public system update 2.0.17559.0. An address with no other name beside it is in this xam.
+- **Windows**: Microsoft's public Kinect for Windows SDK 1.8, whose driver runs the same camera.
+- **Kixenia**: Davi Carlos's published notes and code ([Kixenia](https://github.com/davicarlos/kixenia), notes under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). What is marked Kixenia below is theirs, shortened and in our words. We have not read the kernel ourselves, so everything about it is theirs. They also published many of the xam functions below before us; we read those again in xam.
+- **Measured**: on one Kinect, model 1414.
+
+Nothing comes from a development kit, and no code of Microsoft's or a game's was copied. What our code owes to other projects is in the [credits](kinect.md#credits-and-sources).
+
+## The layers
+
+```
+Game, with its own copy of the Kinect library
+  body tracking, hand cursor, face comparison, when to tilt
+    |  XamNui* functions, and numbered messages (0x2B0xx, 0x2C0xx)
+xam: motor and floor, "who is this?", sign-in, the system's screens
+    |  requests to the camera and motor drivers
+Kernel: camera driver, motor state, depth table
+    |  USB
+Kinect: depth and color pictures, microphones, motor, accelerometer
+```
+
+Body tracking is in the game, so an emulator doesn't track anybody. It has to hand the game the same pictures, at the same moments, with the same answers.
+
+## Camera requests
+
+Everything goes through `PsCamDeviceRequest`, by number. All six games carry the same ones.
+
+| Code | What it does | Here |
+|---|---|---|
+| 0x00 | State: 0 absent, 2 streaming, 4 ready, 5 stopping | Answered, without 5 |
+| 0x1B, 0x02 | Start and stop the streams | Start is done. Stop is accepted, and the streams go on until the game ends |
+| 0x05 | Hand over an empty buffer for a depth or color frame | Done |
+| 0x0D | The sensor's version | Left at 0.0 |
+| 0x0E, 0x0B | Matching color to depth, from the sensor: newer and older form | Left empty, see below |
+| 0x0F | Change how long the camera takes for a frame | Accepted, nothing sent |
+| 0x18 | The table from raw depth to millimeters | Done, from the sensor's calibration |
+| 0x19 | Timing figures the game steers by | The frame period only |
+| 0x1E, 0x21 | About packed depth | Dropped. The frames are handed over unpacked |
+| 0x23, 0x24 | Send the color settings, and read back those in use | Done, with `kinect_color_exposure` |
+
+Source: games. The emulator's log says for each request what the game asked and what it was answered.
+
+### Distance (0x18)
+
+The table has 8192 entries, one for each raw value a sensor could give. Only 1 to 2047 are filled.
+
+- **The formula.** With the sensor's reference distance, baseline and pixel size it gives a distance `z` for the raw value. Two corrections follow: `mm = ((z - Bs) / As - B) / A`. `As` and `Bs` are the sensor's own correction, `A` and `B` come from its calibration. Only distances above 800 and below 4000 mm are kept, cut down to whole millimeters; the rest are 0. Source: Kixenia, for the kernel at 0x8014E330.
+- **The sensor's own correction** is a small file in the sensor's flash, at 0x3E00. xam reads it when the sensor starts (0x817FCA90, by `XamNuiGetDepthCalibration` at 0x816F9990) and gives it to the driver with request 0x28. The console's calibration card step is what writes such a correction.
+- Microsoft's Windows driver makes the table with the same curve and the same limits, but without the two corrections. So that part of the formula rests on Kixenia alone.
+
+### Matching color to depth (0x0D, 0x0E, 0x0B)
+
+A game asks the version first. From 5.1 it asks 0x0E and gets the sensor's own curves; our 1414 says 5.1.4. Below that it asks 0x0B. Source: games (4D5308C9 at 0x82A059F8), measured.
+
+- The frame width those curves use is 1280. Source: measured over 200 frames. Kixenia's notes say 640.
+- The last value a game reads of the 0x0B answer ends at 0x1076. It is on the game's stack, so writing more would crash the game. Source: 4D5308C9 at 0x82A051D8.
+
+This code answers with zeros, which a game takes as "color and depth already match", and moves the color picture itself, by one fixed amount.
+
+### Frame timing (0x19, 0x0F)
+
+Left alone, depth and color drift against each other by about 31 us a frame. Games steer both, so that frames arrive at one moment between two screen refreshes. Source: games (58410B79 at 0x821BCD60), measured.
+
+| Figure in 0x19 | Meaning |
+|---|---|
+| 0 to 3 | Color: normal time for a frame, shortest, longest, step |
+| 5 to 8 | Depth: the same. A step of 0 turns the steering off |
+| 10 | Tolerance: further off is put right at once |
+| 11 | Finer tolerance: past this, drift back a step at a time |
+| 12, 13 | Two delays, added: how long a change takes to show |
+
+What the console puts in them is not known. This code fills in figure 8 alone, with the length of a frame, and doesn't steer.
+
+On Windows the same change is camera command 0x22 with three values: units, stream (0 color, 1 depth), and 1 for the next frames only or 0 to keep. The time is a base plus the units times a step, and the camera gives both when asked (command 0x16, parameter 6). Source: Windows, measured.
+
+**A trap for anyone who adds it.** The game times frames with its own clock when it gets them. If one arrives more than twice the tolerance late, the game takes the camera to be running at the wrong speed and changes it for good.
+
+### Color settings (0x23, 0x24)
+
+One request sets the exposure, the gains, the area where brightness is measured, and a "window" used for the face. Numbers are fixed point, 16 bits before the point and 16 after.
+
+| Offset in 0x23 | Meaning |
+|---|---|
+| +0x1C | Which are set: bit 0 the exposure time, bits 1 to 3 the three gains |
+| +0x30 | Exposure compensation. Dropped here |
+| +0x34 | 1: the camera exposes itself. 0: as the game says |
+| +0x3C to +0x48 | The area where brightness is measured |
+| +0x4C to +0x54 | The three gains |
+| +0x58 | Exposure time in milliseconds |
+
+Source: games, Kixenia.
+
+- 0x24 gives back the exposure and gains the camera really uses.
+- Every color frame carries the number of the settings it was taken with. Most games drop frames with the old number, for up to five frames. Source: games (58410B79 at 0x821CFA08 and 0x821BFCD8).
+- The face window is most likely a zoomed part of the picture. Microsoft's public `NUI_IMAGE_VIEW_AREA` has the same three values. Kixenia reads it as the area where brightness is measured. Whether the console zooms from a sharper picture is not known; this code enlarges a part of the normal one.
+- An exposure can be longer than a frame. At 100 ms the color camera gives 10 pictures a second, and depth stays at 30. Source: measured.
+
+**What the console's driver writes to the color chip** (a Micron MT9M111) each time color starts. Source: Kixenia; the names are from Micron's datasheet and Linux.
+
+| Register | Value | Meaning |
+|---|---|---|
+| 0x021 | 0x8000 | Read mode. After power-on it holds 0x8400, which gives 15 pictures a second and not 30 (measured) |
+| 0x106 | 0x7482 | Operating mode |
+| 0x153 to 0x158 | 2B1E 6247 9E80 C6B8 E1D5 EB10 | The tone curve |
+| 0x226, 0x227 | 0x730C | Brightness is measured from 0.1 to 0.9 of the picture |
+
+The driver also writes two flicker periods, 0x257 and 0x258. This code leaves those out: with them a dim room gave 12 pictures a second (measured).
+
+## Tilt motor and floor
+
+- **Reading it.** The console reads the motor about every 15 ms in the background, and gives games the newest reading and two averages. Source: Kixenia (kernel at 0x80156454 and 0x801578F0), xam.
+- **"Floor forgotten"** is bit 0x10 of the tilt status. It is set whenever the sensor starts, and cleared only when a game remembers a floor with its "reset" argument. Source: 0x816FAA60, 0x816FA5E8, 0x816FA618, and the sensor's start at 0x817FABA8.
+- **Starting the sensor empties the remembered floor** and the gravity kept with it, so a floor from an earlier game is gone. Source: 0x816FA5E8.
+- A game that sees the bit may tilt all the way down to find the floor again (58410B79 at 0x821D10C0).
+- A motor event sets it too, by bit 0x2 of what the motor reports, and wipes the floor. What that event is on a 1414 is not known, so this code leaves it out.
+- **What a game is told, with a floor remembered.** The accelerometer, filtered and gravity readings are not the sensor's own. xam turns them by the rotation that carries the gravity kept with the floor onto the floor's normal, scales them to 819 a g and cuts them down to whole numbers. Filtered and gravity both come from the sensor's filtered reading. The status also carries the gravity kept with the floor, turned the same way. A game works the camera's angle out from these and compares it with the floor it saw, and 58410B79 aims the sensor again when they differ by more than 2 degrees. With no floor the readings go through as they are. Source: 0x816FAA60 and 0x816FA478.
+- **What is sent to the motor.** The angle a game asks for, less an offset that xam works out from the same two directions. The offset is in radians but is subtracted from degrees with no conversion, so it only decides whether cutting the number down drops one degree. Source: 0x816FA0D0.
+- **Bit 0x4 of the motor state** is set for every motor code but stopped and moving. On a 1414 that is probably the motor at its limit (a guess). Source: 0x816FAEB8.
+- **Stopping the motor** also tells the game's own tilt code, with message 0x2B009. Source: 0x816FA520.
+- **Aiming by the game's own code.** Three requests go through xam to the Kinect library in the running game: find the angle (0x2B005, from 0x816FA3B8), 0x2B00A (0x816FA418) and 0x2B00B (0x816FA338). The game's code does the work and reports back.
+- Two places where we differ, knowingly: xam gives not-a-number readings when the cosine of the two directions comes out above 1, which takes the two within about 0.03 degrees of each other, and we hold it at 1; and our bit 0x1 comes from the sensor's own "moving" report, as what xam's flag word means on a 1414 is not known.
+
+### The Kinect Tuner
+
+- The Tuner is a program of the console's. It asks the running game's Kinect code to find the floor and the best angle, and takes the first report (`Guide.NuiTroubleshooter`, same update, at 0x90112AA0).
+- It saves the result in console setting 7/9, `XCONFIG_CONSOLE_NUI` (0x90113020). That is 0x1C bytes: flags (0x2 the angle was found by the Tuner, 0x8 the chat microphone is off), at +4 a distance in mm, at +8 the angle in degrees. Layout: Kixenia.
+- A game reads the setting when it starts. 58410B79 uses the distance if it is 500 or more, and 1800 if not (at 0x821D0F00).
+
+## Is the Kinect there?
+
+- `XamNuiGetDeviceStatus` gives one code each for the camera, the motor and the microphones, and flags. Ready is 0 for each and flags 3. Absent is 0xC000009D for each and flags 0. Source: 0x817FC990, 0x817FC750. "Ready" on its own is flag 2 (0x817F9988).
+- **Notice 0x60019** carries the same flags. xam sends it once at every game's start. Source: 0x816A94E0. During play it sends 0 about three seconds after the Kinect is lost, 1 while it starts, 3 when it is ready. Source: 0x817F96A8 and 0x817FBB68.
+- **The Troubleshooter** opens by itself when a game starts its Kinect code (message 0x2B003) and flag 1 is missing, or flag 4 or 0x40 is set, unless the game says not to with 0x40000000. The game runs on behind it. Source: 0x816F9D7C.
+- **When the Kinect is lost**, every waiting frame buffer comes back with an error, and the state (0x00) is 0 until the Kinect is back, then 4. The game sets everything up again by itself. Source: games. The console's exact error code is not confirmed. This code does none of this during play.
+- **The sensor's serial number** is twelve characters and a zero (0x817F99A0). We give twelve zeros for every sensor, because the real one would let a game tell one person's Kinect from another's.
+- `XamNuiGetFanRate` writes nothing when the fan can't be read (0x816F9BF0). We always answer that way.
+
+## Settings a game reads (0x2C00C)
+
+A game asks the system for a setting by name, and gets text back in a buffer it provides. xam has five of the names, all about faces, and not others: 58410B79 asks for 19, and newer games ask for some no xam ever had.
+
+- **xam empties the buffer before it looks the name up**, whatever it then answers. A name it doesn't have gets the error 0x80151802 on a console that isn't on Xbox Live, with the buffer left empty. Source: 0x8180DB88 and 0x81699FD8.
+- **Why a game needs that.** Some games ignore what the read returns and parse whatever text the buffer holds. 58410B79 reads five face settings in a row into one buffer that it clears once. If the system leaves the buffer as it was, the next setting reads the one before. Source: 58410B79 at 0x821C71F0.
+- This code empties the buffer and gives that error for every name, xam's own five included.
+
+## "Who is this?" (message 0x2C00D)
+
+There are eight saved player slots. The game compares the person with each and sends four verdicts and four scores a slot; xam decides. Source: 0x8180F3B0.
+
+- **The score is a distance.** Lower is more alike, and -1 means none.
+- **The verdicts** are 0 yes, 1 maybe, 2 no, 4 can't tell. The third one leads, and can also be 3.
+- **The third being 3** is a strong fit. 0 is too, unless another verdict is no. 1 is a weak fit, and only if the second is yes and none is no.
+- **The answer** is the only slot that fits, else the only strong fit, else the only fit whose second verdict is yes. If none fits it is 0xFFFFFFFE, "nobody I know". Otherwise it is 0xFFFFFFFD, "can't tell yet".
+- While it can't tell, xam counts a vote for the closest slot. When the game says it is done looking, the slot with the most votes is the answer.
+- **The size differs.** 11775 sends 0x108 bytes. Newer versions send 0x128, with a flag for each slot at the end. Both have to be accepted.
+
+## Signing in by face
+
+- With 0x2C001 a game tells xam that it knows a face saved with a profile. xam signs that profile in and ties it to the slot. Source: 0x8180F7A8.
+- Each new tie is announced, with 0x2C00F to the game and 0x6001D to everyone. When the game's own call made the tie, it hears 0x2C00F at once, before the call returns. Source: 0x816DAD28 and 0x8180F280.
+- **The sign-in box.** A game that finds a face it has not enrolled asks the system to show the sign-in box. When a profile is picked, the system asks the game to enroll that face for the profile (0x2C006), and names the slot of that profile's player. The game answers with 0x2C003: a result, the tracking ID and the slot it used. Source: 0x8180EE18 and 0x8180E9D8.
+- `XamUserNuiUnbind` unties a player (0x816DAE88). `XamUserNuiGetEnrollmentIndex` gives the slot, or 0xFFFFFFFE for none (0x816DADA8).
+- Turning Kinect sign-in off for a profile (`XamUserNuiEnableBiometric`, 0x816DE380) clears profile setting 0x1004004E and deletes the saved face and the profile's identity entry.
+- Ties last until the console is switched off. The session number is new at every start, which is how a game knows to begin again. Source: xam, 373307D9.
+- **Which players a game follows.** `XamNuiPlayerEngagementUpdate` picks up to two people: the engaged one first, then the closest across the floor, with somebody already followed counted 0.3 m nearer. The console's Kinect ID setup runs its wave detector once for each player this counts. Source: 0x8198B1E8.
+
+## The system's Kinect screens
+
+- **"Use a controller"**: `XamShowNuiControllerRequiredUI` (0x816C21C8) waits until no other screen is up (0x816E0F60), then shows its box. The game waits until it is closed.
+- **The Kinect Guide**: `XamShowNuiGuideUI` (0x816C3590) loads a program of the console's (0x816CAC60) and hands it message 0x21030. The game runs on behind it.
+
+### The Guide gesture
+
+A game hands xam every tracked frame (message 0x2B002, 0x816ACC68). xam looks in it for the gesture (0x816AC688, 0x8180A0B0). Its limits are set at 0x81809558.
+
+- The body faces the sensor within 32 degrees, and leans less than 9 to the side (0x818098E0, 0x81809AF0).
+- The left arm points out to the side and 25 to 65 degrees below level, and not forward or back. The elbow is bent less than 35 degrees. The right arm is down, or not seen. For seated tracking the limits are wider.
+- It is held for 3 seconds, with one lost frame forgiven. Then nothing counts for 1.5 seconds.
+- **Held**: notice 0x6001A goes to everyone. If a Kinect screen is up, it is asked to close instead. 58410B79 pauses on this notice, and opens the Guide if it was paused already.
+- **While anyone holds it**: notice 0x6001B, on every frame.
+- While one of the console's programs is up, the answer to 0x2B002 is 0x8301000B.
+- Message 0x2B001 starts every hold over, and holds the gesture back for the time it names (0x816AC460).
+
+## Avatars
+
+The console's xam carries a whole avatar library. A game asks for an avatar and gets the skeleton, the models and the pictures.
+
+- **The manifest** is what a profile saves: about a thousand bytes that name the avatar's items. The body is the record at 0x120 and the head the one at 0x140. The check for the body type reads the first (0x8196CA80).
+- **Coordinate mode.** A game says at start which way its z axis points. For any mode but 1, xam turns the skeleton and the models around: z is negated, and x and y of each rotation. The Avatar Editor asks for 0. Source: 0x81A975E0, 0x81970830.
+- **Vertices** sit on a grid like stacked balls, not a square one. The steps are the model's scale times 2, times sqrt(6) * 2/3 and times sqrt(3), and every other row and layer is shifted. Read as a square grid, faces come out about 15 percent too deep. Source: 0x81970FA0.
+- **Seams.** A list in each model names pairs of vertices that have to move as one. The second takes the first's position and bones. Source: 0x81971CA8.
+- **Height and weight** change the skeleton and not the models: a scale for each bone from tables, by body type, heavier and thinner apart. The heavier tables count for 0.6. Source: 0x819660A0, 0x81975C00, 0x81974E10, tables from 0x81974EE8, 0x815F87FC.
+- **Animations**, the idle movements among them, come from the same pack as the items. xam reads the header and the tables, and hands the packed frames to the game, which plays them. Source: message 0x60000F, 0x81968390, 0x81977310.
+- **Item lists.** `XamAvatarBeginEnumAssets` and `XamAvatarEnumAssets` (messages 0x60000C to 0x60000E) list items in records of 0x2C4 bytes, filtered by kind, by body type and by whether the editor offers them. On the console, items a player downloaded or earned come after the pack's. Source: 0x8197CE48, 0x8197BDA0, 0x8197E300.
+
+## Other small answers
+
+- **`XamPngDecode`** (0x816B11C0, decoder 0x816B0D98) gives four bytes a pixel, in the order alpha, red, green, blue. A picture wider or taller than 2048 fails, and one too big for the buffer gives "out of memory".
+- **`XamWriteGamerTile`** leaves the result as the thread's last error, as other calls do (0x81670E08, 0x816A3128). 58410B79 reads that; without it, it said the gamer profile was unavailable.
+- **`XamUserProfileSync`** is message 0xB0004 to the console's game services.
+- **`XamLrcSetTitlePort`** keeps the port a game gives for remote control, and answers 0 (0x81810508).
+- **xam's function 0x4C1**, which our table names as a fitness call, is not one. It reports about the console's hardware (0x81698BF8).
+
+## What nobody here knows
+
+- What the console puts in the timing figures (0x19).
+- Which motor event makes it forget the floor on a 1414.
+- Whether the face window is sharp on a console.
+- How often a console's own tracking makes a hand jump.
+- What the Kinect Guide's menu holds.
+- How any of this differs on a model 1473, apart from its motor, which xam drives another way.

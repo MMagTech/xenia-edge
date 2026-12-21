@@ -1,0 +1,203 @@
+# Kinect: where it stands, and how to help
+
+This page is for anyone who wants to test, fix or review Kinect support, or Xbox 360 avatars, in this copy of Xenia. How the Xbox 360 itself does these things is in [kinect-console.md](kinect-console.md). How to log, record, replay and compare is in [kinect-testing.md](kinect-testing.md). Setting a Kinect up, or a webcam in place of one, is in the [README](../README.md#kinect-for-xbox-360).
+
+Kinect is off until a game's own config turns it on with `allow_nui_initialization = true`. Avatars need `allow_avatar_initialization = true`. [`game-configs/`](../game-configs/) has these for most of the games below; for others, add them yourself.
+
+The goal is one Kinect that works for every game. We find out what the console does, do the same, and fix nothing for a single game. The work is built on [dcwestra's fork](https://github.com/dcwestra/xenia-edge) of Xenia Edge.
+
+## Where it stands
+
+Updated 2026-12-21. Everything was checked on Linux with one Kinect for Xbox 360 (model 1414). The words in the last column mean:
+
+- **Played**: one person at a TV, with a real Kinect. "Earlier build" means a build made in the days before this code, with some or most of the same changes in it.
+- **Hidden run**: the emulator ran by itself, with nobody in front of the Kinect or with no Kinect.
+- **Replay**: a recording of one real person was played to the game in place of a Kinect. [What that can and cannot show](#what-a-replay-shows) is below.
+- **Not checked**: written from what the console does, not seen working.
+
+| Part | State | Checked |
+|---|---|---|
+| Tilt motor and floor | A game gets the tilt readings turned to the floor it remembered, and starts with no floor, as on the console. One event of the motor is not copied, see [kinect-console.md](kinect-console.md#tilt-motor-and-floor) | Played: Fruit Ninja Kinect (58410B79) aimed the sensor five times in the first 36 seconds, then left it alone |
+| Distances | From the connected sensor's own calibration. If that can't be read, a general formula | Played. Replay: against the general formula, the right hand is seen a little less (88.7 against 91.3 percent of the time in Fruit Ninja Kinect), and the player is found 2 to 3 seconds sooner |
+| Color | The color camera exposes as the game asks, and the game reads back what the camera really used. `kinect_color_exposure` does this and is on by default | Played: the replay clips in Kinect Sports (4D5308C9) had normal colors and were well exposed |
+| Matching color to distance | The color picture is shifted and scaled by one fixed amount, measured on one sensor for people about 2 m away. The sensor's own calibration for this is not used | Played, as part of every game |
+| Frame timing | **Not done.** A game's request to speed up or slow down the camera is accepted, and nothing is sent to the sensor | See [kinect-console.md](kinect-console.md#frame-timing-0x19-0x0f) |
+| "Who is this?" and signing in | Each player can be signed in as their own profile, beside the others. In the sign-in box, each profile is a button the hand can hold | Played: one person was let into Fruit Ninja Kinect, with the boxes answered by a test setting, and into Kinect Joy Ride (4D53093B) on an earlier build. Replay: two profiles each kept their own player slot (earlier build). **Not checked: a hand over the profile buttons, and two real people** |
+| The console's Kinect ID setup | The calls it makes are answered | Played once, earlier build: it saved a face with a profile, then its last screen, a wave, timed out. The cause found has been fixed. **Not checked since** |
+| Kinect Tuner | When a game opens the Troubleshooter, a box offers to find the floor and the best angle. The game's own Kinect code does the measuring, and the result is kept for later games (`kinect_tuner_step`, on) | Hidden run with a real Kinect, earlier build: the angle was found and saved. **No game was seen opening it, and no person has used the box** |
+| "Controller needed" and "Kinect isn't connected" boxes | Stand-ins for two of the console's screens | The first was asked for by Dance Central 3 (373307D9) on a replay, before the box existed. The second is **not checked** |
+| Kinect Guide | A small box with "Back to game" where a game opens the Guide. The arm gesture for it is written, and off by default (`kinect_guide_gesture`), see [Left out on purpose](#left-out-on-purpose) | The gesture's rules were tried on about 13 hours of recorded body tracking and fired only on two real holds. **Not checked with a live Kinect** |
+| Closing | On a normal close, both cameras and the projector stop, the color camera's settings go back, and the light goes off | Hidden runs with a real Kinect: both cameras read back off, 0.25 to 0.30 seconds after TERM. A person saw the light off on an earlier build. See [For front ends](#for-front-ends) |
+| Unplugging during play | **Not handled** | See [Left out on purpose](#left-out-on-purpose) |
+| Serial number | Every sensor gives a game the same made-up number, twelve zeros, so a game can't tell one person's Kinect from another's | Read back in the code only |
+| Voice | Built by dcwestra. The Kinect's own microphones, or the PC's | Played, earlier build: spoken commands worked in Dance Central 3's menus |
+| Avatars in games | Built from the console's avatar pack: the vertices, seams, height and weight as on the console, and the console's own idle movements | Played: the player's avatar in Kinect Sports looked right |
+| 360 Avatar Editor (584D07D1) | Starts, lists the pack's items, shows and moves the avatar, saves outfits and the avatar | Played with a controller: two outfits saved, one loaded, one deleted. "Save and Exit": hidden run on this code, played on an earlier build. The men's items: hidden run only |
+| Avatars saved by older builds | Older builds stored an avatar's head and body in each other's place. This is put right the first time the avatar is read, and saved back | Hidden run |
+| PNG pictures (`XamPngDecode`) | Decoded as the console does, except interlaced ones and the form that fills a texture header | Hidden run: the Avatar Editor's 108 calls |
+
+"This code" is these changes as they were on 2026-12-21. They were put in a clean order afterwards. Since then only comments, the order of includes, one box's text, one setting's description and two log lines have changed, and test settings that are off unless you name them were added.
+
+**If you used an older build:** a value saved in your config file beats a new default. If yours says `kinect_color_exposure = false`, change it to `true`.
+
+### Games
+
+| Game | How it was run |
+|---|---|
+| Fruit Ninja Kinect (58410B79) | Played on this code: the menu and a round, sound included |
+| Kinect Sports (4D5308C9) | Played on this code: bowling |
+| Kinect Joy Ride (4D53093B) | Played on an earlier build: a couple of rounds. Replay on this code |
+| Dance Central 3 (373307D9), Just Dance 2019 (555308D9), The Gunstringer (4D5309DF) | Played on an earlier build. Replay on this code |
+| Fantasia: Music Evolved (42560824) | Played on an earlier build. Replay on this code |
+| Dance Central, the first | Played on an earlier build: past its menus and into a song. Replay on this code |
+| Kinect Adventures! (4D5308ED) | Played on an earlier build. Replay on this code |
+| Dance Central 2 (373307D2) | Replay on this code |
+
+The songs in Dance Central 2 and 3 need a [title keys file](../README.md#title-keys-file) that you supply; without it they stop at a loading screen. The replays on this code ran to their end with no crash. dcwestra's [README](../README.md#kinect-for-xbox-360) lists the games he tested.
+
+### What a replay shows
+
+The recording is of one person in one room. It is not in this repository: **a recording contains pictures of the person and the room**, so one of your own is yours to share or not.
+
+A replay gives every build the same input. It can show which players the game's tracker finds and when, how often the hands are seen, which angles the game asks for, and what it does at sign-in. It can't show how a game feels, whether the hand cursor lands where the hand is, or what a game does once the motor has really moved. So a replay can say "nothing worse than before", and never "better to play".
+
+## Left out on purpose
+
+Things the console does that this code doesn't, looked at and left. Anyone is welcome to take one on.
+
+| What | What a player has today | Why it was left out | What it needs |
+|---|---|---|---|
+| Fitness: body profile, calories, history (`XamFitness*`) | Dance Central 2 (373307D2), Dance Central 3 and Just Dance 2019 are told fitness isn't available, and count calories for a made-up person of 75 kg, 175 cm and 28 years | Saying "available" without the rest gives a game an empty profile with a weight of 0, which makes the numbers worse | The console's body profile screen (message 0x2103A, opened by xam export 0x4B9), the format of the profile's `FFFE07D1.fit` file, and all the calls together (app 0xFB, messages 0xB0079 to 0xB0089). Also what decides that a title may use fitness (xam 17559 at 0x8193A2D8) |
+| Unplugging the Kinect during play | A game started without a Kinect gets a box saying so. If the Kinect is lost during play, the game isn't told, and you have to restart it | A change exists but was never checked against xam, and is too large to bring in unchecked | Checking it against what xam does, and a way to act out a loss without pulling the cable |
+| Two answers in the face sign-in calls: the code for an entry that isn't there (messages 0x2A004 to 0x2A009), and xam's own five face settings | Face sign-in as it works now | Both change what a game's face code is told. A change there can only be proven with a real face in front of the sensor | One change at a time, tried with a person before and after. The five settings are in a table in xam 17559 at 0x8160DB9C |
+| Gamer Picture and Avatar Store in the Avatar Editor | "This feature isn't currently available", as on a 360 that is not on Xbox Live | The service behind them is gone, so there is nothing to connect to | Not wanted |
+| The Kinect Guide's own menu | A small box with "Back to game" | The Guide is a program of the console's, which this emulator doesn't have, and its menu was not read | Reading that menu, and a way for any front end to put its own choices there |
+| Avatar awards and props earned in games | The Avatar Editor's Awards and Props pages show their introduction and go back, as on a console with none earned | Not looked into yet | Finding games that give them, where the console keeps such an item, listing stored items in `XamAvatarEnumAssets`, and one award forced in a test |
+| The Kinect Guide gesture, on by default | Holding the left arm out and down for 3 seconds does nothing, unless you set `kinect_guide_gesture = true` | With it on, replays of The Gunstringer and Kinect Sports lost more tracking frames from the moment a hold began. The cause was not found: the notices sent are the console's own | Finding what reacts to notice 0x6001B arriving every frame. Not read so far: the handler The Gunstringer's loop at 0x822BE2E0 passes its notices to |
+| `XamNuiSkeletonScoreUpdate` | Nothing seen. Only the Avatar Editor is known to call it, many times a second | It returns without doing anything here, and no fault was seen from that | On the console it picks up to two of the six tracked people and keeps each in their place (xam 17559 at 0x816F9980). `XamNuiPlayerEngagementUpdate` in `xam/xam_nui.cc` already makes a similar choice |
+| The calibration card step | A correction already stored in the sensor is used. A new one can't be measured here | It is its own piece of work. The console's own step is being looked at | Reading how the console measures it, and a real sensor that is known to be off |
+
+## Known problems
+
+Small, and open. None stops a game.
+
+- **Hands in front of the chest are picked up less** in Fruit Ninja Kinect than hands out to the sides: tracked 7 to 85 percent of the time against 81 to 97, over five played runs on four builds. A hand close to the body is hard for the depth camera, and no console was there to compare.
+- **Avatar Editor: one earring has no picture in its list.** The right beaded earring shows on the avatar, but not on its tile.
+- **Avatar Editor: the ready-made avatars can look oddly dressed.** Every item has the same chance of being picked. The console favors some over others.
+- **Avatar Editor: light skin on the feet of a dark-skinned avatar** in open shoes. Likely cause, not proven: the skin color reaches the body and not a shoe that draws its own bare foot.
+- **Avatar Editor: dark faces are hard to read.** The screen was dimmed when this was seen, so it may not be the emulator.
+- **More tracking frames lost in two replays.** In one replay each, Kinect Adventures! and Fantasia: Music Evolved lost about 8 percent of the tracked frames, against 2.5 percent or less on a build of the day before. Seen once, not repeated and not looked into yet.
+- **A game that aims the sensor again loses the player and finds them with a new tracking ID.** The game's own Kinect code starts tracking afresh while the motor moves, so the console most likely does this too.
+- **Another program using the graphics chip makes tracking drop frames**, because the game's tracker runs on that chip.
+
+## Reporting a problem
+
+**Kinect and avatar faults only.** That is all this copy looks after.
+
+Before you report anything, ask one question: **does it also happen on the [upstream build](https://github.com/has207/xenia-edge), without our changes?**
+
+| What you see | Where it goes |
+|---|---|
+| A Kinect or avatar fault | Here |
+| Something else, and the upstream build doesn't have it | Here. Our changes may have caused it |
+| Something else, and the upstream build has it too | To [Xenia Edge](https://github.com/has207/xenia-edge/issues), described as you saw it on their build |
+
+Please don't send the makers of Xenia, Xenia Canary or Xenia Edge a fault you have only seen on this copy.
+
+Use the [issue form](../../../issues/new/choose). [kinect-testing.md](kinect-testing.md) says what to log and how. In short: say the game and its title ID, the Kinect's model number (on its base), the graphics card and the build, and add the log.
+
+**Look before you share.** Recordings, and the `kinect_*.raw` files that `log_kinect` saves, are pictures of your room. Don't put them in a public place. Logs can hold your profile name, its ID and folder names.
+
+## What would help most
+
+- **A different Kinect.** Everything here was checked on one model 1414. The slim 1473 is not supported yet, and its motor probably needs new code.
+- **A second player**, each signing in as themselves.
+- **Other games**, above all those from 2013 and later.
+- **Other graphics cards.**
+- **Someone with a working Xbox 360** who can compare the same game on both.
+- **Windows.** The live Kinect is Linux only. What stands in for the console is shared code; what talks to the sensor over USB (`kinect_camera.cc`, `kinect_microphones.cc`) needs a Windows version.
+
+[kinect-testing.md](kinect-testing.md) also says how to test with no Kinect, or without standing in front of one.
+
+## For front ends
+
+For a launcher, a front end or a service that starts this emulator on a machine with a Kinect.
+
+**1. End a game with TERM, or by closing its window. Never KILL. Give it 2 seconds.**
+
+- Closing the window, and TERM, INT and HUP while a sensor is open, stop both cameras and the projector, put back the color camera's settings and switch the light off. Then the process ends as it would have. If the sensor doesn't answer, the process ends 2 seconds after the signal anyway. Without a Kinect, nothing changes. If the program around the emulator has set its own handler for one of these signals, that one is left alone.
+- One color camera setting is not put back: the chip's read mode, register 0x021, which is written at every color start and stays until the sensor loses power. A sensor fresh from power-on otherwise gives 15 color pictures a second in place of 30.
+- Measured with a real sensor: TERM ended the emulator in 0.25 to 0.30 seconds with both cameras off. On an earlier build, INT, HUP and closing the window did the same, in 0.23 to 0.74 seconds.
+- KILL, a crash and any other signal can't be caught. The sensor then goes on streaming, with its projector and light on and its color settings as the game left them, until a program opens it and stops it. The cameras can only be stopped through the camera's own USB interface (045E:02AE), and nothing in this repository does that on its own. The light is point 2.
+
+**2. A Kinect that nobody has opened since power-on blinks green by itself.** The sensor does that before any emulator runs. To have it dark, send it "off" once, at start-up or when it is plugged in: a USB control transfer to the motor, device 045E:02B0, request type 0x40, request 0x06, value 0, index 0, no data. The values are 0 off, 1 green, 2 red, 3 yellow, 4 blinking green, 6 blinking red and yellow. The emulator sends the same (`KinectMotor::SetLed` in `kinect_camera.cc`): green while a game uses the cameras, off when it stops.
+
+**3. The user needs access to three USB devices:** the motor and light (045E:02B0), the microphones (045E:02AD) and the camera (045E:02AE). [`tools/kinect/51-kinect.rules`](../tools/kinect/51-kinect.rules) gives them to the user signed in at the machine, and says how to install it. Plug the Kinect in again afterwards. If the emulator runs as another user, that user needs a rule of its own. A system that runs games as root, such as Batocera, needs none.
+
+**4. The Kinect can be calibrated without a box.** With `kinect_tuner_step_at_start = true`, the first Kinect game of a run that finds the floor also runs the Tuner step once, and the log says how it went ("Kinect Tuner"). Off by default.
+
+## Changing something
+
+- Start from what the console does. Write in a comment where you learned it: the function's address, the document, or the measurement. If it's a guess, say so.
+- One fix, one commit, and nothing for a single game. In code and commit messages a game goes by its title ID.
+- Nothing from Microsoft's Xbox development kit, or derived from it. No copied console or game code.
+- Used someone's work? Say so in a comment beside the code, with their name, the project, and the file or commit. Say whether you took a fact, followed their code, or copied it, and check that its license allows that. Add it to the credits below.
+- No game files, Kinect recordings or pictures in the repository.
+- Measure before and after, and put the numbers in the commit message.
+- Build as [building.md](building.md) says. The project's own guides come first: [AGENTS.md](../AGENTS.md), [CONTRIBUTING.md](../.github/CONTRIBUTING.md) and the [style guide](style_guide.md).
+
+### Where things are
+
+| File, under `src/xenia/kernel/` | Its job |
+|---|---|
+| `xboxkrnl/xboxkrnl_usbcam.cc` | The camera requests games send the kernel, and the log of them |
+| `nui/pscam_device.*` | The camera as the console's driver has it: frame buffers, streams, color settings |
+| `nui/kinect_camera.*` | The real Kinect over USB: cameras, calibration, color chip, motor and light. Also makes and plays recordings |
+| `nui/kinect_microphones.*`, `nui/nui_microphones.*` | The Kinect's microphones, and the PC's |
+| `nui/nui_hud.*` | The hand cursor, the Guide gesture, the log of tracked bodies |
+| `nui/nui_identity.*` | Who is in which player slot |
+| `nui/nui_data_store.*` | The saved faces and other data games keep about players |
+| `nui/webcam_kinect.*`, `nui/pose_estimator.*`, `nui/body_renderer.*` | A webcam standing in for a Kinect |
+| `nui/kinect_view.*` | The Kinect view (F9) |
+| `xam/xam_nui.cc` | The system's Kinect functions: tilt, floor, device status, the Tuner step |
+| `xam/apps/xam_app.cc` | Numbered messages from games, "who is this?" among them |
+| `xam/xam_ui.cc`, `xam/ui/signin_ui.*` | The system's Kinect boxes, and the sign-in |
+| `xam/xam_avatar.cc`, `xam/avatar_assets.*` | Avatars: the calls, and reading the avatar pack |
+| `xam/xam_image.cc` | `XamPngDecode` |
+| `xconfig.*` | The console's settings. The Tuner's result goes to `xconfig/console_nui.bin` in the storage folder |
+| `testing/kinect_depth_test.cc` | Tests of the depth table |
+
+## Credits and sources
+
+Each is also named in the code, beside what came from it.
+
+| Who | What we used | License |
+|---|---|---|
+| [Xenia](https://github.com/xenia-project/xenia), [Xenia Canary](https://github.com/xenia-canary/xenia-canary) and [Xenia Edge](https://github.com/has207/xenia-edge) | The emulator | BSD, see [LICENSE](../LICENSE) |
+| [dcwestra's fork](https://github.com/dcwestra/xenia-edge) | The Kinect, webcam, microphone and avatar support everything here is built on | BSD, the same |
+| [Kixenia](https://github.com/davicarlos/kixenia) by Davi Carlos, code | See the list below | BSD, the same |
+| [Kixenia's notes](https://github.com/davicarlos/kixenia/tree/main/docs/kixenia), © 2026 Davi Carlos | What the console's camera driver, xam and avatar library do. Read at commit 20743b2bf, then shortened, translated from Portuguese and partly checked again for these pages and our comments | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [libfreenect](https://github.com/OpenKinect/libfreenect) by the OpenKinect project | Facts about the sensor's USB commands, registers and depth curve. No code | Apache 2.0 or GPL 2 |
+| Linux, `drivers/media/i2c/mt9m111.c` | The names of the color chip's registers. No code | GPL 2 |
+| Micron's datasheet for the MT9M111 (SOC1310) | What the color chip's registers do. Facts only | Micron's |
+| Microsoft's public Kinect for Windows SDK 1.8 | What its camera driver sends the sensor, and that its depth table has the same shape. No code, and no file of it is here | Microsoft's |
+| [stb_image](https://github.com/nothings/stb) by Sean Barrett | Decodes the pictures for `XamPngDecode`. It was already part of Xenia | MIT or public domain |
+| [MediaPipe](https://github.com/google-ai-edge/mediapipe) by Google | The pose models for the webcam (dcwestra's work). Downloaded by a script, not in the repository | Apache 2.0 |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) by Microsoft | Runs those models (dcwestra's work) | MIT |
+
+**What came from Kixenia's code:**
+
+- **Ported**, so close to the original: reading the avatar pack's animations.
+- **Followed closely, written again**: an avatar's height and weight, with its tables of numbers; joining an avatar's seams; choosing the players a game follows; the depth table; averaging the motor's readings.
+- **Methods and facts**: reading the motor in the background, the command that stops it, forgetting the floor, turning the tilt readings to the floor, calling the game's tilt code on the asking thread, reading the sensor's calibration, the grid an avatar's vertices sit on, turning avatars for the other handedness, the Tuner's saved setting, the layout of the color settings, and the color chip's start values and tone curve.
+- dcwestra's microphone code follows Kixenia's too, as the README says.
+
+**The check.** On 2026-12-21 every line added since dcwestra's fork was compared with every source file of Kixenia at commit 20743b2bf, ignoring spaces, very short lines, and lines the fork already had. Of 3,318 different lines, 112 are the same in Kixenia. Over a third are the names and layouts of the console's own functions and data. Most of the others are short everyday lines. The largest group with a shared shape is the code that chooses the players, about 20 lines. A check like this can't see code that was followed but written differently, which is why the list above matters more than the number.
+
+Something missing or wrong in this list? Please say so, and it will be put right.
+
+## Made with AI
+
+Like dcwestra's, the changes here were written by an AI coding assistant, Anthropic's Claude, directed and tested by the owner, [MMagTech](https://github.com/MMagTech). Every commit says so in its last lines. No Xenia developer has reviewed them. Expect mistakes, and please point them out.
+
+For a pull request to Xenia Edge, [AGENTS.md](../AGENTS.md) asks for a single commit without the AI as co-author, and a description you wrote yourself.
