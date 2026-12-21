@@ -1897,6 +1897,38 @@ dword_result_t XamIsOptionalMediaUpdateInstalled_entry(lpstring_t module_name,
 }
 DECLARE_XAM_EXPORT1(XamIsOptionalMediaUpdateInstalled, kNone, kImplemented);
 
+// Ordinal 0x4C1. Its name here is a fitness call's, but in xam 17559 the
+// fitness calls sit together at 0x8168F0E0 to 0x8168FD00 and go to the
+// fitness service, while 0x4C1 (0x81698BF8) fills a block that starts with
+// its own size: a null block gets E_INVALIDARG, a size other than 0x10
+// E_UNEXPECTED. Then it gives 1, whether bit 0x1000 of XboxHardwareInfo's
+// flags is set, and -1 (0x81698B78). With that bit set it asks the system
+// controller instead, and gives 0 in the last word, or -1 in the second and
+// E_FAIL when that fails. This emulator's XboxHardwareInfo flags are 0x20, so
+// the bit is clear. The Avatar Editor calls it all through a run.
+struct X_XAM_ORDINAL_4C1_INFO {
+  xe::be<uint32_t> size;
+  xe::be<uint32_t> state;
+  xe::be<uint32_t> hardware_bit;
+  xe::be<uint32_t> value;
+};
+static_assert_size(X_XAM_ORDINAL_4C1_INFO, 0x10);
+
+dword_result_t XamFitnessClearBodyProfileRecords_entry(
+    pointer_t<X_XAM_ORDINAL_4C1_INFO> info_ptr) {
+  if (!info_ptr) {
+    return X_E_INVALIDARG;
+  }
+  if (info_ptr->size != sizeof(X_XAM_ORDINAL_4C1_INFO)) {
+    return X_E_UNEXPECTED;
+  }
+  info_ptr->state = 1;
+  info_ptr->hardware_bit = 0;
+  info_ptr->value = 0xFFFFFFFF;
+  return X_E_SUCCESS;
+}
+DECLARE_XAM_EXPORT1(XamFitnessClearBodyProfileRecords, kNone, kImplemented);
+
 }  // namespace xam
 }  // namespace kernel
 }  // namespace xe
