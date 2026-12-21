@@ -14,6 +14,7 @@
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/usb_microphone.h"
 #include "xenia/kernel/util/shim_utils.h"
+#include "xenia/kernel/xam/test_input_script.h"
 #include "xenia/kernel/xam/xam_private.h"
 #include "xenia/kernel/xam/xam_state.h"
 #include "xenia/ui/virtual_key.h"
@@ -91,6 +92,11 @@ dword_result_t XamInputGetCapabilitiesEx_entry(
                    X_INPUT_FLAG::X_INPUT_FLAG_KEYBOARD;
   }
 
+  if (TestInputScript::For(user_index, flags)) {
+    TestInputScript::GetCapabilities(caps);
+    return X_ERROR_SUCCESS;
+  }
+
   auto input_system = kernel_state()->emulator()->input_system();
   auto lock = input_system->lock();
   return input_system->GetCapabilities(actual_user_index, actual_flags, caps);
@@ -132,6 +138,11 @@ dword_result_t XamInputGetState_entry(dword_t user_index, dword_t flags,
       (flags & X_INPUT_FLAG::X_INPUT_FLAG_ANY_USER)) {
     // Always pin user to 0.
     actual_user_index = 0;
+  }
+
+  if (auto* script = TestInputScript::For(user_index, flags)) {
+    script->GetState(state);
+    return X_ERROR_SUCCESS;
   }
 
   X_RESULT result;
@@ -199,6 +210,14 @@ dword_result_t XamInputGetKeystrokeEx_entry(
   }
 
   keystroke.Zero();
+
+  if (auto* script = TestInputScript::For(*user_index_ptr, flags)) {
+    if (!script->GetKeystroke(keystroke)) {
+      return X_ERROR_EMPTY;
+    }
+    *user_index_ptr = 0;
+    return X_ERROR_SUCCESS;
+  }
 
   bool ui_active = kernel_state()->xam_state()->IsUIActive();
   // The dashboard's own reads also carry the host mouse to it.
