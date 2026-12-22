@@ -168,7 +168,10 @@ A game asks the system for a setting by name, and gets text back in a buffer it 
 
 - **xam empties the buffer before it looks the name up**, whatever it then answers. A name it doesn't have gets the error 0x80151802 on a console that isn't on Xbox Live, with the buffer left empty. Source: 0x8180DB88 and 0x81699FD8.
 - **Why a game needs that.** Some games ignore what the read returns and parse whatever text the buffer holds. 58410B79 reads five face settings in a row into one buffer that it clears once. If the system leaves the buffer as it was, the next setting reads the one before. Source: 58410B79 at 0x821C71F0.
-- This code empties the buffer and gives that error for every name, xam's own five included.
+- **xam's own five** are answered on a console that isn't on Live too. `NuiV1FaceLoRes` and `NuiV1UpFaceLoRes` are `0.0343,0.0397,0.042,0.039,0.037,0.001`. `NuiV1FaceHiRes` and `NuiV1UpFaceHiRes` are `0.038,0.0397,0.042,0.039,0.038,0.001`. `NuiIdCfgVer` is `2`. Source: the table at 0x8160DB9C.
+- **What the numbers are.** Distances between two face prints, lower meaning more alike. The first three are the limits for "surely", "clearly" and "maybe" an enrolled player. The fourth is the limit up to which a player is taken for the owner of a face saved with a profile. Games have the same numbers built in, but for the fourth: 0.037 and 0.038 where the system says 0.039. Source: 58410B79 at 0x821C7658, used at 0x821CE8E8.
+- A text that doesn't fit the buffer with its end gives 0x8007007A. The size word the game passed is left as it was, whatever the answer.
+- This code does the same: the buffer is emptied first, the five get their text, and every other name gets the error.
 
 ## "Who is this?" (message 0x2C00D)
 
@@ -188,7 +191,11 @@ There are eight saved player slots. The game compares the person with each and s
 - **The sign-in box.** A game that finds a face it has not enrolled asks the system to show the sign-in box. When a profile is picked, the system asks the game to enroll that face for the profile (0x2C006), and names the slot of that profile's player. The game answers with 0x2C003: a result, the tracking ID and the slot it used. Source: 0x8180EE18 and 0x8180E9D8.
 - `XamUserNuiUnbind` unties a player (0x816DAE88). `XamUserNuiGetEnrollmentIndex` gives the slot, or 0xFFFFFFFE for none (0x816DADA8).
 - Turning Kinect sign-in off for a profile (`XamUserNuiEnableBiometric`, 0x816DE380) clears profile setting 0x1004004E and deletes the saved face and the profile's identity entry.
-- Ties last until the console is switched off. The session number is new at every start, which is how a game knows to begin again. Source: xam, 373307D9.
+- **Ties are kept in memory only.** Nobody holds a slot when the console starts, a user who signs out lets go of theirs, and ties stay from one game to the next. Source: the user records at 0x81AA3D90, 0x816DFFA0 and 0x816DCAB0.
+- **A game that registers its handler is told at once** to read the ties (0x2C00F), since some may be from before it started. With a later change the handler gets the user number too, and 0x6001D goes out only once the handler has returned. Source: 0x8180FA80, 0x816E2E30.
+- **The session number** (`XamNuiIdentityGetSessionId`) is eight random bytes, made the first time it is asked for and kept until the console is switched off. A game saves what it learned of the players in view under that number, so the next game goes on with it. Under another number it drops that and loads the faces saved with the profiles. Source: 0x8180DAC8, and 373307D9.
+- **A game looks at a profile's saved face only while that profile holds no slot.** A tie kept from an earlier start would keep the saved face from ever being compared, and the sign-in box would come every time. Source: 58410B79 at 0x821CE550 and 373307D9 at 0x8282A1D0; the same in four more programs.
+- This code does the same, with the emulator's run in place of the console's time switched on. A slot is kept with the profile here, not the user number: it is let go of when its profile is no longer signed in at that number.
 - **Which players a game follows.** `XamNuiPlayerEngagementUpdate` picks up to two people: the engaged one first, then the closest across the floor, with somebody already followed counted 0.3 m nearer. The console's Kinect ID setup runs its wave detector once for each player this counts. Source: 0x8198B1E8.
 
 ## The system's Kinect screens

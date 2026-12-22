@@ -47,6 +47,8 @@ A line starts with its level (`!` error, `w` warning, `i` information), then the
 | `XamApp: NUI identity match for N ...: ... answered N` | The title asked whose face it sees. The answer is a slot from 0 to 7, `FFFFFFFE` for nobody known, `FFFFFFFD` for can't tell yet |
 | `NUI identity: asking the title to enroll tracking ID N ...`, then `enrollment of tracking ID N finished: 00000000` | A player's face being learned. All zeros is success |
 | `NUI identity: slot N is now N` | That player is signed in. **The long number is the profile's ID** |
+| `NUI identity: the title recognized N, user N, in slot N` | The title knew a face saved with a profile, so nobody was asked who they are |
+| `NUI identity: N is no longer user N, slot N is free again` | That profile signed out, or was put at another place |
 | `undefined extern call to N NAME` | The title called a system function the emulator doesn't have |
 | `Unimplemented XAM message app=N, msg=N` | The same, for a message to the system |
 | `==== CRASH DUMP ====` | The title crashed |
