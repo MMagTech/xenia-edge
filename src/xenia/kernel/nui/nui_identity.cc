@@ -17,8 +17,8 @@
 #include "xenia/base/logging.h"
 #include "xenia/base/memory.h"
 #include "xenia/cpu/processor.h"
+#include "xenia/emulator.h"
 #include "xenia/kernel/kernel_state.h"
-#include "xenia/kernel/nui/nui_data_store.h"
 #include "xenia/kernel/xam/profile_manager.h"
 #include "xenia/kernel/xam/xam_state.h"
 #include "xenia/kernel/xthread.h"
@@ -30,10 +30,34 @@ namespace nui {
 namespace {
 constexpr uint32_t kMessageEnroll = 0x0002C006;
 constexpr uint32_t kMessageBindingsChanged = 0x0002C00F;
+
+// The profile each slot is tied to, or 0, and the user number it was signed in
+// at when the tie was made. Kept for as long as the emulator runs, as the
+// console keeps them until it's switched off: the kernel state, and the
+// NuiIdentity with it, is made anew for every title that is started. Guarded
+// by the mutex of the one NuiIdentity there is.
+struct SlotTies {
+  uint64_t xuids[NuiIdentity::kSlotCount] = {};
+  uint32_t user_indices[NuiIdentity::kSlotCount] = {};
+};
+SlotTies slot_ties;
 }  // namespace
 
 NuiIdentity::NuiIdentity(KernelState* kernel_state)
-    : kernel_state_(kernel_state) {}
+    : kernel_state_(kernel_state) {
+  // Once, and through the emulator: it outlives the kernel state, and tells
+  // of the profiles each new one signed in as it started.
+  static std::once_flag listening;
+  if (Emulator* emulator = kernel_state->emulator()) {
+    std::call_once(listening, [emulator]() {
+      emulator->on_signin_changed.AddListener([emulator]() {
+        if (KernelState* current = emulator->kernel_state()) {
+          current->nui_identity()->OnSignInChanged();
+        }
+      });
+    });
+  }
+}
 
 NuiIdentity::~NuiIdentity() = default;
 
@@ -296,15 +320,14 @@ void NuiIdentity::BindSlot(uint32_t slot, uint32_t user_index) {
   if (!profile || slot >= kSlotCount) {
     return;
   }
-  LoadBindings();
-  for (uint64_t& xuid : slot_xuids_) {
+  for (uint64_t& xuid : slot_ties.xuids) {
     if (xuid == profile->xuid()) {
       xuid = 0;
     }
   }
-  slot_xuids_[slot] = profile->xuid();
+  slot_ties.xuids[slot] = profile->xuid();
+  slot_ties.user_indices[slot] = user_index;
   XELOGI("NUI identity: slot {} is now {:016X}", slot, profile->xuid());
-  SaveBindings();
 }
 
 bool NuiIdentity::GetUserIndex(uint32_t slot, uint32_t& user_index_out) {
@@ -313,14 +336,13 @@ bool NuiIdentity::GetUserIndex(uint32_t slot, uint32_t& user_index_out) {
 }
 
 bool NuiIdentity::FindUserIndex(uint32_t slot, uint32_t& user_index_out) {
-  LoadBindings();
-  if (slot >= kSlotCount || !slot_xuids_[slot]) {
+  if (slot >= kSlotCount || !slot_ties.xuids[slot]) {
     return false;
   }
   const uint8_t user_index =
       kernel_state_->xam_state()
           ->profile_manager()
-          ->GetUserIndexAssignedToProfile(slot_xuids_[slot]);
+          ->GetUserIndexAssignedToProfile(slot_ties.xuids[slot]);
   if (user_index >= XUserMaxUserCount) {
     return false;
   }
@@ -340,54 +362,59 @@ bool NuiIdentity::UnbindUser(uint32_t user_index) {
     if (!FindSlot(user_index, slot)) {
       return false;
     }
-    slot_xuids_[slot] = 0;
+    slot_ties.xuids[slot] = 0;
     XELOGI("NUI identity: slot {} is free again", slot);
-    SaveBindings();
   }
   AnnounceBindings(user_index, true);
   return true;
 }
 
+void NuiIdentity::OnSignInChanged() {
+  // xam 17559 keeps a slot with the user number, and lets go of it when
+  // nobody is signed in at that number any more (0x816DFFA0, 0x816DCAB0),
+  // telling titles as for any other change. Here a slot is kept with the
+  // profile, and let go of when that profile is no longer signed in at the
+  // number: one put at another number, or replaced at its own, starts again
+  // as after a sign-out.
+  uint32_t freed[kSlotCount];
+  uint32_t freed_count = 0;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (uint32_t slot = 0; slot < kSlotCount; ++slot) {
+      if (!slot_ties.xuids[slot]) {
+        continue;
+      }
+      const uint32_t user_index =
+          kernel_state_->xam_state()
+              ->profile_manager()
+              ->GetUserIndexAssignedToProfile(slot_ties.xuids[slot]);
+      if (user_index == slot_ties.user_indices[slot]) {
+        continue;
+      }
+      XELOGI(
+          "NUI identity: {:016X} is no longer user {}, slot {} is free again",
+          slot_ties.xuids[slot], slot_ties.user_indices[slot], slot);
+      slot_ties.xuids[slot] = 0;
+      freed[freed_count++] = slot_ties.user_indices[slot];
+    }
+  }
+  for (uint32_t i = 0; i < freed_count; ++i) {
+    AnnounceBindings(freed[i]);
+  }
+}
+
 bool NuiIdentity::FindSlot(uint32_t user_index, uint32_t& slot_out) {
-  LoadBindings();
   const auto* profile = kernel_state_->xam_state()->GetUserProfile(user_index);
   if (!profile) {
     return false;
   }
   for (uint32_t slot = 0; slot < kSlotCount; ++slot) {
-    if (slot_xuids_[slot] == profile->xuid()) {
+    if (slot_ties.xuids[slot] == profile->xuid()) {
       slot_out = slot;
       return true;
     }
   }
   return false;
-}
-
-void NuiIdentity::LoadBindings() {
-  if (bindings_loaded_) {
-    return;
-  }
-  bindings_loaded_ = true;
-  uint64_t version;
-  std::vector<uint8_t> data;
-  if (!kernel_state_->nui_data_store()->Read(
-          NuiDataStore::Kind::kSystem, "enrollment_profiles", version, data) ||
-      data.size() < sizeof(slot_xuids_)) {
-    return;
-  }
-  for (uint32_t slot = 0; slot < kSlotCount; ++slot) {
-    slot_xuids_[slot] = xe::load_and_swap<uint64_t>(data.data() + slot * 8);
-  }
-}
-
-void NuiIdentity::SaveBindings() {
-  uint8_t data[sizeof(slot_xuids_)];
-  for (uint32_t slot = 0; slot < kSlotCount; ++slot) {
-    xe::store_and_swap<uint64_t>(data + slot * 8, slot_xuids_[slot]);
-  }
-  kernel_state_->nui_data_store()->Write(NuiDataStore::Kind::kSystem,
-                                         "enrollment_profiles", 1, data,
-                                         sizeof(data));
 }
 
 }  // namespace nui

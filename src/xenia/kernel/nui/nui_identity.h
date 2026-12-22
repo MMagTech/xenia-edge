@@ -38,6 +38,14 @@ namespace nui {
 // (0x2C003). And when it finds someone it enrolled by itself to have the face
 // saved with a profile, it says so (0x2C001), and the system signs them in. So
 // the system knows which slot is whose, and tells titles when that changes.
+//
+// Which slot is whose is kept in memory only, as xam 17559 keeps it (its user
+// records at 0x81AA3D90, set at 0x816DAD28): nobody holds a slot when the
+// console starts, a profile that signs out lets go of its slot, and slots stay
+// held from one title to the next. A title compares a player with the face
+// saved with a profile only while that profile holds no slot, so a slot
+// carried over from an earlier start would keep the saved face from ever
+// being looked at.
 class NuiIdentity {
  public:
   static constexpr uint32_t kSlotCount = 8;
@@ -80,6 +88,9 @@ class NuiIdentity {
   // the console's Kinect ID setup does before enrolling them again. Returns
   // whether there was one.
   bool UnbindUser(uint32_t user_index);
+  // Someone signed in or out: lets go of the slots of profiles that are no
+  // longer signed in where they were, as xam 17559 does (0x816DFFA0).
+  void OnSignInChanged();
 
  private:
   // Calls the title's handler with the message and a buffer of the words, on
@@ -90,18 +101,10 @@ class NuiIdentity {
 
   static constexpr uint32_t kNoUser = 0xFF;
 
-  // The bindings are kept with the identity runtime's database, which titles
-  // keep from run to run.
-  void LoadBindings();
-  void SaveBindings();
-
   KernelState* kernel_state_;
   std::mutex mutex_;
   std::condition_variable enrollment_answered_;
   uint32_t handler_ = 0;
-  // The profile each slot is bound to, or 0.
-  bool bindings_loaded_ = false;
-  uint64_t slot_xuids_[kSlotCount] = {};
   void BindSlot(uint32_t slot, uint32_t user_index);
   bool FindUserIndex(uint32_t slot, uint32_t& user_index_out);
   bool FindSlot(uint32_t user_index, uint32_t& slot_out);

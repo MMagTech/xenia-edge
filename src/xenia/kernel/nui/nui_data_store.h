@@ -35,7 +35,7 @@ class NuiDataStore {
     kNamed,
     kProfileCache,
     kProfileBiometric,
-    // The system's own, such as which profile each enrollment is.
+    // The system's own, such as the card calibration.
     kSystem,
   };
 
