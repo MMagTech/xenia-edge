@@ -1599,11 +1599,12 @@ class KinectCameraLinux : public KinectCamera {
   // On the exposure's thread, with its lock held. A sensor that stops sending
   // whole color frames while it reads a full detail view would leave titles
   // without color until the camera is opened again, and no later view would
-  // be sent, each waiting for a frame. Seen once in play, the moment a title
-  // first turned the window on; not seen in the same steps elsewhere. So the
-  // whole picture is put back, the window then made from it as without views,
-  // and views stay off until the camera is opened again. The log says what
-  // the color stream did since the view was set.
+  // be sent, each waiting for a frame. Seen when a title asked a view and an
+  // exposure together and the exposure was written while the view came in,
+  // which ExposureMain no longer does; this stays as the fall back. The whole
+  // picture is put back, the color stream started again, the window then made
+  // from the whole picture as without views, and views stay off until the
+  // camera is opened again. The log says what the color stream did.
   void CheckColorAtView(std::unique_lock<std::mutex>& lock) {
     if (!has_color_views_ || !view_on_chip_ || !color_streaming_) {
       return;
@@ -1640,6 +1641,15 @@ class KinectCameraLinux : public KinectCamera {
     exposure_busy_ = true;
     lock.unlock();
     const bool whole = WriteColorView(ColorView(), true);
+    // Seen: the whole picture alone doesn't bring color back, the sensor
+    // having stopped sending. The color stream is started again as Start
+    // does.
+    color_restarted_ = true;
+    const bool restarted = WriteRegister(0x05, 0x00) &&  // Color stream off.
+                           WriteRegister(0x05, 0x01);    // Color stream on.
+    if (!restarted) {
+      XELOGW("Kinect: the color stream couldn't be started again");
+    }
     lock.lock();
     exposure_busy_ = false;
     view_chip_ = view_frame_ = ColorView();
@@ -1797,8 +1807,13 @@ class KinectCameraLinux : public KinectCamera {
     while (true) {
       const bool woken =
           exposure_wake_.wait_for(lock, std::chrono::seconds(1), [this]() {
-            return !running_ || exposure_leaving_ || exposure_changed_ ||
-                   metering_changed_ || (view_changed_ && !view_pending_);
+            // Nothing else is written to the chip while a new view is on its
+            // way: an exposure written a few frames after a view, as titles
+            // ask both in one 0x23, could leave the sensor sending no color
+            // at all (seen with the dashboard's sign-in, not every time).
+            return !running_ || exposure_leaving_ ||
+                   (!view_pending_ && (exposure_changed_ || metering_changed_ ||
+                                       view_changed_));
           });
       if (!running_ || exposure_leaving_) {
         return;
@@ -1806,7 +1821,7 @@ class KinectCameraLinux : public KinectCamera {
       CheckColorAtView(lock);
       if (!woken) {
         // The light may have changed.
-        if (!exposure_manual_) {
+        if (!exposure_manual_ && !view_pending_) {
           exposure_busy_ = true;
           lock.unlock();
           ReadOwnExposure();
@@ -1822,9 +1837,8 @@ class KinectCameraLinux : public KinectCamera {
         SendColorView(lock);
         exposure_busy_ = false;
         exposure_wake_.notify_all();
-        if (!exposure_changed_ && !metering_changed_) {
-          continue;
-        }
+        // The exposure and metering once frames show the view.
+        continue;
       }
       if (metering_changed_) {
         uint16_t metering[2];
@@ -2010,6 +2024,10 @@ class KinectCameraLinux : public KinectCamera {
       } else if (stream.frame_damaged) {
         ++stream.frames_lost_packet;
       } else {
+        if (&stream == &stream.camera->color_ &&
+            stream.camera->color_restarted_.exchange(false)) {
+          XELOGI("Kinect: color frames again, the whole picture");
+        }
         ++stream.frames_delivered;
         stream.last_delivered =
             std::chrono::steady_clock::now().time_since_epoch().count();
@@ -2067,6 +2085,8 @@ class KinectCameraLinux : public KinectCamera {
   // show. view_frame_ is written with the lock held on the thread handling
   // the color stream's events, which reads it without.
   std::atomic<bool> has_color_views_ = false;
+  // Set when CheckColorAtView starts the color stream again, until a frame.
+  std::atomic<bool> color_restarted_ = false;
   ColorView view_wanted_;
   ColorView view_chip_;
   ColorView view_frame_;
