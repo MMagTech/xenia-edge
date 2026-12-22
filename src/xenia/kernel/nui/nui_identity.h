@@ -13,9 +13,11 @@
 #ifndef XENIA_KERNEL_NUI_NUI_IDENTITY_H_
 #define XENIA_KERNEL_NUI_NUI_IDENTITY_H_
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -60,6 +62,10 @@ class NuiIdentity {
   explicit NuiIdentity(KernelState* kernel_state);
   ~NuiIdentity();
 
+  // Before the title goes: nothing more is asked of it, and a call into it
+  // that is under way gets a moment to return.
+  void Shutdown();
+
   // The title's handler for identity messages, or 0 for none. A first one is
   // called at once with 0x2C00F, to read who holds which slot.
   void SetHandler(uint32_t handler);
@@ -100,6 +106,8 @@ class NuiIdentity {
   // identity runtime's lock where it tells the system something.
   void CallHandler(uint32_t handler, uint32_t message,
                    std::vector<uint32_t> words);
+  // Runs the work, which calls into the title, on a thread of its own.
+  void RunOnOwnThread(std::function<void()> work);
 
   static constexpr uint32_t kNoUser = 0xFF;
 
@@ -111,10 +119,12 @@ class NuiIdentity {
   bool FindUserIndex(uint32_t slot, uint32_t& user_index_out);
   bool FindSlot(uint32_t user_index, uint32_t& slot_out);
   // Has the title read the bindings again (0x2C00F, with the user they
-  // changed for), then tells everyone they changed (0x6001D). Without the
-  // lock held. On the calling thread, for a change a title's own call makes,
-  // at once there; else both on a thread of their own.
-  void AnnounceBindings(uint32_t user_index, bool on_calling_thread = false);
+  // changed for), then tells everyone they changed (0x6001D), for one user
+  // after the other. Without the lock held. On the calling thread, for a
+  // change a title's own call makes, at once there; else on a thread of its
+  // own.
+  void AnnounceBindings(std::vector<uint32_t> user_indices,
+                        bool on_calling_thread = false);
 
   // The last answer for each tracking ID.
   struct MatchAnswer {
@@ -137,6 +147,9 @@ class NuiIdentity {
   uint32_t pending_tracking_id_ = 0;
   uint32_t pending_user_index_ = kNoUser;
   object_ref<XHostThread> request_thread_;
+  // Our threads that may be in the title's code, and whether it is going.
+  std::atomic<uint32_t> threads_running_{0};
+  bool stopping_ = false;
 };
 
 }  // namespace nui

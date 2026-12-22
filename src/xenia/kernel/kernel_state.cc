@@ -155,6 +155,7 @@ KernelState::~KernelState() {
   if (nui_microphones_) {
     nui_microphones_->Shutdown();
   }
+  nui_identity_->Shutdown();
 
   // Reclaiming leftover fibers releases handles, so run this while the object
   // table is still alive.

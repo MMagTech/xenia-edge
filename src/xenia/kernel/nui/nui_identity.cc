@@ -13,6 +13,7 @@
 #include "xenia/kernel/nui/nui_identity.h"
 
 #include <cstring>
+#include <thread>
 
 #include "xenia/base/logging.h"
 #include "xenia/base/memory.h"
@@ -34,9 +35,10 @@ constexpr uint32_t kMessageBindingsChanged = 0x0002C00F;
 // The profile each slot is tied to, or 0, and the user number it was signed in
 // at when the tie was made. Kept for as long as the emulator runs, as the
 // console keeps them until it's switched off: the kernel state, and the
-// NuiIdentity with it, is made anew for every title that is started. Guarded
-// by the mutex of the one NuiIdentity there is.
+// NuiIdentity with it, is made anew for every title that is started. With a
+// mutex of their own for the same reason.
 struct SlotTies {
+  std::mutex mutex;
   uint64_t xuids[NuiIdentity::kSlotCount] = {};
   uint32_t user_indices[NuiIdentity::kSlotCount] = {};
 };
@@ -48,18 +50,29 @@ NuiIdentity::NuiIdentity(KernelState* kernel_state)
   // Once, and through the emulator: it outlives the kernel state, and tells
   // of the profiles each new one signed in as it started.
   static std::once_flag listening;
-  if (Emulator* emulator = kernel_state->emulator()) {
-    std::call_once(listening, [emulator]() {
-      emulator->on_signin_changed.AddListener([emulator]() {
-        if (KernelState* current = emulator->kernel_state()) {
-          current->nui_identity()->OnSignInChanged();
-        }
-      });
+  Emulator* emulator = kernel_state->emulator();
+  std::call_once(listening, [emulator]() {
+    emulator->on_signin_changed.AddListener([emulator]() {
+      if (KernelState* current = emulator->kernel_state()) {
+        current->nui_identity()->OnSignInChanged();
+      }
     });
-  }
+  });
 }
 
 NuiIdentity::~NuiIdentity() = default;
+
+void NuiIdentity::Shutdown() {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stopping_ = true;
+  }
+  // A thread of ours may be in the title's handler: it gets the time the
+  // microphones' worker gets.
+  for (int i = 0; i < 200 && threads_running_; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+}
 
 void NuiIdentity::SetHandler(uint32_t handler) {
   bool first;
@@ -85,7 +98,7 @@ void NuiIdentity::RequestEnrollment(uint32_t tracking_id, uint32_t user_index) {
   uint32_t handler;
   uint32_t slot;
   {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::scoped_lock lock(mutex_, slot_ties.mutex);
     handler = handler_;
     if (!handler || !tracking_id) {
       XELOGW(
@@ -127,37 +140,55 @@ void NuiIdentity::RequestEnrollment(uint32_t tracking_id, uint32_t user_index) {
 void NuiIdentity::CallHandler(uint32_t handler, uint32_t message,
                               std::vector<uint32_t> words) {
   KernelState* kernel_state = kernel_state_;
+  RunOnOwnThread([kernel_state, handler, message, words]() {
+    Memory* memory = kernel_state->memory();
+    uint32_t buffer = 0;
+    if (!words.empty()) {
+      buffer = memory->SystemHeapAlloc(uint32_t(words.size() * 4));
+      auto* out = memory->TranslateVirtual<xe::be<uint32_t>*>(buffer);
+      for (size_t i = 0; i < words.size(); ++i) {
+        out[i] = words[i];
+      }
+    }
+    uint64_t args[] = {message, buffer};
+    const uint32_t result = uint32_t(kernel_state->processor()->Execute(
+        XThread::GetCurrentThread()->thread_state(), handler, args,
+        xe::countof(args)));
+    XELOGI("NUI identity: the title's handler took {:08X}: {:08X}", message,
+           result);
+    // Refused (the player out of view, say), so no answer is coming.
+    if (message == kMessageEnroll && int32_t(result) < 0) {
+      kernel_state->nui_identity()->OnEnrollmentResult(
+          result, words.empty() ? 0 : words[0], kSlotCount);
+    }
+    if (buffer) {
+      memory->SystemHeapFree(buffer);
+    }
+  });
+}
+
+void NuiIdentity::RunOnOwnThread(std::function<void()> work) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    // The title is going: nothing more is asked of it.
+    if (stopping_) {
+      return;
+    }
+    ++threads_running_;
+  }
   auto thread = object_ref<XHostThread>(new XHostThread(
-      kernel_state, 64 * 1024, 0,
-      [kernel_state, handler, message, words]() {
-        Memory* memory = kernel_state->memory();
-        uint32_t buffer = 0;
-        if (!words.empty()) {
-          buffer = memory->SystemHeapAlloc(uint32_t(words.size() * 4));
-          auto* out = memory->TranslateVirtual<xe::be<uint32_t>*>(buffer);
-          for (size_t i = 0; i < words.size(); ++i) {
-            out[i] = words[i];
-          }
-        }
-        uint64_t args[] = {message, buffer};
-        const uint32_t result = uint32_t(kernel_state->processor()->Execute(
-            XThread::GetCurrentThread()->thread_state(), handler, args,
-            xe::countof(args)));
-        XELOGI("NUI identity: the title's handler took {:08X}: {:08X}", message,
-               result);
-        // Refused (the player out of view, say), so no answer is coming.
-        if (message == kMessageEnroll && int32_t(result) < 0) {
-          kernel_state->nui_identity()->OnEnrollmentResult(
-              result, words.empty() ? 0 : words[0], kSlotCount);
-        }
-        if (buffer) {
-          memory->SystemHeapFree(buffer);
-        }
+      kernel_state_, 64 * 1024, 0,
+      [this, work = std::move(work)]() {
+        work();
+        --threads_running_;
         return 0;
       },
-      kernel_state->GetSystemProcess()));
+      kernel_state_->GetSystemProcess()));
   thread->set_name("NUI Identity");
-  thread->Create();
+  if (XFAILED(thread->Create())) {
+    --threads_running_;
+    return;
+  }
   std::lock_guard<std::mutex> lock(mutex_);
   request_thread_ = thread;
 }
@@ -174,7 +205,7 @@ void NuiIdentity::OnEnrollmentResult(uint32_t result, uint32_t tracking_id,
                                      uint32_t slot) {
   uint32_t user_index;
   {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::scoped_lock lock(mutex_, slot_ties.mutex);
     enrollment_answered_.notify_all();
     XELOGI(
         "NUI identity: enrollment of tracking ID {:X} finished: {:08X}, "
@@ -188,7 +219,7 @@ void NuiIdentity::OnEnrollmentResult(uint32_t result, uint32_t tracking_id,
     BindSlot(slot, user_index);
     pending_tracking_id_ = 0;
   }
-  AnnounceBindings(user_index);
+  AnnounceBindings({user_index});
 }
 
 // As xam 17559 does (0x8180F7A8).
@@ -221,18 +252,18 @@ X_HRESULT NuiIdentity::OnProfileRecognized(uint32_t slot, uint64_t xuid) {
   XELOGI("NUI identity: the title recognized {:016X}, user {}, in slot {}",
          xuid, user_index, slot);
   {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::scoped_lock lock(mutex_, slot_ties.mutex);
     uint32_t their_slot;
     if (FindSlot(user_index, their_slot)) {
       return X_E_SUCCESS;
     }
     BindSlot(slot, user_index);
   }
-  AnnounceBindings(user_index, true);
+  AnnounceBindings({user_index}, true);
   return X_E_SUCCESS;
 }
 
-void NuiIdentity::AnnounceBindings(uint32_t user_index,
+void NuiIdentity::AnnounceBindings(std::vector<uint32_t> user_indices,
                                    bool on_calling_thread) {
   uint32_t handler;
   {
@@ -242,47 +273,33 @@ void NuiIdentity::AnnounceBindings(uint32_t user_index,
   // As xam 17559 does (0x816E2E30, 0x8180DB38, 0x8180F280): the title's
   // handler first, with the user number, and the notification once it has
   // returned, so a title that hears the notification finds its identity
-  // runtime already told.
-  if (!handler) {
-    kernel_state_->BroadcastNotification(kXNotificationSystemNUIBindingChanged,
-                                         user_index);
-    return;
-  }
-  // Where a title's own call changes a binding: at once and on the calling
-  // thread, so the identity runtime knows before the call returns. The
-  // console's Kinect ID setup clears a slot straight after XamUserNuiUnbind,
-  // which its runtime refuses until it has heard the slot is nobody's.
-  if (on_calling_thread && XThread::IsInThread()) {
-    uint64_t args[] = {kMessageBindingsChanged, user_index};
-    const uint32_t result = uint32_t(kernel_state_->processor()->Execute(
-        XThread::GetCurrentThread()->thread_state(), handler, args,
-        xe::countof(args)));
-    XELOGI("NUI identity: the title's handler took {:08X} at once: {:08X}",
-           kMessageBindingsChanged, result);
-    kernel_state_->BroadcastNotification(kXNotificationSystemNUIBindingChanged,
-                                         user_index);
-    return;
-  }
-  // Else both on a thread of their own, in the same order.
+  // runtime already told. One user after the other.
+  const bool at_once = on_calling_thread && XThread::IsInThread();
   KernelState* kernel_state = kernel_state_;
-  auto thread = object_ref<XHostThread>(new XHostThread(
-      kernel_state, 64 * 1024, 0,
-      [kernel_state, handler, user_index]() {
+  auto announce = [kernel_state, handler, user_indices, at_once]() {
+    for (uint32_t user_index : user_indices) {
+      if (handler) {
         uint64_t args[] = {kMessageBindingsChanged, user_index};
         const uint32_t result = uint32_t(kernel_state->processor()->Execute(
             XThread::GetCurrentThread()->thread_state(), handler, args,
             xe::countof(args)));
-        XELOGI("NUI identity: the title's handler took {:08X}: {:08X}",
-               kMessageBindingsChanged, result);
-        kernel_state->BroadcastNotification(
-            kXNotificationSystemNUIBindingChanged, user_index);
-        return 0;
-      },
-      kernel_state->GetSystemProcess()));
-  thread->set_name("NUI Identity");
-  thread->Create();
-  std::lock_guard<std::mutex> lock(mutex_);
-  request_thread_ = thread;
+        XELOGI("NUI identity: the title's handler took {:08X}{}: {:08X}",
+               kMessageBindingsChanged, at_once ? " at once" : "", result);
+      }
+      kernel_state->BroadcastNotification(
+          kXNotificationSystemNUIBindingChanged, user_index);
+    }
+  };
+  // Where a title's own call changes a binding: at once and on the calling
+  // thread, so the identity runtime knows before the call returns. The
+  // console's Kinect ID setup clears a slot straight after XamUserNuiUnbind,
+  // which its runtime refuses until it has heard the slot is nobody's. With
+  // no handler there's no guest code to run, so that needs no thread either.
+  if (at_once || !handler) {
+    announce();
+    return;
+  }
+  RunOnOwnThread(std::move(announce));
 }
 
 uint32_t NuiIdentity::TallyMatch(uint32_t tracking_id, uint32_t flags,
@@ -368,7 +385,7 @@ void NuiIdentity::BindSlot(uint32_t slot, uint32_t user_index) {
 }
 
 bool NuiIdentity::GetUserIndex(uint32_t slot, uint32_t& user_index_out) {
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::scoped_lock lock(mutex_, slot_ties.mutex);
   return FindUserIndex(slot, user_index_out);
 }
 
@@ -388,13 +405,13 @@ bool NuiIdentity::FindUserIndex(uint32_t slot, uint32_t& user_index_out) {
 }
 
 bool NuiIdentity::GetSlot(uint32_t user_index, uint32_t& slot_out) {
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::scoped_lock lock(mutex_, slot_ties.mutex);
   return FindSlot(user_index, slot_out);
 }
 
 bool NuiIdentity::UnbindUser(uint32_t user_index) {
   {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::scoped_lock lock(mutex_, slot_ties.mutex);
     uint32_t slot;
     if (!FindSlot(user_index, slot)) {
       return false;
@@ -402,7 +419,7 @@ bool NuiIdentity::UnbindUser(uint32_t user_index) {
     slot_ties.xuids[slot] = 0;
     XELOGI("NUI identity: slot {} is free again", slot);
   }
-  AnnounceBindings(user_index, true);
+  AnnounceBindings({user_index}, true);
   return true;
 }
 
@@ -413,10 +430,9 @@ void NuiIdentity::OnSignInChanged() {
   // profile, and let go of when that profile is no longer signed in at the
   // number: one put at another number, or replaced at its own, starts again
   // as after a sign-out.
-  uint32_t freed[kSlotCount];
-  uint32_t freed_count = 0;
+  std::vector<uint32_t> freed;
   {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::scoped_lock lock(mutex_, slot_ties.mutex);
     for (uint32_t slot = 0; slot < kSlotCount; ++slot) {
       if (!slot_ties.xuids[slot]) {
         continue;
@@ -432,11 +448,11 @@ void NuiIdentity::OnSignInChanged() {
           "NUI identity: {:016X} is no longer user {}, slot {} is free again",
           slot_ties.xuids[slot], slot_ties.user_indices[slot], slot);
       slot_ties.xuids[slot] = 0;
-      freed[freed_count++] = slot_ties.user_indices[slot];
+      freed.push_back(slot_ties.user_indices[slot]);
     }
   }
-  for (uint32_t i = 0; i < freed_count; ++i) {
-    AnnounceBindings(freed[i]);
+  if (!freed.empty()) {
+    AnnounceBindings(std::move(freed));
   }
 }
 
