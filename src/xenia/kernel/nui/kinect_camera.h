@@ -73,6 +73,24 @@ class KinectCamera {
   static constexpr uint32_t kColorWidth = 640;
   static constexpr uint32_t kColorHeight = 480;
   static constexpr uint32_t kColorFrameBytes = kColorWidth * kColorHeight;
+  // The color camera's whole picture at full detail, 1280x1024. The 640x480
+  // one is its top 960 rows at half the detail.
+  static constexpr int32_t kFullDetailWidth = 1280;
+  // The furthest right and down a view of it can be: the camera takes 32 rows
+  // more than it passes on.
+  static constexpr int32_t kMaxColorViewX = 640;
+  static constexpr int32_t kMaxColorViewY = 512;
+
+  // What a color frame shows of the color camera's picture.
+  struct ColorView {
+    // The kColorWidth x kColorHeight of the full detail picture with its top
+    // left at x, y, rather than all of it at half the detail.
+    bool full_detail = false;
+    // Even, so that the mosaic's colors stay where they are.
+    int32_t x = 0;
+    int32_t y = 0;
+    bool operator==(const ColorView&) const = default;
+  };
 
   // Called on the USB event thread with each complete frame and the sensor's
   // timestamp for it.
@@ -95,6 +113,17 @@ class KinectCamera {
   // what the depth pixel in its place does, rather than as the Kinect's color
   // camera, beside its depth camera, sees it.
   virtual bool IsColorRegistered() const { return false; }
+  // Whether the camera can send color at full detail (SetColorView). It may
+  // stop being able to, and then goes back to sending the whole picture.
+  virtual bool HasColorViews() const { return false; }
+  // What color is to show. Returns right away: the frames already on their way
+  // show what they did before, see GetColorFrameView.
+  virtual void SetColorView(const ColorView& view) {}
+  // Whether frames don't show what SetColorView last asked for yet.
+  virtual bool IsColorViewPending() const { return false; }
+  // What the frame the color callback is being called with shows. Only on the
+  // thread calling it.
+  virtual ColorView GetColorFrameView() const { return {}; }
   // The sensor's calibration, null if it has none to read.
   virtual const KinectCalibration* GetCalibration() const { return nullptr; }
   // Whether titles should be given a simulated tilt motor, the camera having

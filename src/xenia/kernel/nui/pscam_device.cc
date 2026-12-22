@@ -36,6 +36,15 @@ DEFINE_bool(kinect_packed_depth, false,
             "packed. Off, it's unpacked to 16 bits, the titles' main format.",
             "Kernel");
 
+DEFINE_bool(kinect_full_detail_window, true,
+            "When a title turns on the color window, which its Kinect ID keeps "
+            "on a player's face and the calibration card on the card, have the "
+            "Kinect send that part of its picture at full detail, at 30 frames "
+            "a second. Off, the window is made by enlarging the whole picture "
+            "at half the detail. Needs kinect_color_exposure; not while "
+            "recording (kinect_record_path).",
+            "Kernel");
+
 DEFINE_path(kinect_record_path, "",
             "Record what the Kinect streams to Kinect titles to this file, for "
             "kinect_playback_path. About 22 MB a second.",
@@ -113,22 +122,87 @@ constexpr float kColorScale = 0.915f;
 constexpr float kColorOffsetX = -12.5f;
 constexpr float kColorOffsetY = 26.5f;
 
+// Where the color camera's picture at full detail has what the one at half the
+// detail has at 0, as measured on a Kinect for Xbox 360 by matching the two:
+// half a pixel over as its pixels are half the size, and 2 more to the right.
+constexpr float kFullDetailOffsetX = 2.5f;
+constexpr float kFullDetailOffsetY = 0.5f;
+
+constexpr int kColorWidth = int(KinectCamera::kColorWidth);
+constexpr int kColorHeight = int(KinectCamera::kColorHeight);
+
+// Where the color camera saw what column or row i of a title's color stands
+// for, in its picture at half the detail, or at full detail. With the window
+// on, a title's color is the quarter of the picture around the window's
+// center at twice the size, the window's x and y being in full detail pixels
+// from the picture's center.
+float ColorFrameSource(const PsCamDevice::ColorSettings& settings,
+                       bool registered, bool full_detail, bool row, float i) {
+  const float size = float(row ? kColorHeight : kColorWidth);
+  const float center = (size - 1.0f) * 0.5f;
+  // The depth pixel the color pixel is for.
+  const float depth =
+      settings.window
+          ? size * 0.25f +
+                (row ? settings.window_y : settings.window_x) * 0.5f +
+                (i + 0.5f) * 0.5f - 0.5f
+          : i;
+  const float color = registered ? depth
+                                 : kColorScale * (depth - center) + center +
+                                       (row ? kColorOffsetY : kColorOffsetX);
+  return full_detail
+             ? color * 2.0f + (row ? kFullDetailOffsetY : kFullDetailOffsetX)
+             : color;
+}
+
+// The part of the camera's picture at full detail with the settings' window
+// in its middle.
+KinectCamera::ColorView FullDetailView(
+    const PsCamDevice::ColorSettings& settings, bool registered) {
+  KinectCamera::ColorView view;
+  view.full_detail = true;
+  view.x = int32_t(ColorFrameSource(settings, registered, true, false,
+                                    (kColorWidth - 1) * 0.5f)) -
+           kColorWidth / 2;
+  view.y = int32_t(ColorFrameSource(settings, registered, true, true,
+                                    (kColorHeight - 1) * 0.5f)) -
+           kColorHeight / 2;
+  view.x = std::clamp(view.x, 0, KinectCamera::kMaxColorViewX) & ~1;
+  view.y = std::clamp(view.y, 0, KinectCamera::kMaxColorViewY) & ~1;
+  return view;
+}
+
+// Whether a full detail view has all of the settings' window. Unregistered,
+// it's a little larger than the window, so the window can move some with the
+// view staying where it is.
+bool HasWindow(const KinectCamera::ColorView& view,
+               const PsCamDevice::ColorSettings& settings, bool registered) {
+  // The pixels of the same color either side are needed too.
+  constexpr float kMargin = 2.0f;
+  auto has = [&](bool row, int size, int32_t start) {
+    return ColorFrameSource(settings, registered, true, row, 0.0f) >=
+               float(start) + kMargin &&
+           ColorFrameSource(settings, registered, true, row,
+                            float(size - 1)) <=
+               float(start + size - 1) - kMargin;
+  };
+  return view.full_detail && settings.window &&
+         has(false, kColorWidth, view.x) && has(true, kColorHeight, view.y);
+}
+
 // What a camera whose exposure can't be set is taken to expose with by itself:
 // about what a Kinect's does in a living room. What a title asks for beyond
 // that is made up for in the picture.
 constexpr float kNominalExposureMs = 25.0f;
 constexpr float kNominalGain = 8.0f;
 
-// Makes the sensor's 8-bit Bayer (GRBG) color frame the one a title is
-// handed, the same format: registered to depth (unless it is already), with
-// the window on the quarter of it around the window's center at twice the
-// size, and multiplied by the gains.
-void ViewColorFrame(const uint8_t* in,
+// Makes the sensor's 8-bit Bayer (GRBG) color frame, showing view, the one a
+// title is handed, the same format: registered to depth (unless it is
+// already), with the window on the part of it around the window's center,
+// and multiplied by the gains.
+void ViewColorFrame(const uint8_t* in, const KinectCamera::ColorView& view,
                     const PsCamDevice::ColorSettings& settings,
                     const float gains[3], bool registered, uint8_t* out) {
-  const float scale = registered ? 1.0f : kColorScale;
-  const float offset_x = registered ? 0.0f : kColorOffsetX;
-  const float offset_y = registered ? 0.0f : kColorOffsetY;
   constexpr int kWidth = int(KinectCamera::kColorWidth);
   constexpr int kHeight = int(KinectCamera::kColorHeight);
   // The two pixels either side of where an output column or row comes from,
@@ -138,19 +212,16 @@ void ViewColorFrame(const uint8_t* in,
     int32_t i0, i1;
     float weight;
   };
-  auto taps = [scale](int size, bool window, int32_t window_offset,
-                      float offset, std::vector<Tap>& phase0,
-                      std::vector<Tap>& phase1) {
+  auto taps = [&](int size, bool row, std::vector<Tap>& phase0,
+                  std::vector<Tap>& phase1) {
     phase0.resize(size);
     phase1.resize(size);
-    const float center = (size - 1) * 0.5f;
     for (int i = 0; i < size; ++i) {
-      // The depth pixel the output pixel stands for, and where the color
-      // camera saw it.
-      const float depth = window ? size * 0.25f + window_offset * 0.5f +
-                                       (i + 0.5f) * 0.5f - 0.5f
-                                 : float(i);
-      const float color = scale * (depth - center) + center + offset;
+      // Where the color camera saw what the output pixel stands for, in the
+      // frame.
+      const float color = ColorFrameSource(settings, registered,
+                                           view.full_detail, row, float(i)) -
+                          float(row ? view.y : view.x);
       for (int phase = 0; phase < 2; ++phase) {
         const int count = size / 2;
         const float f = (color - phase) * 0.5f;
@@ -169,9 +240,8 @@ void ViewColorFrame(const uint8_t* in,
     }
   };
   std::vector<Tap> columns[2], rows[2];
-  taps(kWidth, settings.window, settings.window_x, offset_x, columns[0],
-       columns[1]);
-  taps(kHeight, settings.window, settings.window_y, offset_y, rows[0], rows[1]);
+  taps(kWidth, false, columns[0], columns[1]);
+  taps(kHeight, true, rows[0], rows[1]);
   auto sample = [&](int column_phase, int row_phase, int x, int y) {
     const Tap& column = columns[column_phase][x];
     const Tap& row = rows[row_phase][y];
@@ -413,6 +483,7 @@ void PsCamDevice::SetColorSettings(const ColorSettings& settings) {
     next_color_settings_.window_x = 0;
     next_color_settings_.window_y = 0;
   }
+  UpdateColorView();
   if (!cvars::kinect_color_exposure) {
     // The camera exposes by itself, and the gains multiply its pictures from
     // the request on.
@@ -420,6 +491,41 @@ void PsCamDevice::SetColorSettings(const ColorSettings& settings) {
     return;
   }
   ApplyColorExposure();
+}
+
+void PsCamDevice::UpdateColorView() {
+  if (!real_color_ || !camera_->HasColorViews()) {
+    return;
+  }
+  const ColorSettings& settings = next_color_settings_;
+  const bool registered = camera_->IsColorRegistered();
+  KinectCamera::ColorView view;
+  // A recording is of the whole picture.
+  if (settings.window && cvars::kinect_full_detail_window && !recorder_) {
+    // Each move costs a frame, so only when the window leaves the view.
+    view = HasWindow(color_view_, settings, registered)
+               ? color_view_
+               : FullDetailView(settings, registered);
+    if (!HasWindow(view, settings, registered)) {
+      // Further out than the camera sees at full detail.
+      view = {};
+    }
+  }
+  if (view != color_view_) {
+    color_view_ = view;
+    camera_->SetColorView(view);
+  }
+}
+
+bool PsCamDevice::ColorFrameHasSettings() const {
+  if (color_frame_view_.full_detail) {
+    return HasWindow(color_frame_view_, color_settings_,
+                     camera_->IsColorRegistered());
+  }
+  // The window can be made from the whole picture, but not while the sharper
+  // one is on its way.
+  return !color_settings_.window || !color_view_.full_detail ||
+         !camera_->HasColorViews();
 }
 
 void PsCamDevice::ApplyColorExposure() {
@@ -511,7 +617,9 @@ void PsCamDevice::StartStreaming() {
     synthetic_ = cvars::kinect_synthetic_depth;
   }
   real_color_ = camera_ && camera_->IsColorStreaming();
+  color_view_ = color_frame_view_ = {};
   ApplyColorExposure();
+  UpdateColorView();
   if (camera_) {
     if (KinectMotor* motor = kernel_state_->kinect_motor()) {
       motor->SetLed(KinectMotor::Led::kGreen);
@@ -563,6 +671,7 @@ void PsCamDevice::OnColorFrame(const uint8_t* data, size_t size) {
   }
   std::lock_guard<std::mutex> lock(mutex_);
   color_frame_.assign(data, data + size);
+  color_frame_view_ = camera_->GetColorFrameView();
   color_frame_ready_ = true;
   color_frame_time_ms_ = FrameTimeMs();
   frame_or_buffer_.notify_all();
@@ -606,6 +715,7 @@ void PsCamDevice::WorkerMain() {
     uint64_t color_time_ms = 0;
     bool view_color = false;
     bool color_registered = false;
+    KinectCamera::ColorView color_view;
     ColorSettings color_settings;
     float color_gains[3] = {1.0f, 1.0f, 1.0f};
     std::deque<uint32_t> async_requests;
@@ -635,7 +745,9 @@ void PsCamDevice::WorkerMain() {
       }
       async_requests_.clear();
       if (!settings_requests.empty() &&
-          (!camera_ || !camera_->IsColorExposurePending() ||
+          (!camera_ ||
+           (!camera_->IsColorExposurePending() &&
+            !camera_->IsColorViewPending()) ||
            now - settings_since > kLongestSettingsWait)) {
         async_requests.insert(async_requests.end(), settings_requests.begin(),
                               settings_requests.end());
@@ -668,6 +780,9 @@ void PsCamDevice::WorkerMain() {
           }
         }
       }
+      if (real_color_ && color_frame_ready_ && !ColorFrameHasSettings()) {
+        color_frame_ready_ = false;
+      }
       if (!color_buffers_.empty() &&
           (real_color_ ? color_frame_ready_ : now >= next_color)) {
         color_request = color_buffers_.front();
@@ -685,6 +800,7 @@ void PsCamDevice::WorkerMain() {
             color = sensor_color;
           }
           color_registered = camera_ && camera_->IsColorRegistered();
+          color_view = color_frame_view_;
           color_settings = color_settings_;
           KinectCamera::ColorExposure exposure;
           if (!cvars::kinect_color_exposure) {
@@ -737,14 +853,16 @@ void PsCamDevice::WorkerMain() {
     if (color_request) {
       if (view_color) {
         color.resize(sensor_color.size());
-        ViewColorFrame(sensor_color.data(), color_settings, color_gains,
-                       color_registered, color.data());
+        ViewColorFrame(sensor_color.data(), color_view, color_settings,
+                       color_gains, color_registered, color.data());
         // A frame as handed over every 10 seconds, beside the sensor's.
         if (cvars::log_kinect && !(color_number % 300)) {
           const std::filesystem::path path =
               kernel_state_->emulator()->cache_root() /
               fmt::format("kinect_color_view_{:05}{}.raw", color_number,
-                          color_settings.window ? "_window" : "");
+                          color_view.full_detail  ? "_window_full"
+                          : color_settings.window ? "_window"
+                                                  : "");
           if (FILE* file = xe::filesystem::OpenFile(path, "wb")) {
             fwrite(color.data(), 1, color.size(), file);
             fclose(file);

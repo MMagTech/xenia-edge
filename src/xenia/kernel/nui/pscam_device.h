@@ -18,6 +18,7 @@
 #include <mutex>
 #include <vector>
 
+#include "xenia/kernel/nui/kinect_camera.h"
 #include "xenia/kernel/xobject.h"
 #include "xenia/xbox.h"
 
@@ -29,8 +30,6 @@ class XHostThread;
 
 namespace nui {
 
-class KinectCamera;
-class KinectRecorder;
 
 // How many of each request titles made of the sensor, and what each was
 // answered with, as one info line (xboxkrnl_usbcam.cc).
@@ -178,6 +177,14 @@ class PsCamDevice {
   // Asked for, with the request setting them not completed yet.
   ColorSettings next_color_settings_;
   void ApplyColorExposure();
+  // The full detail view the camera is to send for the window of
+  // next_color_settings_ (kinect_full_detail_window), and what the color
+  // frame waiting shows.
+  KinectCamera::ColorView color_view_;
+  KinectCamera::ColorView color_frame_view_;
+  void UpdateColorView();
+  // Whether the color frame waiting can be handed over with color_settings_.
+  bool ColorFrameHasSettings() const;
   // The generation of the color settings, which completing a 0x23 request
   // advances. Only the worker touches it.
   uint8_t color_settings_generation_ = 0;

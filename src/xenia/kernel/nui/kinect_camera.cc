@@ -735,6 +735,46 @@ constexpr uint16_t kChipConsoleSettings[][2] = {{0x238, 0x0440},
 // Written at every color start, not only for the console's exposure.
 bool IsChipStartSetting(uint16_t reg) { return reg == kChipReadModeA; }
 
+// The part of its 1280x1024 pixels the chip reads, and how. For the 640x480
+// picture the camera has it read all of them at half the detail (read mode
+// 0x8000) and shrink that to 640x512, of which the camera sends the first 480
+// rows. Read at full detail (read mode 0), 640x512 of them take as long, so
+// they come at 30 frames a second too: a sharp twice-size view of part of the
+// picture, which the whole picture at full detail can't be (the camera's own
+// 1280x1024 mode gives 10 frames a second). The console's camera driver
+// writes the chip's area and read mode to it as well (Davi Carlos, Kixenia,
+// docs/kixenia/kinect/windows-runtime-1.8.md, section 9.2), and titles get
+// 640x480 at 30 frames a second with their color window on, which only such a
+// view gives. Measured on a Kinect for Xbox 360 (model 1414): a view lands at
+// exactly (column start - 0x68, row start - 0x1C) of the full detail picture,
+// at 30.0 color and depth frames a second; with the sync register's hold bit
+// set while writing, a change takes effect at the start of a frame and the
+// chip leaves out exactly one frame. Starting color again doesn't set any of
+// these back, so they're put back when the sensor stops and as it starts.
+constexpr uint16_t kChipVersion = 0x000;
+constexpr uint16_t kChipVersionKinect = 0x148C;
+constexpr uint16_t kChipRowStart = 0x001;
+constexpr uint16_t kChipColumnStart = 0x002;
+constexpr uint16_t kChipWindowHeight = 0x003;
+constexpr uint16_t kChipWindowWidth = 0x004;
+constexpr uint16_t kChipReducerXZoom = 0x1A6;
+constexpr uint16_t kChipReducerYZoom = 0x1A9;
+constexpr uint16_t kChipFirstRow = 0x1C;
+constexpr uint16_t kChipFirstColumn = 0x68;
+constexpr uint16_t kChipRows = 1024;
+constexpr uint16_t kChipColumns = 1280;
+constexpr uint16_t kChipViewRows = 512;
+constexpr uint16_t kChipReadModeHalfDetail = 0x8000;
+constexpr uint16_t kChipReadModeFullDetail = 0x0000;
+// After a change the chip leaves out a frame, so the first one showing it
+// comes two frames of the camera's 60 MHz timestamp after the one before. Of
+// 149 changes measured, it began to arrive 39 to 73 ms after the change was
+// written, and frames from before the change began up to 8 ms after.
+constexpr uint32_t kChipSkippedFrameTicks = 3000000;
+constexpr auto kChipViewMinDelay = std::chrono::milliseconds(20);
+// When the gap wasn't seen.
+constexpr auto kChipViewMaxDelay = std::chrono::milliseconds(150);
+
 float ChipGainToFloat(uint16_t value) {
   return float(value & 0x7F) / 32.0f * (value & 0x80 ? 2.0f : 1.0f) *
          (value & 0x100 ? 2.0f : 1.0f);
@@ -868,6 +908,17 @@ class KinectCameraLinux : public KinectCamera {
     if (color_configured && !has_color_exposure_) {
       SetUpColorChip();
     }
+    // Views are set on the exposure's thread. A session that ended without
+    // stopping may have left the chip on one.
+    view_wanted_ = view_chip_ = view_frame_ = ColorView();
+    view_changed_ = view_pending_ = view_on_chip_ = false;
+    last_color_timestamp_ = 0;
+    uint16_t version = 0;
+    has_color_views_ = has_color_exposure_ &&
+                       ReadChip(kChipVersion, version) &&
+                       version == kChipVersionKinect &&
+                       WriteColorView(ColorView(), true);
+    view_on_chip_known_ = has_color_views_;
     running_ = true;
     if (!end_signals_) {
       end_signals_ = EndSignals::Add([this] { LeaveStopped(); });
@@ -895,10 +946,43 @@ class KinectCameraLinux : public KinectCamera {
     if (has_color_exposure_) {
       exposure_thread_ = std::thread([this]() { ExposureMain(); });
     }
-    XELOGI("Kinect: depth{} stream started",
-           color_streaming_ ? " and color" : "");
+    XELOGI("Kinect: depth{} stream started{}",
+           color_streaming_ ? " and color" : "",
+           color_streaming_ && has_color_views_
+               ? ", with full detail color views"
+               : "");
     return true;
   }
+
+  bool HasColorViews() const override { return has_color_views_; }
+
+  void SetColorView(const ColorView& view) override {
+    std::lock_guard<std::mutex> lock(exposure_mutex_);
+    if (!has_color_views_) {
+      return;
+    }
+    ColorView wanted = view;
+    if (view.full_detail) {
+      wanted.x = std::clamp(view.x, 0, kMaxColorViewX) & ~1;
+      wanted.y = std::clamp(view.y, 0, kMaxColorViewY) & ~1;
+    } else {
+      wanted = ColorView();
+    }
+    if (wanted == view_wanted_) {
+      return;
+    }
+    view_wanted_ = wanted;
+    view_changed_ = true;
+    exposure_wake_.notify_all();
+  }
+
+  bool IsColorViewPending() const override {
+    std::lock_guard<std::mutex> lock(exposure_mutex_);
+    return has_color_views_ &&
+           (view_changed_ || view_pending_ || view_frame_ != view_wanted_);
+  }
+
+  ColorView GetColorFrameView() const override { return view_frame_; }
 
   bool GetColorExposure(ColorExposure& exposure) const override {
     std::lock_guard<std::mutex> lock(exposure_mutex_);
@@ -1434,6 +1518,102 @@ class KinectCameraLinux : public KinectCamera {
     }
     exposure_manual_ = false;
     exposure_gain_left_ = 1.0f;
+    if (has_color_views_) {
+      WriteColorView(ColorView(), true);
+    }
+  }
+
+  // Has the chip read what the view shows, setting all of it or only where it
+  // is. The chip's sync hold keeps the change from taking effect halfway
+  // through a frame.
+  bool WriteColorView(const ColorView& view, bool all) {
+    const uint16_t rows = view.full_detail ? kChipViewRows : kChipRows;
+    const uint16_t columns =
+        view.full_detail ? uint16_t(kColorWidth) : kChipColumns;
+    const uint16_t read_mode =
+        view.full_detail ? kChipReadModeFullDetail : kChipReadModeHalfDetail;
+    // With kinect_mirror the camera mirrors the picture the chip makes, so the
+    // left of the one titles see is the chip's right.
+    const int32_t x = view.full_detail && cvars::kinect_mirror
+                          ? kFullDetailWidth - int32_t(kColorWidth) - view.x
+                          : view.x;
+    const bool written =
+        WriteChip(kChipSync, kChipSyncStock | kChipSyncHold) &&
+        WriteChip(kChipRowStart, uint16_t(kChipFirstRow + view.y)) &&
+        WriteChip(kChipColumnStart, uint16_t(kChipFirstColumn + x)) &&
+        (!all || (WriteChip(kChipReadModeA, read_mode) &&
+                  WriteChip(kChipWindowHeight, rows) &&
+                  WriteChip(kChipWindowWidth, columns) &&
+                  WriteChip(kChipReducerXZoom, columns) &&
+                  WriteChip(kChipReducerYZoom, rows)));
+    // Released whatever happened, so the chip isn't left holding.
+    return WriteChip(kChipSync, kChipSyncStock) && written;
+  }
+
+  // On the exposure's thread, with its lock held: sends the view last asked
+  // for, the lock let go meanwhile.
+  void SendColorView(std::unique_lock<std::mutex>& lock) {
+    const ColorView view = view_wanted_;
+    const bool all = !view_on_chip_known_ ||
+                     view.full_detail != view_chip_.full_detail;
+    view_changed_ = false;
+    lock.unlock();
+    const bool written = WriteColorView(view, all);
+    lock.lock();
+    if (written) {
+      view_chip_ = view;
+      view_on_chip_known_ = true;
+      view_on_chip_ = view.full_detail;
+      view_pending_ = true;
+      view_change_time_ = std::chrono::steady_clock::now();
+      if (view_log_count_++ < 20 || !(view_log_count_ % 500)) {
+        XELOGI("Kinect: color view {}", view.full_detail
+                                            ? fmt::format("at full detail, "
+                                                          "{}, {}",
+                                                          view.x, view.y)
+                                            : std::string("whole"));
+      }
+      return;
+    }
+    // The whole picture again, if the chip takes that.
+    view_on_chip_known_ = false;
+    view_wanted_ = ColorView();
+    if (has_color_views_.exchange(false)) {
+      XELOGW(
+          "Kinect: the color sensor doesn't take its view, going back to the "
+          "whole picture");
+      lock.unlock();
+      const bool whole = WriteColorView(ColorView(), true);
+      lock.lock();
+      view_chip_ = ColorView();
+      view_on_chip_known_ = whole;
+      view_on_chip_ = !whole;
+      view_pending_ = true;
+      view_change_time_ = std::chrono::steady_clock::now();
+    }
+  }
+
+  // On the thread handling the color stream's events: finds what a frame that
+  // has arrived shows. False if that isn't known, for one to be left out.
+  bool UpdateColorFrameView(std::chrono::steady_clock::time_point begin,
+                            uint32_t timestamp) {
+    std::lock_guard<std::mutex> lock(exposure_mutex_);
+    const uint32_t ticks = timestamp - last_color_timestamp_;
+    last_color_timestamp_ = timestamp;
+    if (!view_pending_) {
+      return true;
+    }
+    if ((begin > view_change_time_ + kChipViewMinDelay &&
+         ticks > kChipSkippedFrameTicks) ||
+        begin > view_change_time_ + kChipViewMaxDelay) {
+      view_pending_ = false;
+      view_frame_ = view_chip_;
+      exposure_wake_.notify_all();
+      return true;
+    }
+    // From before the change, unless it began after the change was written
+    // with no frame left out yet: then it may be either.
+    return begin < view_change_time_ + kChipViewMinDelay;
   }
 
   // Back to the chip's own exposure, with the console's settings for it.
@@ -1562,7 +1742,7 @@ class KinectCameraLinux : public KinectCamera {
       const bool woken =
           exposure_wake_.wait_for(lock, std::chrono::seconds(1), [this]() {
             return !running_ || exposure_leaving_ || exposure_changed_ ||
-                   metering_changed_;
+                   metering_changed_ || (view_changed_ && !view_pending_);
           });
       if (!running_ || exposure_leaving_) {
         return;
@@ -1578,6 +1758,16 @@ class KinectCameraLinux : public KinectCamera {
           exposure_wake_.notify_all();
         }
         continue;
+      }
+      // A view at a time: the next once frames show the one before.
+      if (view_changed_ && !view_pending_) {
+        exposure_busy_ = true;
+        SendColorView(lock);
+        exposure_busy_ = false;
+        exposure_wake_.notify_all();
+        if (!exposure_changed_ && !metering_changed_) {
+          continue;
+        }
       }
       if (metering_changed_) {
         uint16_t metering[2];
@@ -1613,12 +1803,14 @@ class KinectCameraLinux : public KinectCamera {
     FrameCallback callback;
     std::vector<libusb_transfer*> transfers;
     std::vector<std::vector<uint8_t>> buffers;
-    // Touched only on the event thread.
+    // Touched only by whichever thread is handling libusb's events, one at a
+    // time: the event thread, or one sending a command.
     std::vector<uint8_t> frame;
     size_t frame_size = 0;
     bool frame_damaged = false;
     bool synced = false;
     uint8_t expected_sequence = 0;
+    std::chrono::steady_clock::time_point frame_begin;
   };
 
   bool StartStream(Stream& stream, unsigned char endpoint, int packet_size,
@@ -1684,6 +1876,7 @@ class KinectCameraLinux : public KinectCamera {
       stream.frame_size = 0;
       stream.frame_damaged = false;
       stream.synced = true;
+      stream.frame_begin = std::chrono::steady_clock::now();
     } else if (!stream.synced || (flag != (stream.flag_base | 0x2) &&
                                   flag != (stream.flag_base | 0x5))) {
       return;
@@ -1707,9 +1900,14 @@ class KinectCameraLinux : public KinectCamera {
           --left;
         }
       }
-      if (!stream.frame_damaged && stream.frame_size == stream.frame.size()) {
-        stream.callback(stream.frame.data(), stream.frame_size,
-                        LoadLe32(packet + 8));
+      const uint32_t timestamp = LoadLe32(packet + 8);
+      const bool view_known =
+          &stream != &stream.camera->color_ ||
+          !stream.camera->has_color_views_ ||
+          stream.camera->UpdateColorFrameView(stream.frame_begin, timestamp);
+      if (view_known && !stream.frame_damaged &&
+          stream.frame_size == stream.frame.size()) {
+        stream.callback(stream.frame.data(), stream.frame_size, timestamp);
       }
       stream.synced = false;
     }
@@ -1757,6 +1955,22 @@ class KinectCameraLinux : public KinectCamera {
   std::atomic<int> exposure_frames_left_ = 0;
   std::atomic<float> exposure_gain_left_ = 1.0f;
   uint32_t exposure_log_count_ = 0;
+  // Full detail views of the color picture, set on the exposure's thread with
+  // its lock held: the one asked for, the one the chip was last told to read
+  // and since when, until a frame showing it arrives, and the one the frames
+  // show. view_frame_ is written with the lock held on the thread handling
+  // the color stream's events, which reads it without.
+  std::atomic<bool> has_color_views_ = false;
+  ColorView view_wanted_;
+  ColorView view_chip_;
+  ColorView view_frame_;
+  bool view_changed_ = false;
+  bool view_pending_ = false;
+  bool view_on_chip_ = false;
+  bool view_on_chip_known_ = false;
+  std::chrono::steady_clock::time_point view_change_time_;
+  uint32_t last_color_timestamp_ = 0;
+  uint32_t view_log_count_ = 0;
   // A title's metering window, as 0x226 and 0x227 are to hold it and as they
   // read back.
   uint16_t metering_wanted_[2] = {};
