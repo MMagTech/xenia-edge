@@ -7,6 +7,8 @@
  ******************************************************************************
  */
 
+// By dcwestra (https://github.com/dcwestra/xenia-edge).
+
 #include "xenia/kernel/nui/nui_data_store.h"
 
 #include "third_party/fmt/include/fmt/format.h"

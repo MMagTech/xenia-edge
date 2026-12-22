@@ -7,6 +7,8 @@
  ******************************************************************************
  */
 
+// By dcwestra (https://github.com/dcwestra/xenia-edge).
+
 #ifndef XENIA_KERNEL_NUI_NUI_DATA_STORE_H_
 #define XENIA_KERNEL_NUI_NUI_DATA_STORE_H_
 

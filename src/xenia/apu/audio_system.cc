@@ -7,6 +7,9 @@
  ******************************************************************************
  */
 
+// Kinect microphone parts started by dcwestra
+// (https://github.com/dcwestra/xenia-edge).
+
 #include "xenia/apu/audio_system.h"
 
 #include <cstring>

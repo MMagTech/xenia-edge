@@ -7,6 +7,8 @@
  ******************************************************************************
  */
 
+// By dcwestra (https://github.com/dcwestra/xenia-edge).
+
 #include "xenia/kernel/xam/avatar_assets.h"
 
 namespace xe {

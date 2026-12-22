@@ -7,6 +7,9 @@
  ******************************************************************************
  */
 
+// Started by dcwestra (https://github.com/dcwestra/xenia-edge); later work
+// by MMagTech.
+
 #ifndef XENIA_KERNEL_NUI_PSCAM_DEVICE_H_
 #define XENIA_KERNEL_NUI_PSCAM_DEVICE_H_
 

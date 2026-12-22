@@ -7,6 +7,8 @@
  ******************************************************************************
  */
 
+// Kinect parts started by dcwestra (https://github.com/dcwestra/xenia-edge).
+
 #include "xenia/kernel/xam/apps/xam_app.h"
 
 #include <cstring>

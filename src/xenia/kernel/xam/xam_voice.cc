@@ -7,6 +7,9 @@
  ******************************************************************************
  */
 
+// Kinect microphone parts started by dcwestra
+// (https://github.com/dcwestra/xenia-edge).
+
 #include <cfloat>
 
 #include "xenia/base/byte_order.h"

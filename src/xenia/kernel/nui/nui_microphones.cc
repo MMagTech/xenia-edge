@@ -7,6 +7,11 @@
  ******************************************************************************
  */
 
+// Started by dcwestra (https://github.com/dcwestra/xenia-edge); later work
+// by MMagTech.
+// Follows davicarlos's Kixenia (https://github.com/davicarlos/kixenia): its
+// KinectAudio (BSD) and its notes on xam (CC BY 4.0).
+
 #include "xenia/kernel/nui/nui_microphones.h"
 
 #include <algorithm>

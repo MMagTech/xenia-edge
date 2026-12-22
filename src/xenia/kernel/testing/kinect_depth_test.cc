@@ -7,6 +7,9 @@
  ******************************************************************************
  */
 
+// Started by dcwestra (https://github.com/dcwestra/xenia-edge); later work
+// by MMagTech.
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>

@@ -7,6 +7,9 @@
  ******************************************************************************
  */
 
+// Started by dcwestra (https://github.com/dcwestra/xenia-edge); later work
+// by MMagTech.
+
 #include "xenia/kernel/nui/pscam_device.h"
 
 #include <algorithm>

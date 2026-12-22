@@ -7,6 +7,9 @@
  ******************************************************************************
  */
 
+// Started by dcwestra (https://github.com/dcwestra/xenia-edge); later work
+// by MMagTech.
+
 #ifndef XENIA_KERNEL_XAM_AVATAR_ASSETS_H_
 #define XENIA_KERNEL_XAM_AVATAR_ASSETS_H_
 

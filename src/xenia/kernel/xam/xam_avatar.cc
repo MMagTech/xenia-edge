@@ -7,6 +7,8 @@
  ******************************************************************************
  */
 
+// Avatar parts started by dcwestra (https://github.com/dcwestra/xenia-edge).
+
 #include "xenia/kernel/xam/xam_avatar.h"
 
 #include <algorithm>

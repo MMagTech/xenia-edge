@@ -1,3 +1,4 @@
+# By dcwestra (https://github.com/dcwestra/xenia-edge).
 # Gives the signed-in user access to a Kinect for Xbox 360 (model 1414): its
 # motor (02b0), audio (02ad) and camera (02ae). Install with:
 #   sudo cp 51-kinect.rules /etc/udev/rules.d/

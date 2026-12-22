@@ -7,6 +7,11 @@
  ******************************************************************************
  */
 
+// Started by dcwestra (https://github.com/dcwestra/xenia-edge); later work
+// by MMagTech.
+// Follows libfreenect (https://github.com/OpenKinect/libfreenect) and
+// davicarlos's Kixenia (https://github.com/davicarlos/kixenia).
+
 #include "xenia/kernel/nui/kinect_microphones.h"
 
 #include <algorithm>

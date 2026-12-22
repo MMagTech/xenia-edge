@@ -7,6 +7,8 @@
  ******************************************************************************
  */
 
+// By dcwestra (https://github.com/dcwestra/xenia-edge).
+
 #ifndef XENIA_KERNEL_NUI_KINECT_LIBUSB_H_
 #define XENIA_KERNEL_NUI_KINECT_LIBUSB_H_
 

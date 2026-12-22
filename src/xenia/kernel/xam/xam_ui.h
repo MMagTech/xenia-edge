@@ -7,6 +7,8 @@
  ******************************************************************************
  */
 
+// Kinect parts started by dcwestra (https://github.com/dcwestra/xenia-edge).
+
 #ifndef XENIA_KERNEL_XAM_XAM_UI_H_
 #define XENIA_KERNEL_XAM_XAM_UI_H_
 
