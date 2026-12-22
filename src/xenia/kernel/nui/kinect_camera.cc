@@ -774,8 +774,9 @@ constexpr uint32_t kChipSkippedFrameTicks = 3000000;
 constexpr auto kChipViewMinDelay = std::chrono::milliseconds(20);
 // When the gap wasn't seen.
 constexpr auto kChipViewMaxDelay = std::chrono::milliseconds(150);
-// How long a full detail view may go without a whole color frame before the
-// whole picture is put back (CheckColorAtView): 15 frames at 30 a second.
+// How long color may go without a whole frame at a full detail view, or after
+// a change of view, before it's started again (CheckColorAtView): 15 frames at
+// 30 a second.
 constexpr auto kChipViewNoFrameLimit = std::chrono::milliseconds(500);
 
 float ChipGainToFloat(uint16_t value) {
@@ -903,6 +904,7 @@ class KinectCameraLinux : public KinectCamera {
     exposure_wanted_manual_ = exposure_changed_ = false;
     metering_changed_ = false;
     metering_log_count_ = 0;
+    color_restart_count_ = 0;
     exposure_frames_left_ = 0;
     has_chip_start_ = false;
     if (color_configured && cvars::kinect_color_exposure) {
@@ -1597,68 +1599,65 @@ class KinectCameraLinux : public KinectCamera {
   }
 
   // On the exposure's thread, with its lock held. A sensor that stops sending
-  // whole color frames while it reads a full detail view would leave titles
-  // without color until the camera is opened again, and no later view would
-  // be sent, each waiting for a frame. Seen when a title asked a view and an
-  // exposure together and the exposure was written while the view came in,
-  // which ExposureMain no longer does; this stays as the fall back. The whole
-  // picture is put back, the color stream started again, the window then made
-  // from the whole picture as without views, and views stay off until the
-  // camera is opened again. The log says what the color stream did.
+  // whole color frames as it changes its view would leave titles without color
+  // until the camera is opened again, and no later view would be sent, each
+  // waiting for a frame. An exposure written during the change does that, which
+  // ExposureMain leaves for later, so this is for a stop with another cause.
+  // The color stream is started again with the view the chip was last told to
+  // read, so the picture stays as sharp, as often as it takes. The log says
+  // what the color stream did.
   void CheckColorAtView(std::unique_lock<std::mutex>& lock) {
     // Not before the stream's first frame: a title may ask for a view while
     // the color stream is still starting, which can take seconds.
-    if (!has_color_views_ || !view_on_chip_ || !color_streaming_ ||
-        !color_.frames_delivered) {
+    if (!has_color_views_ || !(view_on_chip_ || view_pending_) ||
+        !color_streaming_ || !color_.frames_delivered) {
       return;
     }
     const auto now = std::chrono::steady_clock::now();
-    const auto last = std::max(
-        view_change_time_,
-        std::chrono::steady_clock::time_point(
-            std::chrono::steady_clock::duration(color_.last_delivered.load())));
+    const auto last_frame = std::chrono::steady_clock::time_point(
+        std::chrono::steady_clock::duration(color_.last_delivered.load()));
     // A long exposure slows the stream by itself.
     const auto limit = std::max(
         kChipViewNoFrameLimit,
         std::chrono::milliseconds(
             std::lround(3.0f * std::max(exposure_now_.time_ms, 0.0f))));
-    if (now - last < limit) {
+    if (now - std::max(view_change_time_, last_frame) < limit) {
       return;
     }
-    XELOGW(
-        "Kinect: no color frame for {} ms at a full detail view, going back "
-        "to the whole picture for the rest of the session. Color since the "
-        "start: {} packets, {} frames ended, {} handed over, {} with a packet "
-        "lost, {} of another size (last {} bytes), {} not known; {} transfers "
-        "live, {} couldn't go again",
-        std::chrono::duration_cast<std::chrono::milliseconds>(now - last)
-            .count(),
-        color_.packets.load(), color_.frames_ended.load(),
-        color_.frames_delivered.load(), color_.frames_lost_packet.load(),
-        color_.frames_wrong_size.load(), color_.last_wrong_size.load(),
-        color_.frames_view_unknown.load(), color_.live_transfers.load(),
-        color_.resubmit_failures.load());
-    has_color_views_ = false;
-    view_wanted_ = ColorView();
-    view_changed_ = false;
+    const uint32_t count = ++color_restart_count_;
+    if (count <= 20 || !(count % 100)) {
+      XELOGW(
+          "Kinect: no color frame for {} ms {}, starting color again (time {} "
+          "this session). Color since the start: {} packets, {} frames ended, "
+          "{} handed over, {} with a packet lost, {} of another size (last {} "
+          "bytes), {} not known; {} transfers live, {} couldn't go again",
+          std::chrono::duration_cast<std::chrono::milliseconds>(now -
+                                                                last_frame)
+              .count(),
+          view_on_chip_ ? "at a full detail view" : "back at the whole picture",
+          count, color_.packets.load(), color_.frames_ended.load(),
+          color_.frames_delivered.load(), color_.frames_lost_packet.load(),
+          color_.frames_wrong_size.load(), color_.last_wrong_size.load(),
+          color_.frames_view_unknown.load(), color_.live_transfers.load(),
+          color_.resubmit_failures.load());
+    }
+    const ColorView view = view_chip_;
+    // Until a frame shows it, or for another try.
+    color_restarted_ = true;
+    view_pending_ = true;
+    view_change_time_ = now;
     exposure_busy_ = true;
     lock.unlock();
-    const bool whole = WriteColorView(ColorView(), true);
-    // Seen: the whole picture alone doesn't bring color back, the sensor
-    // having stopped sending. The color stream is started again as Start
-    // does.
-    color_restarted_ = true;
-    const bool restarted = WriteRegister(0x05, 0x00) &&  // Color stream off.
-                           WriteRegister(0x05, 0x01);    // Color stream on.
-    if (!restarted) {
+    // The view is written while the stream is off, so that nothing is written
+    // to the chip as it makes its first frame.
+    const bool off = WriteRegister(0x05, 0x00);
+    const bool written = WriteColorView(view, true);
+    const bool restarted = WriteRegister(0x05, 0x01) && off;
+    if (!restarted || !written) {
       XELOGW("Kinect: the color stream couldn't be started again");
     }
     lock.lock();
     exposure_busy_ = false;
-    view_chip_ = view_frame_ = ColorView();
-    view_on_chip_known_ = whole;
-    view_on_chip_ = !whole;
-    view_pending_ = false;
     exposure_wake_.notify_all();
   }
 
@@ -1811,9 +1810,11 @@ class KinectCameraLinux : public KinectCamera {
       const bool woken =
           exposure_wake_.wait_for(lock, std::chrono::seconds(1), [this]() {
             // Nothing else is written to the chip while a new view is on its
-            // way: an exposure written a few frames after a view, as titles
-            // ask both in one 0x23, could leave the sensor sending no color
-            // at all (seen with the dashboard's sign-in, not every time).
+            // way, though titles ask a view and an exposure in one 0x23: the
+            // exposure written right after a full detail view left the sensor
+            // sending no color at all after 16 of 20 changes, and after none
+            // of 20 when it waited for a frame showing the view (measured on
+            // a Kinect for Xbox 360, model 1414).
             return !running_ || exposure_leaving_ ||
                    (!view_pending_ && (exposure_changed_ || metering_changed_ ||
                                        view_changed_));
@@ -2029,7 +2030,9 @@ class KinectCameraLinux : public KinectCamera {
       } else {
         if (&stream == &stream.camera->color_ &&
             stream.camera->color_restarted_.exchange(false)) {
-          XELOGI("Kinect: color frames again, the whole picture");
+          XELOGI("Kinect: color frames again, {}",
+                 stream.camera->view_frame_.full_detail ? "at full detail"
+                                                        : "the whole picture");
         }
         ++stream.frames_delivered;
         stream.last_delivered =
@@ -2090,6 +2093,7 @@ class KinectCameraLinux : public KinectCamera {
   std::atomic<bool> has_color_views_ = false;
   // Set when CheckColorAtView starts the color stream again, until a frame.
   std::atomic<bool> color_restarted_ = false;
+  uint32_t color_restart_count_ = 0;
   ColorView view_wanted_;
   ColorView view_chip_;
   ColorView view_frame_;
