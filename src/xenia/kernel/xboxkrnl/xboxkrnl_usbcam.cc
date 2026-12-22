@@ -114,6 +114,11 @@ enum class PsCamRequest : uint32_t {
   kSetColorSettings = 0x23,
   // Reads back the settings 0x23 set.
   kGetColorSettings = 0x24,
+  // +4, +8: a Kinect calibration card scale and offset for the driver to
+  // work depth out with from now on, not stored on the sensor (xam 17559
+  // sends it at sensor start with the stored pair, 0x817FCA90, and for a
+  // caller of export 0x86C, 0x817FCAE8).
+  kSetCardCalibration = 0x28,
   // Out +4, +8: the Kinect calibration card's scale and offset the driver
   // works depth out with (xam's XamNuiGetLoadedDepthCalibration, 0x817FCB40).
   kGetCardCalibration = 0x2C,
@@ -452,6 +457,23 @@ void LogPsCamRequest(const AskedWords& asked, const xe::be<uint32_t>* request,
                                        : "a general formula");
           });
       return;
+    case PsCamRequest::kSetCardCalibration: {
+      float scale, offset;
+      std::memcpy(&scale, &asked.words[1], sizeof(scale));
+      std::memcpy(&offset, &asked.words[2], sizeof(offset));
+      LogRequest(
+          code, Answer::kSoftware, KeyOf({asked[1], asked[2], result}),
+          [&] {
+            return fmt::format("the calibration card pair {:.4f} and {:.1f} mm",
+                               scale, offset);
+          },
+          [&] {
+            return status() +
+                   ", in force for the depth table, nothing written to the "
+                   "sensor";
+          });
+      return;
+    }
     case PsCamRequest::kGetCardCalibration: {
       const auto* pair = reinterpret_cast<const xe::be<float>*>(request + 1);
       LogRequest(
@@ -738,6 +760,13 @@ X_STATUS AnswerPsCamRequest(lpvoid_t request_ptr, nui::PsCamDevice* device) {
               table_ptr);
       for (uint32_t raw = 0; raw < count; ++raw) {
         table[raw] = raw < nui::kKinectDepthTableSize ? distances[raw] : 0;
+      }
+      return X_STATUS_SUCCESS;
+    }
+    case PsCamRequest::kSetCardCalibration: {
+      const auto* pair = reinterpret_cast<const xe::be<float>*>(request + 1);
+      if (!device->ApplyCardCalibration(pair[0], pair[1])) {
+        return X_STATUS_DEVICE_NOT_CONNECTED;
       }
       return X_STATUS_SUCCESS;
     }

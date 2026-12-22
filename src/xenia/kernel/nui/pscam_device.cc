@@ -227,7 +227,14 @@ bool PsCamDevice::GetDepthTable(uint16_t* table) {
   OpenCamera();
   const KinectCalibration* calibration =
       camera_ ? camera_->GetCalibration() : nullptr;
-  MakeKinectDepthTable(calibration, table);
+  if (calibration && card_pair_applied_) {
+    KinectCalibration applied = *calibration;
+    applied.field_scale = applied_card_pair_[0];
+    applied.field_offset = applied_card_pair_[1];
+    MakeKinectDepthTable(&applied, table);
+  } else {
+    MakeKinectDepthTable(calibration, table);
+  }
   return calibration != nullptr;
 }
 
@@ -237,10 +244,35 @@ bool PsCamDevice::GetCardCalibration(float pair[2]) {
   if (!camera_ && !synthetic_) {
     return false;
   }
+  if (card_pair_applied_) {
+    pair[0] = applied_card_pair_[0];
+    pair[1] = applied_card_pair_[1];
+    return true;
+  }
   const KinectCalibration* calibration =
       camera_ ? camera_->GetCalibration() : nullptr;
   pair[0] = calibration ? calibration->field_scale : 1.0f;
   pair[1] = calibration ? calibration->field_offset : 0.0f;
+  return true;
+}
+
+bool PsCamDevice::ApplyCardCalibration(float scale, float offset) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  OpenCamera();
+  if (!camera_ && !synthetic_) {
+    return false;
+  }
+  if (!(scale >= 0.5f && scale <= 1.5f) || !std::isfinite(offset)) {
+    scale = 1.0f;
+    offset = 0.0f;
+  }
+  card_pair_applied_ = true;
+  applied_card_pair_[0] = scale;
+  applied_card_pair_[1] = offset;
+  XELOGI(
+      "Kinect: calibration card pair {:.4f} and {:.1f} mm in force, not "
+      "stored",
+      scale, offset);
   return true;
 }
 

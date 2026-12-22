@@ -70,6 +70,12 @@ class PsCamDevice {
   // with (0x2C), as the depth table uses them: what the card stored on the
   // sensor, else 1 and 0. False without a sensor.
   bool GetCardCalibration(float pair[2]);
+  // Puts a calibration card pair in force without storing it (0x28): the
+  // depth table and 0x2C use it from now on, until another is applied or the
+  // emulator closes. Nothing is written to the sensor. As the console's
+  // driver does, a scale outside 0.5 to 1.5 is taken as 1 and 0. False
+  // without a sensor.
+  bool ApplyCardCalibration(float scale, float offset);
   // The color camera's lens numbers at 640x480 (0x2E with selector 0x100):
   // the focal length across and down and the picture's center, in pixels.
   // False without a sensor.
@@ -139,6 +145,10 @@ class PsCamDevice {
   std::unique_ptr<KinectCamera> camera_;
   std::unique_ptr<KinectRecorder> recorder_;
   bool synthetic_ = false;
+  // The calibration card pair put in force by 0x28, in place of the one the
+  // sensor keeps, if any.
+  bool card_pair_applied_ = false;
+  float applied_card_pair_[2] = {1.0f, 0.0f};
   bool streaming_ = false;
   bool stopping_ = false;
   // Frame buffers waiting, per stream the request names.

@@ -218,6 +218,30 @@ dword_result_t XamNuiGetLoadedDepthCalibration_entry(lpvoid_t pair_ptr) {
 }
 DECLARE_XAM_EXPORT1(XamNuiGetLoadedDepthCalibration, kNone, kImplemented);
 
+// Export 0x86C puts a Kinect calibration card pair in force without storing
+// it (xam 17559, 0x817FCAE8: camera request 0x28 with the two floats, no
+// write to the sensor). The table's name for it is wrong: the code has
+// nothing to do with identity. The calibration card program measures with
+// 1 and 0 applied, and puts the pair it read at start back when it leaves.
+// E_INVALIDARG without the pair, else the driver's status with 0x10000000
+// set.
+dword_result_t XamNuiIdentityGetQualityFlagsMessage_entry(lpvoid_t pair_ptr) {
+  if (!pair_ptr) {
+    return X_E_INVALIDARG;
+  }
+  if (!cvars::allow_nui_initialization) {
+    return CameraDriverAnswer(X_E_FAIL);
+  }
+  const auto* pair = pair_ptr.as<const xe::be<float>*>();
+  if (!kernel_state()->pscam_device()->ApplyCardCalibration(pair[0],
+                                                            pair[1])) {
+    return CameraDriverAnswer(X_STATUS_DEVICE_NOT_CONNECTED);
+  }
+  return CameraDriverAnswer(X_STATUS_SUCCESS);
+}
+DECLARE_XAM_EXPORT1(XamNuiIdentityGetQualityFlagsMessage, kNone,
+                    kImplemented);
+
 // The color camera's lens numbers: focal length across and down, then the
 // picture's center, four floats in pixels at 640x480 (xam 17559, 0x816F9B90:
 // camera request 0x2E with selector 0x100, buffer, size and where the size
