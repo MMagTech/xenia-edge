@@ -341,10 +341,14 @@ bool PsCamDevice::GetLensNumbers(float numbers[4]) {
   // same for every sensor, not from the sensor (found by Davi Carlos for
   // Kixenia, https://github.com/davicarlos/kixenia); its values aren't known.
   // The Kinect calibration card finds the card in the 640x480 color picture
-  // with them, so these are the color camera's: its published nominal focal
-  // length at that size, 531.15 pixels, and the picture's center.
-  numbers[0] = 531.15f;
-  numbers[1] = 531.15f;
+  // with them, and it measures with the color window on (0x23): the middle
+  // 640x480 of the sensor's full 1280x960 picture, not all of it at half the
+  // resolution. So these are the color camera's at full resolution: its
+  // published nominal focal length, 531.15 pixels at 640x480, doubled, and
+  // the window's center. With half of it, a player has to stand twice as
+  // far away as the card's targets say.
+  numbers[0] = 1062.3f;
+  numbers[1] = 1062.3f;
   numbers[2] = 320.0f;
   numbers[3] = 240.0f;
   return true;
