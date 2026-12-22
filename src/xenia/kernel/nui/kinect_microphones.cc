@@ -175,6 +175,16 @@ constexpr uint32_t kReplyMagic = 0x0A6FE000;
 constexpr uint32_t kCommandWrite = 0x03;
 constexpr uint32_t kCommandExecute = 0x04;
 constexpr uint32_t kFirmwarePageBytes = 0x4000;
+// The running firmware takes a message for its audio processing in three
+// commands: its size, its data in blocks, and its end. All it does with one is
+// in the sensor's working memory, lost with the firmware when the sensor loses
+// power (read in audios.bin 2.1.810: 0x81F20, 0x82000, 0x81FE0, and 0x84F30
+// for the calibration; none of them leads to its flash driver at 0xA2EA0).
+// Layout from libfreenect (loader.c) and kixenia (usb_audio_libusb.cc).
+constexpr uint32_t kCommandMessageStart = 0x133;
+constexpr uint32_t kCommandMessageBlock = 0x134;
+constexpr uint32_t kCommandMessageEnd = 0x135;
+constexpr uint32_t kMessageBlockBytes = 0x4000;
 constexpr uint32_t kBulkPacketBytes = 512;
 constexpr unsigned int kBulkTimeoutMs = 1000;
 constexpr auto kReenumerateTimeout = std::chrono::seconds(10);
@@ -211,7 +221,8 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     }
   }
 
-  bool Initialize(const std::filesystem::path& content_root) {
+  bool Initialize(const std::filesystem::path& content_root,
+                  const std::vector<uint8_t>& calibration) {
     if (!usb_.Load() || usb_.libusb_init(&context_) < 0) {
       context_ = nullptr;
       return false;
@@ -251,6 +262,17 @@ class KinectMicrophonesLinux : public KinectMicrophones {
         return false;
       }
       claimed_.push_back(interface_number);
+    }
+    // The microphones work without it, so a failure isn't one of theirs: the
+    // console goes on as well (xam 17559, 0x817F9550).
+    if (!calibration.empty()) {
+      if (SendCalibration(calibration)) {
+        XELOGI("Kinect: microphone calibration sent to the sensor's working "
+               "memory ({} bytes)",
+               calibration.size());
+      } else {
+        XELOGW("Kinect: the sensor didn't take the microphone calibration");
+      }
     }
     return Start();
   }
@@ -346,6 +368,61 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     ok = ok && BootCommand(kCommandExecute, entry, nullptr, 0);
     usb_.libusb_release_interface(handle_, 0);
     return ok;
+  }
+
+  // A command to the running firmware, its data, and its reply. The header is
+  // a word shorter than the boot loader's.
+  bool FirmwareCommand(uint32_t command, uint32_t argument, const uint8_t* data,
+                       uint32_t bytes) {
+    uint8_t header[20];
+    const uint32_t words[] = {kCommandMagic, tag_, bytes, command, argument};
+    for (size_t i = 0; i < xe::countof(words); ++i) {
+      for (int b = 0; b < 4; ++b) {
+        header[i * 4 + b] = uint8_t(words[i] >> (b * 8));
+      }
+    }
+    if (!Bulk(kCommandEndpoint, header, sizeof(header))) {
+      return false;
+    }
+    for (uint32_t sent = 0; sent < bytes; sent += kBulkPacketBytes) {
+      if (!Bulk(kCommandEndpoint, const_cast<uint8_t*>(data + sent),
+                int(std::min(kBulkPacketBytes, bytes - sent)))) {
+        return false;
+      }
+    }
+    uint8_t reply[kBulkPacketBytes];
+    int transferred = 0;
+    if (!Bulk(kReplyEndpoint, reply, sizeof(reply), &transferred) ||
+        transferred != 12 || LoadLe32(reply) != kReplyMagic ||
+        LoadLe32(reply + 4) != tag_ || LoadLe32(reply + 8) != 0) {
+      XELOGW("Kinect: the audio firmware refused command {:X}", command);
+      return false;
+    }
+    ++tag_;
+    return true;
+  }
+
+  // Sent whole or not at all: the first command that fails ends it, and the
+  // firmware only acts on a message once it has its end.
+  bool SendCalibration(const std::vector<uint8_t>& message) {
+    static constexpr uint8_t kStart[12] = {'C', 'E', 'M', 'D'};
+    if (message.size() != kCalibrationSize ||
+        std::memcmp(message.data(), kStart, sizeof(kStart)) != 0) {
+      XELOGW("Kinect: the kept microphone calibration isn't one, not sent");
+      return false;
+    }
+    if (!FirmwareCommand(kCommandMessageStart, kCalibrationSize, nullptr, 0)) {
+      return false;
+    }
+    for (uint32_t offset = 0; offset < kCalibrationSize;
+         offset += kMessageBlockBytes) {
+      if (!FirmwareCommand(
+              kCommandMessageBlock, offset, message.data() + offset,
+              std::min(kMessageBlockBytes, kCalibrationSize - offset))) {
+        return false;
+      }
+    }
+    return FirmwareCommand(kCommandMessageEnd, kCalibrationSize, nullptr, 0);
   }
 
   // Waits for the device to come back running the firmware.
@@ -532,9 +609,10 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     if ((assembling_channels_ & kRawChannels) != kRawChannels) {
       return;
     }
-    // Without the array calibration a console makes in its Kinect audio
-    // tuning, the firmware stops sending its processed mix a few windows
-    // after starting, so the microphones' average stands in for all of it.
+    // The firmware stops sending its processed mix a few windows after
+    // starting, with the array calibration a console makes in its Kinect audio
+    // tuning as without it, so the microphones' average stands in for all of
+    // it. Why it stops isn't known; it's given silence as the sound played.
     for (uint32_t i = 0; i < MicrophoneWindow::kSamples; ++i) {
       int64_t sum = 0;
       for (uint32_t m = 0; m < MicrophoneWindow::kMicrophones; ++m) {
@@ -572,9 +650,10 @@ class KinectMicrophonesLinux : public KinectMicrophones {
 };
 
 std::unique_ptr<KinectMicrophones> OpenKinectMicrophones(
-    const std::filesystem::path& content_root) {
+    const std::filesystem::path& content_root,
+    const std::vector<uint8_t>& calibration) {
   auto microphones = std::make_unique<KinectMicrophonesLinux>();
-  if (!microphones->Initialize(content_root)) {
+  if (!microphones->Initialize(content_root, calibration)) {
     return nullptr;
   }
   return microphones;
@@ -583,7 +662,8 @@ std::unique_ptr<KinectMicrophones> OpenKinectMicrophones(
 #else
 
 std::unique_ptr<KinectMicrophones> OpenKinectMicrophones(
-    const std::filesystem::path& content_root) {
+    const std::filesystem::path& content_root,
+    const std::vector<uint8_t>& calibration) {
   return nullptr;
 }
 
@@ -592,11 +672,12 @@ std::unique_ptr<KinectMicrophones> OpenKinectMicrophones(
 }  // namespace
 
 std::unique_ptr<KinectMicrophones> KinectMicrophones::Open(
-    apu::AudioSystem* audio_system, const std::filesystem::path& content_root) {
+    apu::AudioSystem* audio_system, const std::filesystem::path& content_root,
+    const std::vector<uint8_t>& calibration) {
   const std::string& mode = cvars::kinect_microphone;
   std::unique_ptr<KinectMicrophones> microphones;
   if (mode == "auto" || mode == "kinect") {
-    microphones = OpenKinectMicrophones(content_root);
+    microphones = OpenKinectMicrophones(content_root, calibration);
   }
   if (microphones) {
     XELOGI("Kinect: titles hear the {}", microphones->name());

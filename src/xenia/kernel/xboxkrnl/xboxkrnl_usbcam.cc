@@ -21,6 +21,7 @@
 #include "xenia/base/logging.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/nui/kinect_camera.h"
+#include "xenia/kernel/nui/kinect_microphones.h"
 #include "xenia/kernel/nui/nui_data_store.h"
 #include "xenia/kernel/nui/nui_microphones.h"
 #include "xenia/kernel/nui/pscam_device.h"
@@ -764,12 +765,10 @@ constexpr uint32_t kMcaFirmwareNameSize = 0x50;
 // (after Davi Carlos's kixenia, usb_audio.h), and the console keeps it in
 // MicArrayCalibrate.data. The sound part first writes "DMEC" at its start
 // (0x9CB6B780), kixenia's copy of the file starts "CEMD", so either is
-// taken. Here it's kept on this computer, in the NUI data store, as it came;
-// nothing is sent to the sensor.
+// taken. Here it's kept on this computer, in the NUI data store, as it came,
+// and sent to the sensor's working memory when its microphones next open
+// (NuiMicrophones::OpenSource).
 constexpr uint32_t kMcaSendAudioMessage = 0x0E;
-constexpr uint32_t kAudioCalibrationSize = 0x64014;
-constexpr char kMicCalibrationKey[] = "mic_array_calibration";
-constexpr uint64_t kMicCalibrationVersion = 1;
 
 X_STATUS KeepAudioMessage(uint32_t message_ptr, uint32_t size) {
   if (!message_ptr || size < 12) {
@@ -780,7 +779,8 @@ X_STATUS KeepAudioMessage(uint32_t message_ptr, uint32_t size) {
   const bool calibration_magic = std::memcmp(message, "DMEC", 4) == 0 ||
                                  std::memcmp(message, "CEMD", 4) == 0;
   const bool number_zero = std::memcmp(message + 8, "\0\0\0\0", 4) == 0;
-  if (!calibration_magic || !number_zero || size != kAudioCalibrationSize) {
+  if (!calibration_magic || !number_zero ||
+      size != nui::KinectMicrophones::kCalibrationSize) {
     XELOGI("Kinect: microphone array message of {} bytes starting "
            "{:02X} {:02X} {:02X} {:02X}, number {:02X}, not sent",
            size, message[0], message[1], message[2], message[3],
@@ -788,13 +788,13 @@ X_STATUS KeepAudioMessage(uint32_t message_ptr, uint32_t size) {
     return X_STATUS_SUCCESS;
   }
   if (!kernel_state()->nui_data_store()->Write(
-          nui::NuiDataStore::Kind::kSystem, kMicCalibrationKey,
-          kMicCalibrationVersion, message, size)) {
+          nui::NuiDataStore::Kind::kSystem,
+          nui::NuiMicrophones::kCalibrationKey,
+          nui::NuiMicrophones::kCalibrationVersion, message, size)) {
     XELOGE("Kinect: the microphone calibration couldn't be kept");
     return X_STATUS_UNSUCCESSFUL;
   }
-  XELOGI("Kinect: microphone calibration kept on this computer ({} bytes), "
-         "not sent to the sensor",
+  XELOGI("Kinect: microphone calibration kept on this computer ({} bytes)",
          size);
   return X_STATUS_SUCCESS;
 }

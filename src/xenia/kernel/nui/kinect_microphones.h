@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace xe {
 namespace apu {
@@ -59,13 +60,17 @@ class MicrophoneWindowQueue {
 class KinectMicrophones {
  public:
   static constexpr uint32_t kSampleRate = 16000;
+  // The microphone calibration the Kinect Tuner measures, as the message the
+  // audio firmware takes: "CEMD", two zero words, then 0x64008 bytes.
+  static constexpr uint32_t kCalibrationSize = 0x64014;
 
   // Null if there's nothing to record from. The Kinect's audio device needs
   // its firmware, which comes from kinect_audio_firmware_path or the system
-  // package FFFE07DF00000001 installed under `content_root`.
+  // package FFFE07DF00000001 installed under `content_root`. `calibration` is
+  // sent to the firmware before the microphones stream; empty for none.
   static std::unique_ptr<KinectMicrophones> Open(
-      apu::AudioSystem* audio_system,
-      const std::filesystem::path& content_root);
+      apu::AudioSystem* audio_system, const std::filesystem::path& content_root,
+      const std::vector<uint8_t>& calibration);
   virtual ~KinectMicrophones() = default;
 
   virtual std::string name() const = 0;

@@ -39,6 +39,11 @@ struct MicrophoneWindow;
 // and calls the MEC client.
 class NuiMicrophones {
  public:
+  // The microphone calibration in the NUI data store, kept there when the
+  // Kinect Tuner measures it (McaDeviceRequest).
+  static constexpr char kCalibrationKey[] = "mic_array_calibration";
+  static constexpr uint64_t kCalibrationVersion = 1;
+
   explicit NuiMicrophones(KernelState* kernel_state);
   ~NuiMicrophones();
 

@@ -26,12 +26,21 @@
 #include "xenia/emulator.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/nui/kinect_microphones.h"
+#include "xenia/kernel/nui/nui_data_store.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_threading.h"
 #include "xenia/kernel/xthread.h"
 #include "xenia/memory.h"
 
 DECLARE_bool(log_kinect);
 DECLARE_string(kinect_microphone);
+
+DEFINE_bool(kinect_send_microphone_calibration, false,
+            "Send the microphone calibration made in the Kinect Tuner's sound "
+            "test to the Kinect each time its microphones open, as the console "
+            "does. It goes to the sensor's working memory only, which is lost "
+            "when the sensor loses power. Off, since it makes no difference "
+            "yet: the sensor still stops sending its own mix.",
+            "Kernel");
 
 namespace xe {
 namespace kernel {
@@ -74,8 +83,20 @@ bool NuiMicrophones::available() const {
 // firmware is uploaded and it comes back. Requests get silence meanwhile.
 void NuiMicrophones::OpenSource() {
   Emulator* emulator = kernel_state_->emulator();
+  // The sensor forgets its calibration without power, so the console sends it
+  // at every start of the sensor, before the microphones are used (xam 17559,
+  // 0x817F9550, XamNatalDeviceAudioCalibrate).
+  std::vector<uint8_t> calibration;
+  uint64_t version = 0;
+  if (cvars::kinect_send_microphone_calibration &&
+      (!kernel_state_->nui_data_store()->Read(NuiDataStore::Kind::kSystem,
+                                              kCalibrationKey, version,
+                                              calibration) ||
+       version != kCalibrationVersion)) {
+    calibration.clear();
+  }
   std::unique_ptr<KinectMicrophones> source = KinectMicrophones::Open(
-      emulator->audio_system(), emulator->content_root());
+      emulator->audio_system(), emulator->content_root(), calibration);
   std::lock_guard<std::mutex> lock(mutex_);
   if (!stopping_) {
     source_ = std::move(source);
