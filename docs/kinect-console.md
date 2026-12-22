@@ -62,6 +62,8 @@ The table has 8192 entries, one for each raw value a sensor could give. Only 1 t
 
 - **The formula.** With the sensor's reference distance, baseline and pixel size it gives a distance `z` for the raw value. Two corrections follow: `mm = ((z - Bs) / As - B) / A`. `As` and `Bs` are the sensor's own correction, `A` and `B` come from its calibration. Only distances above 800 and below 4000 mm are kept, cut down to whole millimeters; the rest are 0. Source: Kixenia, for the kernel at 0x8014E330.
 - **The sensor's own correction** is a small file in the sensor's flash, at 0x3E00. xam reads it when the sensor starts (0x817FCA90, by `XamNuiGetDepthCalibration` at 0x816F9990) and gives it to the driver with request 0x28. The console's calibration card step is what writes such a correction.
+- **The calibration card's pair in force** comes back from the driver with request 0x2C (`XamNuiGetLoadedDepthCalibration`, 0x817FCB40). We answer with the pair stored on the sensor, or 1 and 0 when it has none.
+- **The lens numbers** (`XamNuiGetCameraIntrinsics`, 0x816F9B90) are request 0x2E with selector 0x100: four floats, the focal length across and down and the picture's center. The console's driver answers from a fixed table of its own, the same for every sensor; its values are not known. The calibration card finds the card in the 640x480 color picture with them, so we give the color camera's published nominal focal length, 531.15 pixels, and the center 320, 240.
 - Microsoft's Windows driver makes the table with the same curve and the same limits, but without the two corrections. So that part of the formula rests on Kixenia alone.
 
 ### Matching color to depth (0x0D, 0x0E, 0x0B)
@@ -148,7 +150,7 @@ The driver also writes two flicker periods, 0x257 and 0x258. This code leaves th
 - **Notice 0x60019** carries the same flags. xam sends it once at every game's start. Source: 0x816A94E0. During play it sends 0 about three seconds after the Kinect is lost, 1 while it starts, 3 when it is ready. Source: 0x817F96A8 and 0x817FBB68.
 - **The Troubleshooter** opens by itself when a game starts its Kinect code (message 0x2B003) and flag 1 is missing, or flag 4 or 0x40 is set, unless the game says not to with 0x40000000. The game runs on behind it. Source: 0x816F9D7C.
 - **When the Kinect is lost**, every waiting frame buffer comes back with an error, and the state (0x00) is 0 until the Kinect is back, then 4. The game sets everything up again by itself. Source: games. The console's exact error code is not confirmed. This code does none of this during play.
-- **The sensor's serial number** is twelve characters and a zero (0x817F99A0). We give twelve zeros for every sensor, because the real one would let a game tell one person's Kinect from another's.
+- **The sensor's serial number** is twelve characters and a zero (0x817F99A0). We give twelve zeros for every sensor, because the real one would let a game tell one person's Kinect from another's. The calibration card reads it itself, through the first model's device door (`DetroitDeviceRequest`, request 0x770D4, 16-bit characters; source: Kixenia), and gets the same zeros there. The newer model's door (`McaDeviceRequest`) is not answered yet; we report every sensor as the first model.
 - `XamNuiGetFanRate` writes nothing when the fan can't be read (0x816F9BF0). We always answer that way.
 
 ## Settings a game reads (0x2C00C)
