@@ -1606,7 +1606,10 @@ class KinectCameraLinux : public KinectCamera {
   // from the whole picture as without views, and views stay off until the
   // camera is opened again. The log says what the color stream did.
   void CheckColorAtView(std::unique_lock<std::mutex>& lock) {
-    if (!has_color_views_ || !view_on_chip_ || !color_streaming_) {
+    // Not before the stream's first frame: a title may ask for a view while
+    // the color stream is still starting, which can take seconds.
+    if (!has_color_views_ || !view_on_chip_ || !color_streaming_ ||
+        !color_.frames_delivered) {
       return;
     }
     const auto now = std::chrono::steady_clock::now();
