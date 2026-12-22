@@ -50,7 +50,7 @@ dword_result_t XamVoiceSubmitPacket_entry(lpdword_t unk1, dword_t unk2,
 }
 DECLARE_XAM_EXPORT1(XamVoiceSubmitPacket, kNone, kStub);
 
-// The Kinect's microphone array, after Davi Carlos's research into xam in
+// The Kinect's microphone array, after davicarlos's research into xam in
 // kixenia (https://github.com/davicarlos/kixenia, notes under CC BY 4.0). The
 // addresses are the functions in xam 17559.
 

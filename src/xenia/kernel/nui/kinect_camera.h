@@ -204,7 +204,7 @@ class KinectMotor {
   // The console's kernel reads the motor every 15 ms and keeps the
   // accelerometer's mean over the last 30 and the last 60 reads, which xam
   // hands titles beside the latest read (kernel 17559 0x80156454 and
-  // 0x801578F0, as found by Davi Carlos for Kixenia,
+  // 0x801578F0, as found by davicarlos for Kixenia,
   // https://github.com/davicarlos/kixenia, docs/kixenia/kinect/
   // windows-runtime-1.8.md, section 9.5).
   static constexpr int kFilteredReads = 30;

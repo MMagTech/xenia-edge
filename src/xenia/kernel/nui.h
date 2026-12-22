@@ -68,7 +68,7 @@ class NUIController {
 };
 
 // X_NUI_TILT_STATUS::motor_state, as xam 17559 sets it: 0x1 or 0x2 while the
-// motor moves (found by Davi Carlos for Kixenia,
+// motor moves (found by davicarlos for Kixenia,
 // https://github.com/davicarlos/kixenia), and 0x10 while xam has forgotten
 // the floor: from when it starts the sensor until a title remembers a floor
 // with reset.

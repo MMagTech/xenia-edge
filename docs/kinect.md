@@ -181,7 +181,7 @@ Each is also named in the code, beside what came from it.
 |---|---|---|
 | [Xenia](https://github.com/xenia-project/xenia), [Xenia Canary](https://github.com/xenia-canary/xenia-canary) and [Xenia Edge](https://github.com/has207/xenia-edge) | The emulator | BSD, see [LICENSE](../LICENSE) |
 | [dcwestra's fork](https://github.com/dcwestra/xenia-edge) | The Kinect, webcam, microphone and avatar support everything here is built on | BSD, the same |
-| [Kixenia](https://github.com/davicarlos/kixenia) by Davi Carlos, code | See the list below | BSD, the same |
+| [Kixenia](https://github.com/davicarlos/kixenia) by davicarlos, code | See the list below | BSD, the same |
 | [Kixenia's notes](https://github.com/davicarlos/kixenia/tree/main/docs/kixenia), © 2026 Davi Carlos | What the console's camera driver, xam and avatar library do. Read at commit 20743b2bf, then shortened, translated from Portuguese and partly checked again for these pages and our comments | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [libfreenect](https://github.com/OpenKinect/libfreenect) by the OpenKinect project | Facts about the sensor's USB commands, registers and depth curve. No code | Apache 2.0 or GPL 2 |
 | Linux, `drivers/media/i2c/mt9m111.c` | The names of the color chip's registers. No code | GPL 2 |

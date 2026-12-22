@@ -408,10 +408,11 @@ uint16_t KinectRawDepthToMillimeters(uint32_t raw) {
   return uint16_t(meters * 1000.0 + 0.5);
 }
 
-// As the console's camera driver does (kernel 17559, 0x8014E330), found by Davi
-// Carlos for Kixenia (https://github.com/davicarlos/kixenia, src/xenia/kernel/
-// util/depth_table.h); the curve itself is the one libfreenect has (https://
-// github.com/OpenKinect/libfreenect, src/registration.c). Microsoft's Kinect
+// As the console's camera driver does (kernel 17559, 0x8014E330), found by
+// davicarlos for Kixenia (https://github.com/davicarlos/kixenia,
+// src/xenia/kernel/util/depth_table.h); the curve itself is the one
+// libfreenect has (https://github.com/OpenKinect/libfreenect,
+// src/registration.c). Microsoft's Kinect
 // for Windows driver (SDK 1.8) builds its own the same way, with the same
 // constants, 2048 entries and 800 to 4000 mm window, but without either
 // correction.
@@ -623,7 +624,7 @@ void StoreLe16(uint8_t* p, uint16_t v) {
 
 // The sensor's calibration, read as the console's camera driver does as the
 // sensor starts. Which commands, and where what is in their replies, was found
-// by Davi Carlos for Kixenia (https://github.com/davicarlos/kixenia,
+// by davicarlos for Kixenia (https://github.com/davicarlos/kixenia,
 // src/xenia/hid/kinect/usb_camera_libusb.cc), the first two being known from
 // libfreenect (src/cameras.c). The last is a file in its flash, with the
 // depth correction from the console's calibration card.
@@ -685,7 +686,7 @@ constexpr uint16_t kChipExposure[] = {kChipShutter, kChipGreen1Gain,
                                       kChipGreen2Gain};
 
 // What the console's camera driver sets the chip's own exposure up with as
-// color starts, found by Davi Carlos for Kixenia (https://github.com/
+// color starts, found by davicarlos for Kixenia (https://github.com/
 // davicarlos/kixenia, docs/kixenia/kinect/windows-runtime-1.8.md, section
 // 9.2). With what a Kinect has from power on, the exposure measured didn't
 // move at all, whatever the brightness it was to reach; with these it does,
@@ -742,7 +743,7 @@ bool IsChipStartSetting(uint16_t reg) { return reg == kChipReadModeA; }
 // they come at 30 frames a second too: a sharp twice-size view of part of the
 // picture, which the whole picture at full detail can't be (the camera's own
 // 1280x1024 mode gives 10 frames a second). The console's camera driver
-// writes the chip's area and read mode to it as well (Davi Carlos, Kixenia,
+// writes the chip's area and read mode to it as well (davicarlos, Kixenia,
 // docs/kixenia/kinect/windows-runtime-1.8.md, section 9.2), and titles get
 // 640x480 at 30 frames a second with their color window on, which only such a
 // view gives. Measured on a Kinect for Xbox 360 (model 1414): a view lands at
@@ -2118,7 +2119,7 @@ class KinectCameraLinux : public KinectCamera {
 // thread twice and its NUI thread twice, through NuiCameraElevationGetAngle
 // and XamNuiCameraTiltGetStatus), and each read is a USB control transfer of
 // about 5 ms. So a host thread keeps the state fresh and GetState returns the
-// latest without waiting on USB. Idea from Kixenia by Davi Carlos
+// latest without waiting on USB. Idea from Kixenia by davicarlos
 // (https://github.com/davicarlos/kixenia, commit c14c08987). It reads as often
 // as the console's kernel does, and keeps the same means (KinectMotor::State).
 class KinectMotorLinux : public KinectMotor {
@@ -2191,8 +2192,8 @@ class KinectMotorLinux : public KinectMotor {
     bool sent;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      // The console kernel's stop for this motor (0x30), as found by Davi
-      // Carlos for Kixenia (src/xenia/kernel/util/kinect_detroit.h).
+      // The console kernel's stop for this motor (0x30), as found by
+      // davicarlos for Kixenia (src/xenia/kernel/util/kinect_detroit.h).
       sent = usb_.libusb_control_transfer(handle_, 0x40, 0x30, 0, 0, nullptr, 0,
                                           kControlTimeoutMs) >= 0;
     }

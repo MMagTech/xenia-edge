@@ -408,7 +408,7 @@ bool PsCamDevice::GetLensNumbers(float numbers[4]) {
     return false;
   }
   // The console's camera driver answers from a fixed table of its own, the
-  // same for every sensor, not from the sensor (found by Davi Carlos for
+  // same for every sensor, not from the sensor (found by davicarlos for
   // Kixenia, https://github.com/davicarlos/kixenia); its values aren't known.
   // The Kinect calibration card finds the card in the 640x480 color picture
   // with them, and it measures with the color window on (0x23): the middle

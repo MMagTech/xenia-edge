@@ -30,7 +30,7 @@ class KinectMicrophones;
 struct MicrophoneWindow;
 
 // The Kinect's microphone array as a title's NUI runtime reads it, after
-// KinectAudio in Davi Carlos's kixenia (https://github.com/davicarlos/kixenia).
+// KinectAudio in davicarlos's kixenia (https://github.com/davicarlos/kixenia).
 // The title asks for 16 ms windows with XamVoiceGetMicArrayAudioEx, and does
 // its own echo cancellation in a (MEC) client the console's audio render driver
 // calls every 256-sample frame of 5.33 ms, a tic; a window spans 3 tics and

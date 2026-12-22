@@ -17,7 +17,7 @@ A reference for the code that stands in for the console: the Kinect, and the ava
 
 - **xam**: the system layer, from Microsoft's public system update 2.0.17559.0. An address with no other name beside it is in this xam.
 - **Windows**: Microsoft's public Kinect for Windows SDK 1.8, whose driver runs the same camera.
-- **Kixenia**: Davi Carlos's published notes and code ([Kixenia](https://github.com/davicarlos/kixenia), notes under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). What is marked Kixenia below is theirs, shortened and in our words. We have not read the kernel ourselves, so everything about it is theirs. They also published many of the xam functions below before us; we read those again in xam.
+- **Kixenia**: davicarlos's published notes and code ([Kixenia](https://github.com/davicarlos/kixenia), notes under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). What is marked Kixenia below is theirs, shortened and in our words. We have not read the kernel ourselves, so everything about it is theirs. They also published many of the xam functions below before us; we read those again in xam.
 - **Measured**: on one Kinect, model 1414.
 
 Nothing comes from a development kit, and no code of Microsoft's or a game's was copied. What our code owes to other projects is in the [credits](kinect.md#credits-and-sources).

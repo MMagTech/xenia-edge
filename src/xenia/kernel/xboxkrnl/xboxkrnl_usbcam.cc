@@ -111,7 +111,7 @@ enum class PsCamRequest : uint32_t {
   // and the time in milliseconds at +88, 16.16 fixed point, valid where the
   // flags' bits 1-3 and 0 are set. What the title's runtime calls them and
   // keeps them within is readable in it (4D5308C9: 0x829FE378 and
-  // 0x829FEBC0); +52 and the milliseconds were found by Davi Carlos for Kixenia
+  // 0x829FEBC0); +52 and the milliseconds were found by davicarlos for Kixenia
   // (https://github.com/davicarlos/kixenia, docs/kixenia/kinect/
   // kinect-ajustes-de-camera.md).
   kSetColorSettings = 0x23,
@@ -695,7 +695,7 @@ DECLARE_XBOXKRNL_EXPORT1(PsCamDeviceRequest, kNone, kStub);
 
 // The device door of a sensor whose tilt controller is type 1, the first
 // Kinect for Xbox 360 (model 1414). Of its requests, at +8, only the serial
-// number's is answered (found by Davi Carlos for Kixenia,
+// number's is answered (found by davicarlos for Kixenia,
 // https://github.com/davicarlos/kixenia): 0x770D4, with at +0x1C the buffer's
 // size and at +0x20 the buffer, which gets the number's characters, 16 bits
 // each, little-endian. Read so by xam 17559's XamNuiGetDeviceSerialNumber
@@ -762,7 +762,7 @@ constexpr uint32_t kMcaFirmwareNameSize = 0x50;
 // A message for the firmware's audio processing: its address at +0x14 and
 // size at +0x18 (0x9CBB3FD0, xam 0x81983E98). The sound part sends the
 // microphone calibration it measured, 0x64014 bytes with message number 0
-// (after Davi Carlos's kixenia, usb_audio.h), and the console keeps it in
+// (after davicarlos's kixenia, usb_audio.h), and the console keeps it in
 // MicArrayCalibrate.data. The sound part first writes "DMEC" at its start
 // (0x9CB6B780), kixenia's copy of the file starts "CEMD", so either is
 // taken. Here it's kept on this computer, in the NUI data store, as it came,

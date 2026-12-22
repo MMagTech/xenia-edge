@@ -338,8 +338,9 @@ DECLARE_XAM_EXPORT1(XamNuiCameraElevationSetCallback, kNone, kSketchy);
 // players: when it doesn't know where the floor is, it sweeps the sensor from
 // low to high to find it, then aims from the camera's height above it. The
 // motor tilts to angles relative to gravity, measured by its accelerometer.
-// What xam 17559 hands back, and when it forgets the floor, follow Davi
-// Carlos's reading of it for Kixenia (https://github.com/davicarlos/kixenia,
+// What xam 17559 hands back, and when it forgets the floor, follow
+// davicarlos's reading of it for Kixenia
+// (https://github.com/davicarlos/kixenia,
 // src/xenia/kernel/xam/xam_nui.cc).
 namespace {
 constexpr uint32_t kTiltStatusSignature = make_fourcc("XtSs");
@@ -670,7 +671,7 @@ DECLARE_XAM_EXPORT1(XamNuiGetFanRate, kNone, kStub);
 // went with XamNuiCameraTiltReportStatus. Without a tilt controller xam
 // answers 0x8007048F and sends nothing (xam 17559: 0x816FA3B8 for 0x2B005,
 // 0x816FA418 for 0x2B00A, 0x816FA338 for 0x2B00B). The engine is called here
-// on the asking thread, as Kixenia does (Davi Carlos,
+// on the asking thread, as Kixenia does (davicarlos,
 // https://github.com/davicarlos/kixenia, src/xenia/kernel/xam/xam_nui.cc);
 // which thread xam calls it on isn't known.
 namespace {
@@ -1353,8 +1354,9 @@ constexpr uint32_t kNuiSkeletonTracked = 2;
 // is to follow, the closest across the floor with 0.3 m off for one already
 // tracked and the engaged player first, and writes their tracking IDs into
 // the frame, where the system's frame has room for them: as on the console,
-// past the end of a frame of a title's own size. The same choice as Davi
-// Carlos's ChoosePlayers for Kixenia (https://github.com/davicarlos/kixenia,
+// past the end of a frame of a title's own size. The same choice as
+// davicarlos's ChoosePlayers for Kixenia
+// (https://github.com/davicarlos/kixenia,
 // src/xenia/kernel/xam/xam_nui_hud.cc, BSD-3), checked against the console's
 // code. The Kinect ID setup's wave screen runs its wave detector for each
 // tracked player this counts.

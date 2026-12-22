@@ -635,6 +635,8 @@ bool DecodeModel(std::span<const uint8_t> raw, DecodedModel* model) {
   // first, so vertices split between meshes or along texture seams stay
   // joined when the skeleton moves them. A chunk with an odd count ends the
   // list. A list that doesn't read leaves the vertices as they are.
+  // This follows Kixenia's reading (davicarlos, github.com/davicarlos/kixenia,
+  // src/xenia/kernel/xam/xam_avatar_assets.cc, ApplySeams).
   const size_t vertex_base = model->header[7];
   const size_t vertex_room = gpu_size - vertex_base;
   std::vector<std::pair<size_t, size_t>> seams;
@@ -1470,7 +1472,9 @@ bool BuildAvatarAssets(std::span<const uint8_t> manifest,
           } else if (record[1] >= 0x16 && record[1] <= 0x18) {
             SetColorRecord(record, tints[record[1] - 0x16]);
           } else if (record[1] == 0x1B) {
-            // The light on a part's edges, the same for every part.
+            // The light on a part's edges, the same for every part (found
+            // through davicarlos's Kixenia, github.com/davicarlos/kixenia,
+            // src/xenia/kernel/xam/xam_avatar_assets.cc, QueueParts).
             SetRimLightRecord(record, parsed.colors[0]);
           }
         }
@@ -1523,7 +1527,7 @@ void FlipAvatarAssetsHandedness(AvatarAssets* assets) {
 
 namespace {
 
-// Height and weight, after Kixenia's reading (Davi Carlos, Kixenia's Xenia
+// Height and weight, after Kixenia's reading (davicarlos, Kixenia's Xenia
 // Edge copy, src/xenia/kernel/xam/xam_avatar_assets.cc: ScaleStockSkeleton,
 // ScaleBones, FillWeightFactors and its tables), checked against xam
 // 17559's avatarcore: 0x81975C00 and the functions it calls, the tables at
@@ -1659,7 +1663,7 @@ AvatarBodyScale GetAvatarBodyScale(float weight, float height,
 
 namespace {
 
-// Animations, ported from Kixenia (Davi Carlos, Kixenia's Xenia Edge copy,
+// Animations, ported from Kixenia (davicarlos, Kixenia's Xenia Edge copy,
 // src/xenia/kernel/xam/xam_avatar_assets.cc: LoadAnimation,
 // ReadAnimationTracks, ReadAnimationPairs and ReadAnimationQuantization),
 // checked against xam 17559's avatarcore (0x81968390 and the readers it
@@ -2200,7 +2204,7 @@ std::vector<uint32_t> GetAvatarEditorItems(std::span<const uint32_t> slots,
 
 namespace {
 // What xam's random avatar generator (0x8197FF28) draws from. The tables and
-// the rules are from Davi Carlos's Kixenia (github.com/davicarlos/kixenia,
+// the rules are from davicarlos's Kixenia (github.com/davicarlos/kixenia,
 // src/xenia/kernel/xam/xam_avatar_assets.cc, BSD-3).
 
 // The chance in percent that a male and a female avatar wear a part of each
