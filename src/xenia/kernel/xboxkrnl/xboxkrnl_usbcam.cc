@@ -21,6 +21,8 @@
 #include "xenia/base/logging.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/nui/kinect_camera.h"
+#include "xenia/kernel/nui/nui_data_store.h"
+#include "xenia/kernel/nui/nui_microphones.h"
 #include "xenia/kernel/nui/pscam_device.h"
 #include "xenia/kernel/util/shim_utils.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_private.h"
@@ -739,18 +741,101 @@ DECLARE_XBOXKRNL_EXPORT1(DetroitDeviceRequest, kNone, kSketchy);
 // (1473, tilt controller type 2) also gives the serial number (request 0x2B,
 // read so by xam 17559's XamNuiGetDeviceSerialNumber and the dashboard's
 // Kinect Tuner). The request number is at +0, an event at +0xC and a
-// completion at +0x10. The kernel's side isn't read, so no request is
-// answered: titles here read the microphones through XamVoiceGetMicArrayAudio.
+// completion at +0x10. The kernel's side isn't read: what is answered here is
+// what the Tuner's sound part (Dash.NuiTroubleshooter.lex, 17559) and xam
+// 17559's copy of the same request code take from it. Done at once, so the
+// completion isn't called. Other requests aren't answered: titles read the
+// microphones through XamVoiceGetMicArrayAudio.
+namespace {
+// The array's state, one word back at +4. The sound part's microphone
+// calibration goes on only with 2 (0x9CB6B83C, else 0x8AC80002: "Make sure
+// the sensor is plugged in"); what the other values mean isn't read. xam's
+// firmware update waits for 4 instead (0x819852A0), which isn't done here.
+constexpr uint32_t kMcaGetState = 0x00;
+constexpr uint32_t kMcaStateReady = 2;
+// The name of the firmware running, 0x50 bytes at +0x14. Both callers go on
+// only if it's "Audios" (0x9CBB3CD8, xam 0x81983900), the audio firmware
+// (audios.bin) this emulator uploads before the microphones stream.
+constexpr uint32_t kMcaGetFirmwareName = 0x0C;
+constexpr uint32_t kMcaFirmwareNameSize = 0x50;
+// A message for the firmware's audio processing: its address at +0x14 and
+// size at +0x18 (0x9CBB3FD0, xam 0x81983E98). The sound part sends the
+// microphone calibration it measured, 0x64014 bytes with message number 0
+// (after Davi Carlos's kixenia, usb_audio.h), and the console keeps it in
+// MicArrayCalibrate.data. The sound part first writes "DMEC" at its start
+// (0x9CB6B780), kixenia's copy of the file starts "CEMD", so either is
+// taken. Here it's kept on this computer, in the NUI data store, as it came;
+// nothing is sent to the sensor.
+constexpr uint32_t kMcaSendAudioMessage = 0x0E;
+constexpr uint32_t kAudioCalibrationSize = 0x64014;
+constexpr char kMicCalibrationKey[] = "mic_array_calibration";
+constexpr uint64_t kMicCalibrationVersion = 1;
+
+X_STATUS KeepAudioMessage(uint32_t message_ptr, uint32_t size) {
+  if (!message_ptr || size < 12) {
+    return X_STATUS_INVALID_PARAMETER;
+  }
+  const uint8_t* message =
+      kernel_state()->memory()->TranslateVirtual<const uint8_t*>(message_ptr);
+  const bool calibration_magic = std::memcmp(message, "DMEC", 4) == 0 ||
+                                 std::memcmp(message, "CEMD", 4) == 0;
+  const bool number_zero = std::memcmp(message + 8, "\0\0\0\0", 4) == 0;
+  if (!calibration_magic || !number_zero || size != kAudioCalibrationSize) {
+    XELOGI("Kinect: microphone array message of {} bytes starting "
+           "{:02X} {:02X} {:02X} {:02X}, number {:02X}, not sent",
+           size, message[0], message[1], message[2], message[3],
+           message[8] | message[11]);
+    return X_STATUS_SUCCESS;
+  }
+  if (!kernel_state()->nui_data_store()->Write(
+          nui::NuiDataStore::Kind::kSystem, kMicCalibrationKey,
+          kMicCalibrationVersion, message, size)) {
+    XELOGE("Kinect: the microphone calibration couldn't be kept");
+    return X_STATUS_UNSUCCESSFUL;
+  }
+  XELOGI("Kinect: microphone calibration kept on this computer ({} bytes), "
+         "not sent to the sensor",
+         size);
+  return X_STATUS_SUCCESS;
+}
+}  // namespace
+
 dword_result_t McaDeviceRequest_entry(lpvoid_t request_ptr) {
   if (!request_ptr) {
     return X_STATUS_INVALID_PARAMETER;
   }
-  if (!kernel_state()->kinect_motor()) {
+  if (!kernel_state()->kinect_motor() ||
+      !kernel_state()->nui_microphones()->available()) {
     return X_STATUS_DEVICE_NOT_CONNECTED;
   }
-  const uint32_t code = request_ptr.as<const xe::be<uint32_t>*>()[0];
+  auto* request = request_ptr.as<xe::be<uint32_t>*>();
+  const uint32_t code = request[0];
   static std::set<uint32_t> logged;
-  if (logged.insert(code).second) {
+  const bool first = logged.insert(code).second;
+  switch (code) {
+    case kMcaGetState:
+      if (first) {
+        XELOGI("Kinect: title asks the microphone array's state. Answered: {}",
+               kMcaStateReady);
+      }
+      request[1] = kMcaStateReady;
+      return X_STATUS_SUCCESS;
+    case kMcaGetFirmwareName: {
+      if (first) {
+        XELOGI("Kinect: title asks the microphone array's firmware. "
+               "Answered: Audios");
+      }
+      char* name = request_ptr.as<char*>() + 0x14;
+      std::memset(name, 0, kMcaFirmwareNameSize);
+      std::memcpy(name, "Audios", 6);
+      return X_STATUS_SUCCESS;
+    }
+    case kMcaSendAudioMessage:
+      return KeepAudioMessage(request[5], request[6]);
+    default:
+      break;
+  }
+  if (first) {
     XELOGI("Kinect: title asks the microphone array's door {:X}. Answered: "
            "not supported",
            code);
