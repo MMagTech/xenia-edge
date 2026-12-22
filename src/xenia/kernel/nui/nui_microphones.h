@@ -74,6 +74,7 @@ class NuiMicrophones {
   void StartThread();
   void ThreadMain();
   void Tick();
+  void SendPlayedFrame();
   void CompleteRequest(const Request& request, uint16_t tic);
   void LogLevels(const MicrophoneWindow& window, bool have_window);
 

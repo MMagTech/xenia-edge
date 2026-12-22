@@ -60,6 +60,8 @@ class MicrophoneWindowQueue {
 class KinectMicrophones {
  public:
   static constexpr uint32_t kSampleRate = 16000;
+  // A frame of the sound being played: 256 samples at 48 kHz of 6 channels.
+  static constexpr uint32_t kPlayedFrameSamples = 256 * 6;
   // The microphone calibration the Kinect Tuner measures, as the message the
   // audio firmware takes: "CEMD", two zero words, then 0x64008 bytes.
   static constexpr uint32_t kCalibrationSize = 0x64014;
@@ -76,6 +78,10 @@ class KinectMicrophones {
   virtual std::string name() const = 0;
   // The next window; false if none is ready.
   virtual bool ReadWindow(MicrophoneWindow& window) = 0;
+  // Whether the sensor cancels the sound being played itself, and that sound,
+  // interleaved, a frame every 5.33 ms.
+  virtual bool takes_played_sound() const { return false; }
+  virtual void AddPlayedFrame(const int16_t* samples) {}
 };
 
 }  // namespace nui

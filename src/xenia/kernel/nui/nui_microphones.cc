@@ -16,6 +16,8 @@
 #include <cstring>
 #include <thread>
 
+#include "xenia/apu/audio_driver.h"
+#include "xenia/apu/audio_system.h"
 #include "xenia/base/byte_order.h"
 #include "xenia/base/clock.h"
 #include "xenia/base/cvar.h"
@@ -33,6 +35,7 @@
 
 DECLARE_bool(log_kinect);
 DECLARE_string(kinect_microphone);
+DECLARE_bool(kinect_sensor_echo_cancellation);
 
 DEFINE_bool(kinect_send_microphone_calibration, false,
             "Send the microphone calibration made in the Kinect Tuner's sound "
@@ -88,7 +91,8 @@ void NuiMicrophones::OpenSource() {
   // 0x817F9550, XamNatalDeviceAudioCalibrate).
   std::vector<uint8_t> calibration;
   uint64_t version = 0;
-  if (cvars::kinect_send_microphone_calibration &&
+  if ((cvars::kinect_send_microphone_calibration ||
+       cvars::kinect_sensor_echo_cancellation) &&
       (!kernel_state_->nui_data_store()->Read(NuiDataStore::Kind::kSystem,
                                               kCalibrationKey, version,
                                               calibration) ||
@@ -236,6 +240,42 @@ void NuiMicrophones::Tick() {
     uint64_t args[] = {callback_arg};
     kernel_state_->processor()->Execute(thread_->thread_state(), callback, args,
                                         xe::countof(args));
+  }
+  if (cvars::kinect_sensor_echo_cancellation) {
+    SendPlayedFrame();
+  }
+}
+
+// The console's xam does this in an echo cancellation client of its own (xam
+// 17559, 0x817F91C8, 0x817F9078): the last frame played, a plane of 256 floats
+// per channel, goes to the sensor as interleaved integers.
+void NuiMicrophones::SendPlayedFrame() {
+  constexpr uint32_t kChannels = apu::AudioDriver::kFrameChannelsDefault;
+  constexpr uint32_t kSamples =
+      KinectMicrophones::kPlayedFrameSamples / kChannels;
+  static_assert(KinectMicrophones::kPlayedFrameSamples ==
+                apu::AudioDriver::kFrameSamplesMax);
+  apu::AudioSystem* audio_system = kernel_state_->emulator()->audio_system();
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!audio_system || !source_ || !source_->takes_played_sound()) {
+      return;
+    }
+  }
+  uint8_t frame[apu::AudioDriver::kFrameSizeMax];
+  audio_system->CaptureLastFrame(frame);
+  int16_t samples[KinectMicrophones::kPlayedFrameSamples];
+  for (uint32_t c = 0; c < kChannels; ++c) {
+    for (uint32_t i = 0; i < kSamples; ++i) {
+      const float sample = xe::load_and_swap<float>(
+          frame + (c * kSamples + i) * sizeof(float));
+      samples[i * kChannels + c] =
+          int16_t(std::clamp(sample, -1.0f, 1.0f) * 32767.0f);
+    }
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (source_) {
+    source_->AddPlayedFrame(samples);
   }
 }
 

@@ -47,6 +47,15 @@ DEFINE_int32(kinect_microphone_gain, 8,
              "Training hears \"Xbox\" at 1 but the command after it only at "
              "8).",
              "Kernel");
+DEFINE_bool(kinect_sensor_echo_cancellation, false,
+            "Give the Kinect the sound being played, and titles its own mix of "
+            "the microphones with that sound taken out, in place of their "
+            "average. For this, the copy of the audio firmware loaded into the "
+            "sensor's working memory is changed to be read more often; nothing "
+            "permanent is written to the sensor, which forgets it when it "
+            "loses power. A sensor already awake has to lose power first. "
+            "Linux only, audio firmware 2.1.810 only.",
+            "Kernel");
 
 namespace xe {
 namespace kernel {
@@ -201,10 +210,26 @@ constexpr int kMicrophonePacketBytes = 524;
 constexpr int kMicrophoneHeaderBytes = 12;
 constexpr uint32_t kMicrophonePacketMagic = 0x80000080;
 constexpr int kSpeakerPacketBytes = 76;
+constexpr int kSpeakerHeaderBytes = 4;
 constexpr int kTransferCount = 8;
 constexpr int kPacketsPerTransfer = 16;
+// How often the microphone endpoint asks to be read (bInterval 5): once every
+// 16 microframes, 2 ms. The raw microphones fill that, so the processed mix
+// stops once the firmware is out of buffers.
+constexpr int kMicrophoneIntervalMicroframes = 16;
+// The instruction in audios.bin 2.1.810 that writes that bInterval in the
+// device's description of itself (0x82324, strb r7,[r1,#0x26], where r7 is 5),
+// and the same with r2, which holds 3 since 0x82298: once every 0.5 ms.
+constexpr uint32_t kIntervalFirmwareBase = 0x80000;
+constexpr uint32_t kIntervalFirmwareSize = 0x73E00;
+constexpr uint32_t kIntervalValueOffset = 0x2298;
+constexpr uint32_t kIntervalValueWord = 0xE3A02003;
+constexpr uint32_t kIntervalOffset = 0x2324;
+constexpr uint32_t kIntervalWord = 0xE5C17026;
+constexpr uint32_t kIntervalFasterWord = 0xE5C12026;
 // Channels 2 to 9 as bits 1 to 8.
 constexpr uint32_t kRawChannels = 0x1FE;
+constexpr uint32_t kProcessedChannel = 0x1;
 
 class KinectMicrophonesLinux : public KinectMicrophones {
  public:
@@ -247,9 +272,23 @@ class KinectMicrophonesLinux : public KinectMicrophones {
             "FFFE07DF00000001 from an Xbox 360 system update");
         return false;
       }
+      if (cvars::kinect_sensor_echo_cancellation) {
+        ReadFaster(firmware);
+      }
       if (!UploadFirmware(firmware) || !Reopen()) {
         return false;
       }
+    }
+    microphone_interval_ = MicrophoneInterval();
+    use_processed_ = cvars::kinect_sensor_echo_cancellation &&
+                     microphone_interval_ < kMicrophoneIntervalMicroframes;
+    if (use_processed_) {
+      XELOGI("Kinect: the sensor cancels the sound being played");
+    } else if (cvars::kinect_sensor_echo_cancellation) {
+      XELOGW(
+          "Kinect: the sensor can't cancel the sound being played: its audio "
+          "firmware is another version, or was already running, until the "
+          "sensor loses power");
     }
     for (int interface_number = 0; interface_number < 2; ++interface_number) {
       if (usb_.libusb_kernel_driver_active(handle_, interface_number) == 1) {
@@ -283,7 +322,24 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     return queue_.Pop(window);
   }
 
+  bool takes_played_sound() const override { return use_processed_; }
+
+  void AddPlayedFrame(const int16_t* samples) override {
+    std::lock_guard<std::mutex> lock(played_mutex_);
+    std::copy_n(samples, kPlayedFrameSamples,
+                played_[played_written_ % kPlayedCapacity]);
+    ++played_written_;
+    if (played_written_ - played_read_ > kPlayedMaxBacklog) {
+      played_read_ = played_written_ - kPlayedPrime;
+    }
+  }
+
  private:
+  static constexpr uint64_t kPlayedCapacity = 16;
+  static constexpr uint64_t kPlayedPrime = 2;
+  static constexpr uint64_t kPlayedMaxBacklog = 6;
+  static_assert(kPlayedMaxBacklog < kPlayedCapacity);
+
   int InterfaceCount() {
     libusb_config_descriptor* config = nullptr;
     if (usb_.libusb_get_active_config_descriptor(
@@ -293,6 +349,45 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     const int count = config->bNumInterfaces;
     usb_.libusb_free_config_descriptor(config);
     return count;
+  }
+
+  // In microframes, from the microphone endpoint's description.
+  int MicrophoneInterval() {
+    int interval = kMicrophoneIntervalMicroframes;
+    libusb_config_descriptor* config = nullptr;
+    if (usb_.libusb_get_active_config_descriptor(
+            usb_.libusb_get_device(handle_), &config) < 0) {
+      return interval;
+    }
+    if (config->bNumInterfaces && config->interface[0].num_altsetting) {
+      const libusb_interface_descriptor& setting =
+          config->interface[0].altsetting[0];
+      for (int i = 0; i < setting.bNumEndpoints; ++i) {
+        const libusb_endpoint_descriptor& endpoint = setting.endpoint[i];
+        if (endpoint.bEndpointAddress == kMicrophoneEndpoint) {
+          interval = 1 << (std::clamp<int>(endpoint.bInterval, 1, 16) - 1);
+        }
+      }
+    }
+    usb_.libusb_free_config_descriptor(config);
+    return interval;
+  }
+
+  // Has the microphone endpoint ask to be read every 0.5 ms, in this copy of
+  // the firmware only, which goes to the sensor's working memory. Left as it
+  // is if it isn't the version this was read in.
+  static void ReadFaster(std::vector<uint8_t>& firmware) {
+    if (firmware.size() < kIntervalFirmwareSize ||
+        LoadLe32(firmware.data() + 12) != kIntervalFirmwareBase ||
+        LoadLe32(firmware.data() + 16) != kIntervalFirmwareSize ||
+        LoadLe32(firmware.data() + kIntervalValueOffset) !=
+            kIntervalValueWord ||
+        LoadLe32(firmware.data() + kIntervalOffset) != kIntervalWord) {
+      return;
+    }
+    for (int b = 0; b < 4; ++b) {
+      firmware[kIntervalOffset + b] = uint8_t(kIntervalFasterWord >> (b * 8));
+    }
   }
 
   bool Bulk(unsigned char endpoint, uint8_t* data, int bytes,
@@ -453,9 +548,15 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     // All submitted before the event thread, which owns the speaker packets'
     // numbering from then on.
     bool ok = true;
+    // As much time in a transfer however often the endpoint is read.
+    const int microphone_packets =
+        std::max(kPacketsPerTransfer * kMicrophoneIntervalMicroframes /
+                     microphone_interval_,
+                 1);
     for (int i = 0; ok && i < kTransferCount; ++i) {
-      ok = Submit(kMicrophoneEndpoint, kMicrophonePacketBytes) &&
-           Submit(kSpeakerEndpoint, kSpeakerPacketBytes);
+      ok = Submit(kMicrophoneEndpoint, kMicrophonePacketBytes,
+                  microphone_packets) &&
+           Submit(kSpeakerEndpoint, kSpeakerPacketBytes, kPacketsPerTransfer);
     }
     event_thread_ = std::thread([this]() {
       timeval timeout = {0, 50000};
@@ -489,16 +590,15 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     transfers_.clear();
   }
 
-  bool Submit(unsigned char endpoint, int packet_bytes) {
-    libusb_transfer* transfer = usb_.libusb_alloc_transfer(kPacketsPerTransfer);
+  bool Submit(unsigned char endpoint, int packet_bytes, int packets) {
+    libusb_transfer* transfer = usb_.libusb_alloc_transfer(packets);
     if (!transfer) {
       return false;
     }
-    buffers_.emplace_back(size_t(packet_bytes) * kPacketsPerTransfer);
+    buffers_.emplace_back(size_t(packet_bytes) * packets);
     libusb_fill_iso_transfer(transfer, handle_, endpoint,
-                             buffers_.back().data(),
-                             packet_bytes * kPacketsPerTransfer,
-                             kPacketsPerTransfer, OnTransfer, this, 0);
+                             buffers_.back().data(), packet_bytes * packets,
+                             packets, OnTransfer, this, 0);
     libusb_set_iso_packet_lengths(transfer, unsigned(packet_bytes));
     if (endpoint == kSpeakerEndpoint) {
       FillSpeakerPackets(transfer);
@@ -538,8 +638,37 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     }
   }
 
-  // Silence, with the window and sequence numbers libfreenect found the
-  // firmware needs.
+  // The next of the sound being played, whose frames run on from one packet to
+  // the next: 128 packets hold three. Silence if none has come.
+  void ReadPlayed(uint8_t* out, size_t bytes) {
+    while (bytes) {
+      if (played_offset_ == sizeof(played_current_)) {
+        played_offset_ = 0;
+        std::lock_guard<std::mutex> lock(played_mutex_);
+        const uint64_t ready = played_written_ - played_read_;
+        played_primed_ = ready >= (played_primed_ ? 1 : kPlayedPrime);
+        if (played_primed_) {
+          std::memcpy(played_current_, played_[played_read_ % kPlayedCapacity],
+                      sizeof(played_current_));
+          ++played_read_;
+        } else {
+          std::memset(played_current_, 0, sizeof(played_current_));
+        }
+      }
+      const size_t part =
+          std::min(bytes, sizeof(played_current_) - played_offset_);
+      std::memcpy(
+          out,
+          reinterpret_cast<const uint8_t*>(played_current_) + played_offset_,
+          part);
+      out += part;
+      bytes -= part;
+      played_offset_ += part;
+    }
+  }
+
+  // Silence, or the sound being played if the sensor cancels it, with the
+  // window and sequence numbers libfreenect found the firmware needs.
   void FillSpeakerPackets(libusb_transfer* transfer) {
     uint8_t* packet = transfer->buffer;
     for (int i = 0; i < transfer->num_iso_packets; ++i) {
@@ -558,6 +687,10 @@ class KinectMicrophonesLinux : public KinectMicrophones {
             0x05);
       }
       packet[3] = marker;
+      if (use_processed_) {
+        ReadPlayed(packet + kSpeakerHeaderBytes,
+                   kSpeakerPacketBytes - kSpeakerHeaderBytes);
+      }
       ++speaker_sequence_;
       ++speaker_counter_;
       speaker_time_ += speaker_parity_ == 1 ? 6 : 5;
@@ -588,11 +721,20 @@ class KinectMicrophonesLinux : public KinectMicrophones {
       assembling_window_ = window;
       assembling_channels_ = 0;
     }
-    // The processed mix (channel 1) is left out, see FinishWindow.
+    const uint8_t* samples = packet + kMicrophoneHeaderBytes;
     if (channel == 1) {
+      // Left out unless it keeps coming, see FinishWindow. As it is: the
+      // firmware sets its level itself (0x8AAA0, from 0x8A460), so it needs no
+      // kinect_microphone_gain.
+      if (use_processed_) {
+        for (uint32_t i = 0; i < MicrophoneWindow::kSamples; ++i) {
+          assembling_.processed[i] =
+              int16_t(samples[i * 2] | samples[i * 2 + 1] << 8);
+        }
+        assembling_channels_ |= kProcessedChannel;
+      }
       return;
     }
-    const uint8_t* samples = packet + kMicrophoneHeaderBytes;
     const uint32_t half_samples = MicrophoneWindow::kSamples / 2;
     int32_t* out = assembling_.microphones[(channel - 2) / 2] +
                    (channel - 2) % 2 * half_samples;
@@ -609,12 +751,16 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     if ((assembling_channels_ & kRawChannels) != kRawChannels) {
       return;
     }
+    if (assembling_channels_ & kProcessedChannel) {
+      queue_.Push(assembling_);
+      return;
+    }
     // The firmware stops sending its processed mix a few windows after
     // starting, with the array calibration a console makes in its Kinect audio
     // tuning as without it, so the microphones' average stands in for all of
     // it. It runs out of packets: the endpoint asks to be read every 2 ms, 8
-    // packets a window, which the raw microphones alone fill. Read every
-    // 0.5 ms, the mix came in every window.
+    // packets a window, which the raw microphones alone fill
+    // (kinect_sensor_echo_cancellation).
     for (uint32_t i = 0; i < MicrophoneWindow::kSamples; ++i) {
       int64_t sum = 0;
       for (uint32_t m = 0; m < MicrophoneWindow::kMicrophones; ++m) {
@@ -647,6 +793,18 @@ class KinectMicrophonesLinux : public KinectMicrophones {
   MicrophoneWindow assembling_ = {};
   uint16_t assembling_window_ = 0;
   uint32_t assembling_channels_ = 0;
+  int16_t played_current_[kPlayedFrameSamples] = {};
+  size_t played_offset_ = sizeof(played_current_);
+  bool played_primed_ = false;
+
+  // Set before the event thread starts.
+  int microphone_interval_ = kMicrophoneIntervalMicroframes;
+  bool use_processed_ = false;
+
+  std::mutex played_mutex_;
+  int16_t played_[kPlayedCapacity][kPlayedFrameSamples] = {};
+  uint64_t played_written_ = 0;
+  uint64_t played_read_ = 0;
 
   MicrophoneWindowQueue queue_;
 };
