@@ -735,6 +735,30 @@ dword_result_t DetroitDeviceRequest_entry(lpvoid_t request_ptr) {
 }
 DECLARE_XBOXKRNL_EXPORT1(DetroitDeviceRequest, kNone, kSketchy);
 
+// The device door of the Kinect's microphone array, which on the later model
+// (1473, tilt controller type 2) also gives the serial number (request 0x2B,
+// read so by xam 17559's XamNuiGetDeviceSerialNumber and the dashboard's
+// Kinect Tuner). The request number is at +0, an event at +0xC and a
+// completion at +0x10. The kernel's side isn't read, so no request is
+// answered: titles here read the microphones through XamVoiceGetMicArrayAudio.
+dword_result_t McaDeviceRequest_entry(lpvoid_t request_ptr) {
+  if (!request_ptr) {
+    return X_STATUS_INVALID_PARAMETER;
+  }
+  if (!kernel_state()->kinect_motor()) {
+    return X_STATUS_DEVICE_NOT_CONNECTED;
+  }
+  const uint32_t code = request_ptr.as<const xe::be<uint32_t>*>()[0];
+  static std::set<uint32_t> logged;
+  if (logged.insert(code).second) {
+    XELOGI("Kinect: title asks the microphone array's door {:X}. Answered: "
+           "not supported",
+           code);
+  }
+  return X_STATUS_NOT_SUPPORTED;
+}
+DECLARE_XBOXKRNL_EXPORT1(McaDeviceRequest, kNone, kSketchy);
+
 X_STATUS AnswerPsCamRequest(lpvoid_t request_ptr, nui::PsCamDevice* device) {
   auto request = request_ptr.as<xe::be<uint32_t>*>();
   switch (PsCamRequest(uint32_t(request[0]))) {

@@ -104,6 +104,12 @@ dword_result_t EtxProducerUnregister_entry(
 }
 DECLARE_XBOXKRNL_EXPORT1(EtxProducerUnregister, kNone, kStub);
 
+// Logs one event of a registered producer. Nothing collects events here.
+dword_result_t EtxProducerLog_entry(dword_t registration, dword_t event) {
+  return X_STATUS_SUCCESS;
+}
+DECLARE_XBOXKRNL_EXPORT2(EtxProducerLog, kNone, kStub, kHighFrequency);
+
 // The kernel's LZX decompression as cabinets use it. A context keeps the
 // stream and each call passes one compressed frame.
 //

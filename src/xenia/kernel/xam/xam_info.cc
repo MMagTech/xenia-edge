@@ -612,6 +612,13 @@ dword_result_t XamLoaderGetLaunchDataSize_entry(lpdword_t size_ptr) {
 }
 DECLARE_XAM_EXPORT1(XamLoaderGetLaunchDataSize, kNone, kSketchy);
 
+// The Direct3D version the running title was built with. xam 17559
+// (0x8169CE48) answers a word its loader keeps for a title of one kind, and 0
+// for any other. Where that word comes from isn't read, so here it's always 0.
+// The dashboard's Kinect Tuner only puts it in a usage report.
+dword_result_t XamLoaderGetCurrentTitleD3DVersion_entry() { return 0; }
+DECLARE_XAM_EXPORT1(XamLoaderGetCurrentTitleD3DVersion, kNone, kSketchy);
+
 dword_result_t XamLoaderGetLaunchData_entry(lpvoid_t buffer_ptr,
                                             dword_t buffer_size) {
   auto xam = kernel_state()->GetKernelModule<XamModule>("xam.xex");

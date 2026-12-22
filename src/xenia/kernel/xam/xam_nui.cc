@@ -1033,15 +1033,67 @@ dword_result_t XamIsNatalPlaybackEnabled_entry(unknown_t unk1, unknown_t unk2) {
 }
 DECLARE_XAM_EXPORT2(XamIsNatalPlaybackEnabled, kNone, kStub, kHighFrequency);
 
+// Console setting 7/9's flag for the Kinect's microphones switched off for
+// chat, set by the Kinect Tuner's sound part through XamNuiEnableChatMic.
+constexpr uint32_t kConsoleNuiChatMicOff = 0x8;
+constexpr uint32_t kConsoleNuiSize = 0x1C;
+
+static bool ReadConsoleNuiSetting(uint8_t* setting) {
+  XConfig* xconfig = kernel_state()->xconfig();
+  if (xconfig->GetSettingSize(XCONFIG_CONSOLE_CATEGORY, XCONFIG_CONSOLE_NUI) !=
+      kConsoleNuiSize) {
+    return false;
+  }
+  xconfig->ReadSetting(XCONFIG_CONSOLE_CATEGORY, XCONFIG_CONSOLE_NUI, setting);
+  return true;
+}
+
+// Whether the Kinect's microphones may be used for chat: TRUE unless flag 0x8
+// of console setting 7/9 is set, and TRUE if the setting can't be read (xam
+// 17559 0x816F9E90). A console never switched off answers TRUE.
 dword_result_t XamNuiIsChatMicEnabled_entry() {
-  /* Notes:
-     - call ExGetXConfigSetting(7,9,&xconfig_nui,0x1c,local_40);
-     - check xconfig_nui.flag & 0x8
-     - return True or false based on result
-  */
-  return false;
+  uint8_t setting[kConsoleNuiSize] = {};
+  if (!ReadConsoleNuiSetting(setting)) {
+    return 1;
+  }
+  return (xe::load_and_swap<uint32_t>(setting) & kConsoleNuiChatMicOff) ? 0
+                                                                          : 1;
 }
 DECLARE_XAM_EXPORT1(XamNuiIsChatMicEnabled, kNone, kImplemented);
+
+// Switches the microphones for chat on or off in console setting 7/9, written
+// back only if it could be read (xam 17559 0x816F9ED8, through 0x816F9C38).
+// xam then sends the microphone array a request with McaDeviceRequest and
+// answers its status; that request isn't read, so it isn't sent here and the
+// answer is success. xam's own caller ignores it.
+dword_result_t XamNuiEnableChatMic_entry(dword_t enable) {
+  uint8_t setting[kConsoleNuiSize] = {};
+  if (ReadConsoleNuiSetting(setting)) {
+    uint32_t flags = xe::load_and_swap<uint32_t>(setting);
+    flags = enable ? (flags & ~kConsoleNuiChatMicOff)
+                   : (flags | kConsoleNuiChatMicOff);
+    xe::store_and_swap<uint32_t>(setting, flags);
+    kernel_state()->xconfig()->WriteStoredSetting(
+        XCONFIG_CONSOLE_CATEGORY, XCONFIG_CONSOLE_NUI, setting,
+        kConsoleNuiSize);
+  }
+  XELOGI("Kinect: chat microphone {}", enable ? "on" : "off");
+  return X_ERROR_SUCCESS;
+}
+DECLARE_XAM_EXPORT1(XamNuiEnableChatMic, kNone, kImplemented);
+
+// A usage report that the Kinect's settings changed, sent by the Kinect
+// Tuner. xam 17559 (0x816B40D0) first asks a system app whether reports are
+// taken, then fills in each value it wasn't given (the play space, the chat
+// microphone, a speech setting) and hands them to a report session only if
+// one was started. None is here, so nothing is sent.
+void XamReportKinectSettingsChangedEvent_entry(dword_t reason,
+                                               lpdword_t first,
+                                               lpdword_t chat_mic,
+                                               lpdword_t third) {
+  XELOGI("Kinect: settings changed report {:X}, not kept", uint32_t(reason));
+}
+DECLARE_XAM_EXPORT1(XamReportKinectSettingsChangedEvent, kNone, kStub);
 
 /* HUD Notes:
    - XamNuiHudGetEngagedTrackingID, XamNuiHudIsEnabled,

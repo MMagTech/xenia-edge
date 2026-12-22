@@ -193,6 +193,17 @@ dword_result_t XAudioSubmitRenderDriverFrame_entry(lpunknown_t driver_ptr,
 DECLARE_XBOXKRNL_EXPORT2(XAudioSubmitRenderDriverFrame, kAudio, kImplemented,
                          kHighFrequency);
 
+// Overrides the speaker configuration for a while: the dashboard's Kinect
+// Tuner turns it on (0xC0000000) before playing its calibration tones and
+// off again after (0x40000000 with the saved high half). The kernel isn't
+// read. Host output keeps its own channel layout and the guest mixes 5.1
+// frames regardless, so there is nothing to override here.
+dword_result_t XAudioOverrideSpeakerConfig_entry(dword_t config) {
+  XELOGI("XAudioOverrideSpeakerConfig({:08X})", uint32_t(config));
+  return X_ERROR_SUCCESS;
+}
+DECLARE_XBOXKRNL_EXPORT1(XAudioOverrideSpeakerConfig, kAudio, kSketchy);
+
 // The echo cancellation (MEC) client of a Kinect title's NUI audio,
 // {callback, argument}: called every 256-sample frame of the render driver
 // (5.33 ms, a tic), when it reads the microphones and the frame played.

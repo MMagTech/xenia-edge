@@ -1408,6 +1408,45 @@ DECLARE_XAM_EXPORT1(XamCacheOpenFile, kContent, kStub);
 dword_result_t XamCacheReset_entry(dword_t cache_type) { return 1; }
 DECLARE_XAM_EXPORT1(XamCacheReset, kContent, kStub);
 
+// Whether xam 17559 knows a cache type (0x81675BD0): 1 to 0x21, but for 4, 6,
+// 10 and 17.
+static bool IsKnownCacheType(uint32_t cache_type) {
+  if (cache_type < 1 || cache_type > 0x21) {
+    return false;
+  }
+  return cache_type != 4 && cache_type != 6 && cache_type != 10 &&
+         cache_type != 17;
+}
+
+// What xam 17559 answers when the cache partition can't be opened
+// (0x81678A48, 0x81678C20): ERROR_CAN_NOT_COMPLETE. As with XamCacheOpenFile
+// there is no cache partition here, so a known type gets that. The
+// dashboard's Kinect Tuner then keeps its microphone calibration only in the
+// content file it writes too.
+constexpr X_RESULT kCacheUnavailable = X_RESULT_FROM_WIN32(0x000003EBL);
+
+// Stores a whole file in the cache under its type and name.
+dword_result_t XamCacheStoreFile_entry(dword_t cache_type, dword_t name,
+                                       dword_t unknown, dword_t version,
+                                       lpvoid_t buffer, dword_t buffer_size) {
+  if (!IsKnownCacheType(cache_type)) {
+    return X_ERROR_INVALID_PARAMETER;
+  }
+  return kCacheUnavailable;
+}
+DECLARE_XAM_EXPORT1(XamCacheStoreFile, kContent, kStub);
+
+// Reads a whole file of the cache back, or its size with no buffer.
+dword_result_t XamCacheFetchFile_entry(dword_t cache_type, dword_t name,
+                                       dword_t unknown, lpvoid_t info,
+                                       lpvoid_t buffer, lpdword_t size_ptr) {
+  if (!IsKnownCacheType(cache_type)) {
+    return X_ERROR_INVALID_PARAMETER;
+  }
+  return kCacheUnavailable;
+}
+DECLARE_XAM_EXPORT1(XamCacheFetchFile, kContent, kStub);
+
 // XamXlfs* run the queue that uploads files to Xbox LIVE file storage. Xenia
 // has no upload queue. Starting one fails whether or not a profile is signed in
 // to LIVE. Callers carry on without it. The first argument is unused.
