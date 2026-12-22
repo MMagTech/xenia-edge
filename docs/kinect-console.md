@@ -76,7 +76,7 @@ A game asks the version first. From 5.1 it asks 0x0E and gets the sensor's own c
 - The frame width those curves use is 1280. Source: measured over 200 frames. Kixenia's notes say 640.
 - The last value a game reads of the 0x0B answer ends at 0x1076. It is on the game's stack, so writing more would crash the game. Source: 4D5308C9 at 0x82A051D8.
 
-This code answers with zeros, which a game takes as "color and depth already match", and moves the color picture itself, by one fixed amount.
+This code answers with zeros, which a game takes as "color and depth already match", and enlarges (by 1 / 0.915) and moves the color picture itself, by one fixed amount.
 
 ### Frame timing (0x19, 0x0F)
 
