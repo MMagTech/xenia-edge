@@ -857,6 +857,48 @@ void LaunchHostTitle(const std::filesystem::path& host_path, uint32_t flags) {
   StartTitle(loader_data, host_path, {}, {});
 }
 
+// The kind of launch data that names a dashboard add-on for the dashboard to
+// load, as the console's Kinect Tuner writes it (Guide.NuiTroubleshooter.xex
+// 17559, 0x90112320 to 0x90112350): +4 the kind, +0xC the add-on's name.
+constexpr uint32_t kDashboardAddOnLaunchDataKind = 0x3F;
+
+static std::filesystem::path InstalledDashboardPath() {
+  return kernel_state()->emulator()->system_files_path() / "flash" /
+         "dash.xex";
+}
+
+bool DashboardAddOnInstalled(std::string_view name) {
+  std::error_code ec;
+  if (!std::filesystem::exists(InstalledDashboardPath(), ec)) {
+    return false;
+  }
+  const std::string path = FindSystemExtFile(name);
+  return !path.empty() && kernel_state()->file_system()->ResolvePath(path);
+}
+
+// The console's Tuner (0x901113E8) sets the launch data, then hands it to the
+// dashboard with a notification if the dashboard is running, else launches
+// the dashboard with it (XamLoaderLaunchTitleEx with no name).
+void OpenDashboardAddOn(uint32_t user_index, std::string_view name) {
+  std::vector<uint8_t> data(MAX_LAUNCH_DATA_SIZE, 0);
+  xe::store_and_swap<uint32_t>(data.data() + 4, kDashboardAddOnLaunchDataKind);
+  std::memcpy(data.data() + 0xC, name.data(),
+              std::min<size_t>(name.size(), MAX_LAUNCH_DATA_SIZE - 0xC - 1));
+  auto& loader_data =
+      kernel_state()->GetKernelModule<XamModule>("xam.xex")->loader_data();
+  loader_data.launch_data_present = true;
+  loader_data.launch_data = std::move(data);
+  if (kernel_state()->title_id() == kDashboardID) {
+    XELOGI("Kinect Tuner: handing {} to the running dashboard", name);
+    kernel_state()->BroadcastNotification(
+        kXNotificationSystemDashboard,
+        (user_index << 16) | kDashboardAddOnLaunchDataKind);
+    return;
+  }
+  XELOGI("Kinect Tuner: starting the dashboard with {}", name);
+  LaunchHostTitle(InstalledDashboardPath(), 0);
+}
+
 void XamLoaderLaunchTitle_entry(lpstring_t raw_name_ptr, dword_t flags) {
   LaunchTitle(raw_name_ptr ? raw_name_ptr.value() : std::string(), {},
               flags | 4);

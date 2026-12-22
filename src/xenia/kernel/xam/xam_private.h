@@ -36,6 +36,16 @@ void LaunchTitle(std::string path, std::string_view d_drive_path,
 // Doesn't return.
 void LaunchHostTitle(const std::filesystem::path& host_path, uint32_t flags);
 
+// The dashboard's add-ons the console's Kinect Tuner opens:
+// dash.NuiTroubleshooter.lex (the background noise test) and
+// dash.FieldCalibration.lex (the calibration card). Whether the player's
+// system files hold the dashboard and the add-on named.
+bool DashboardAddOnInstalled(std::string_view name);
+// Opens the add-on the way the console's Tuner does: launch data of kind 0x3F
+// naming it, handed to the running dashboard with notification 0x80040016,
+// else the dashboard started with it.
+void OpenDashboardAddOn(uint32_t user_index, std::string_view name);
+
 // Loads the XUI string table |file_name| names in |module|'s |section|
 // package, or the section itself without a name, as XuiLoadStringTableFromFile
 // does.

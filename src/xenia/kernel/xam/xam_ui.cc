@@ -1738,15 +1738,10 @@ dword_result_t XamShowNuiTroubleshooterUI_entry(dword_t user_index,
     return true;
   };
 
-  kernel_state()->xam_state()->is_xam_dialog_present_.store(true);
-  // 0x400000: a title that needs a Kinect and found none.
-  if ((flags & 0x400000) || !xeXamNuiCanRunTunerStep()) {
-    show("NUI Troubleshooter",
-         "The game has indicated there is a problem with NUI (Kinect).");
-  } else {
-    // The console's Tuner step for the play space: the running title's own
-    // Kinect runtime finds the floor and the default viewing angle, and the
-    // result is kept for every title (xam_nui.cc).
+  // The console's Tuner step for the play space: the running title's own
+  // Kinect runtime finds the floor and the default viewing angle, and the
+  // result is kept for every title (xam_nui.cc).
+  auto run_play_space_step = [&]() {
     show("Kinect Tuner",
          "Kinect will now look for the floor and set its default viewing "
          "angle, and keep it for your games. Keep the floor in front of the "
@@ -1772,12 +1767,88 @@ dword_result_t XamShowNuiTroubleshooterUI_entry(dword_t user_index,
              "was saved.");
         break;
     }
+  };
+  // Shows the buttons and waits for a choice: its index, or -1 for none.
+  auto choose = [&](const std::string& text,
+                    const std::vector<std::string>& buttons) {
+    auto chosen = std::make_shared<int32_t>(-1);
+    if (!display_window || !imgui_drawer) {
+      return *chosen;
+    }
+    xe::hid::InputSystem* input_system = emulator->input_system();
+    xe::threading::Fence fence;
+    if (!xeXamShowDialog<MessageBoxDialog>(
+            [&]() {
+              return new MessageBoxDialog(imgui_drawer, input_system,
+                                          "Kinect Tuner", text, buttons, 0);
+            },
+            [chosen](MessageBoxDialog* dialog) {
+              if (!dialog->cancelled()) {
+                *chosen = int32_t(dialog->chosen_button());
+              }
+            },
+            &fence)) {
+      return *chosen;
+    }
+    GuestScheduler::WaitOnFence(fence);
+    return *chosen;
+  };
+
+  // The console's Tuner opens these two parts of it as the dashboard's own
+  // add-ons. With the player's system files they run here as on a console.
+  constexpr std::string_view kNoiseAddOn = "dash.NuiTroubleshooter.lex";
+  constexpr std::string_view kCardAddOn = "dash.FieldCalibration.lex";
+
+  kernel_state()->xam_state()->is_xam_dialog_present_.store(true);
+  std::string_view add_on;
+  // 0x400000: a title that needs a Kinect and found none.
+  if (flags & 0x400000) {
+    show("NUI Troubleshooter",
+         "The game has indicated there is a problem with NUI (Kinect).");
+  } else {
+    const bool play_space = xeXamNuiCanRunTunerStep();
+    std::vector<std::string> buttons;
+    std::vector<std::string_view> add_ons;
+    if (play_space) {
+      buttons.push_back("Tracking and play space");
+      add_ons.push_back({});
+    }
+    if (DashboardAddOnInstalled(kNoiseAddOn)) {
+      buttons.push_back("Background noise");
+      add_ons.push_back(kNoiseAddOn);
+    }
+    if (DashboardAddOnInstalled(kCardAddOn)) {
+      buttons.push_back("Calibration card");
+      add_ons.push_back(kCardAddOn);
+    }
+    if (add_ons.size() == size_t(play_space)) {
+      // Without the add-ons, as before: the play space step, or a box.
+      if (play_space) {
+        run_play_space_step();
+      } else {
+        show("NUI Troubleshooter",
+             "The game has indicated there is a problem with NUI (Kinect).");
+      }
+    } else {
+      buttons.push_back("Cancel");
+      const int32_t chosen = choose("Choose what to tune.", buttons);
+      if (chosen >= 0 && size_t(chosen) < add_ons.size()) {
+        if (add_ons[chosen].empty()) {
+          run_play_space_step();
+        } else {
+          add_on = add_ons[chosen];
+        }
+      }
+    }
   }
   kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
+  if (!add_on.empty()) {
+    OpenDashboardAddOn(user_index, add_on);
+  }
 
   return X_ERROR_SUCCESS;
 }
-DECLARE_XAM_EXPORT1(XamShowNuiTroubleshooterUI, kNone, kStub);
+DECLARE_XAM_EXPORT1(XamShowNuiTroubleshooterUI, kNone, kSketchy);
 
 dword_result_t XamShowNuiHardwareRequiredUI_entry(unknown_t unk1) {
   if (unk1 != 0) {
