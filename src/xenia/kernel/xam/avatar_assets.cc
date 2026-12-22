@@ -1103,6 +1103,7 @@ bool AvatarAssetPack::Load(std::vector<uint8_t> toc) {
     Record record;
     record.slots = xe::load_and_swap<uint32_t>(r);
     record.gender = r[4];
+    record.style = r[5];
     record.flags = r[6];
     record.subcategory = xe::load_and_swap<uint32_t>(r + 0x98);
     record.linked_slots = xe::load_and_swap<uint32_t>(r + 0x9C);
@@ -2151,59 +2152,192 @@ std::vector<uint32_t> GetAvatarEditorItems(std::span<const uint32_t> slots,
   return items;
 }
 
+namespace {
+// What xam's random avatar generator (0x8197FF28) draws from. The tables and
+// the rules are from Davi Carlos's Kixenia (github.com/davicarlos/kixenia,
+// src/xenia/kernel/xam/xam_avatar_assets.cc, BSD-3).
+
+// The chance in percent that a male and a female avatar wear a part of each
+// kind (0x816343C0), the kind being the lowest of the part's slots.
+struct RandomPartChance {
+  uint32_t slot;
+  uint8_t male, female;
+};
+constexpr RandomPartChance kRandomFeatures[] = {
+    {0x2000, 100, 100},   {0x4000, 100, 100},   {0x8000, 100, 100},
+    {0x10000, 10, 0},     {0x20000, 20, 40},    {0x80000, 100, 100},
+    {0x100000, 100, 100}, {0x200000, 100, 100},
+};
+constexpr RandomPartChance kRandomWearables[] = {
+    {0x40, 20, 5},    {0x4, 100, 100}, {0x8, 100, 100}, {0x10, 100, 100},
+    {0x20, 100, 100}, {0x80, 5, 5},    {0x100, 10, 10}, {0x200, 5, 20},
+    {0x400, 1, 75},   {0x800, 5, 75},
+};
+// The weight and the height (0x816345D8, 0x816345EC).
+constexpr float kRandomBodySteps[] = {-1.0f, -0.5f, 0.0f, 0.5f, 1.0f};
+// Skin (0x81634658).
+constexpr uint32_t kRandomSkin[] = {
+    0xFF6E4124, 0xFFD7AA71, 0xFF64411B, 0xFFBE8749, 0xFF98652F,
+    0xFFE6BC8E, 0xFFE3A976, 0xFFD7B971, 0xFFF0B393, 0xFFDE914D,
+    0xFFC7984C, 0xFFA87D3F,
+};
+// Lips (0x81634A60).
+constexpr uint32_t kRandomLips[] = {
+    0xFFFD6A68, 0xFFE58995, 0xFFD59282, 0xFFD00E0E, 0xFFC65265,
+    0xFFB56157, 0xFFAD2D2D, 0xFF9F5D69, 0xFF83463F, 0xFFCF8562,
+    0xFFEB7D80, 0xFFEFC28B, 0xFF875741, 0xFFF5686B, 0xFFECA853,
+    0xFF5C3B2C, 0xFFCB6758, 0xFFBC7535, 0xFFD46552, 0xFFB14A37,
+    0xFF8A1A0E,
+};
+// Eyes (0x81634894).
+constexpr uint32_t kRandomEyes[] = {
+    0xFF92B2CA, 0xFF88B049, 0xFFAE9843, 0xFF6381A7, 0xFF727F35,
+    0xFF82501D, 0xFF2A72A4, 0xFF37512A, 0xFF5B351E, 0xFF917A51,
+    0xFFCECECC, 0xFF312114, 0xFF595D5C, 0xFF212121, 0xFF243F53,
+};
+// Eye shadow (0x81634988).
+constexpr uint32_t kRandomEyeShadow[] = {
+    0xFFBA72B6, 0xFFF75A87, 0xFF9A2F7D, 0xFFC5496D, 0xFF631A46,
+    0xFFAAA6C9, 0xFF776DD3, 0xFF6E50A4, 0xFFA9CEF0, 0xFF5395CA,
+    0xFF195381, 0xFFB2B05D, 0xFFC1C335, 0xFF61701F, 0xFFFFE2A3,
+    0xFFFEC854, 0xFFE06E32, 0xFFF3BC7B, 0xFFC08950, 0xFF904F33,
+    0xFFC1A590, 0xFFB37D59, 0xFF6A3919, 0xFFFFFFFF, 0xFFA2A89B,
+    0xFF000000,
+};
+// Face paint (0x816348D0).
+constexpr uint32_t kRandomFacePaint[] = {
+    0xFFE8C84F, 0xFFE18417, 0xFFD13927, 0xFFE673B8, 0xFF7F3979,
+    0xFF5F4294, 0xFF66BCDC, 0xFF2AB0AB, 0xFF4265BC, 0xFF8ABF55,
+    0xFF399251, 0xFF4D5523, 0xFFBCAE89, 0xFF8C603A, 0xFF654428,
+    0xFFFFFFFF, 0xFF8B8B8B, 0xFF616161, 0xFFAA7C65, 0xFFAD5F47,
+    0xFF59332F, 0xFFD75F47, 0xFFAA1D26, 0xFF81271F, 0xFFECB6BE,
+    0xFFCF5969, 0xFFB24F7D,
+};
+// Hair for a group of skin colors (0x816346F4).
+constexpr uint32_t kRandomHair1[] = {
+    0xFF6E5326, 0xFF745131, 0xFF553921, 0xFF372116, 0xFF493421,
+    0xFF1F120B, 0xFF0D0D0D, 0xFF92340E, 0xFF682618, 0xFF523436,
+    0xFF4F463D,
+};
+// Hair for a group of skin colors (0x81634720).
+constexpr uint32_t kRandomHair2[] = {
+    0xFFDECFBA, 0xFFDCB74F, 0xFFBFA783, 0xFFBD934B, 0xFF988054,
+    0xFF906636, 0xFF85541A, 0xFF6E5326, 0xFF745131, 0xFF553921,
+    0xFF372116, 0xFF493421, 0xFF1F120B, 0xFF0D0D0D, 0xFFE3802F,
+    0xFF92340E, 0xFFB85E22, 0xFF682618, 0xFF8E8274, 0xFF753E1F,
+    0xFF523436, 0xFF4F463D,
+};
+// Hair for a group of skin colors (0x816347BC).
+constexpr uint32_t kRandomHair3[] = {
+    0xFF553921, 0xFF372116, 0xFF493421, 0xFF1F120B, 0xFF0D0D0D,
+    0xFF92340E, 0xFF682618, 0xFF523436, 0xFF4F463D,
+};
+// Hair for a group of skin colors (0x81634778).
+constexpr uint32_t kRandomHair4[] = {
+    0xFFDCB74F, 0xFFBD934B, 0xFF906636, 0xFF85541A, 0xFF6E5326,
+    0xFF745131, 0xFF553921, 0xFF372116, 0xFF493421, 0xFF1F120B,
+    0xFF0D0D0D, 0xFF92340E, 0xFFB85E22, 0xFF682618, 0xFF753E1F,
+    0xFF523436, 0xFF4F463D,
+};
+// Hair for a group of skin colors (0x816347E0).
+constexpr uint32_t kRandomHair5[] = {
+    0xFFE4D381, 0xFFFEEF7C, 0xFFDCB74F, 0xFFBFA783, 0xFFF7D748,
+    0xFFBD934B, 0xFF988054, 0xFF906636, 0xFF85541A, 0xFF6E5326,
+    0xFF745131, 0xFF553921, 0xFF372116, 0xFF493421, 0xFF1F120B,
+    0xFF0D0D0D, 0xFFE3802F, 0xFF92340E, 0xFFB85E22, 0xFF682618,
+    0xFF8E8274, 0xFF753E1F, 0xFF523436, 0xFF4F463D,
+};
+// Hair for a group of skin colors (0x81634840).
+constexpr uint32_t kRandomHair6[] = {
+    0xFFE4D381, 0xFFDCB74F, 0xFFBD934B, 0xFF988054, 0xFF906636,
+    0xFF85541A, 0xFF6E5326, 0xFF745131, 0xFF553921, 0xFF372116,
+    0xFF493421, 0xFF1F120B, 0xFF0D0D0D, 0xFFE3802F, 0xFF92340E,
+    0xFFB85E22, 0xFF682618, 0xFF8E8274, 0xFF753E1F, 0xFF523436,
+    0xFF4F463D,
+};
+// The hair colors that go with each skin color above (0x81981448).
+constexpr std::span<const uint32_t> kRandomHairForSkin[] = {
+    kRandomHair1, kRandomHair3, kRandomHair2, kRandomHair4,
+    kRandomHair5, kRandomHair6, kRandomHair5, kRandomHair6,
+    kRandomHair2, kRandomHair4, kRandomHair1, kRandomHair1,
+};
+static_assert(std::size(kRandomHairForSkin) == std::size(kRandomSkin));
+}  // namespace
+
 bool RandomizeAvatar(uint64_t seed, uint32_t body_type,
                      AvatarDescription* avatar) {
-  if (!AvatarAssetPack::Get()) {
+  const AvatarAssetPack* pack = AvatarAssetPack::Get();
+  if (!pack) {
     return false;
   }
   std::mt19937_64 random(seed);
   *avatar = AvatarDescription();
-  avatar->gender = body_type == 1 || body_type == 2 ? uint8_t(body_type)
-                                                    : uint8_t(1 + random() % 2);
-  static const float kShapes[] = {-0.5f, 0.0f, 0.5f};
-  avatar->weight = kShapes[random() % 3];
-  avatar->height = kShapes[random() % 3];
-  auto pick = [&](std::initializer_list<uint32_t> slots) {
-    const std::vector<uint32_t> items = GetAvatarEditorItems(
-        std::span<const uint32_t>(slots.begin(), slots.size()), avatar->gender);
-    if (!items.empty()) {
-      avatar->items.push_back(items[random() % items.size()]);
+  const uint8_t gender = body_type == 1 || body_type == 2
+                             ? uint8_t(body_type)
+                             : uint8_t(1 + random() % 2);
+  avatar->gender = gender;
+  avatar->weight = kRandomBodySteps[random() % std::size(kRandomBodySteps)];
+  avatar->height = kRandomBodySteps[random() % std::size(kRandomBodySteps)];
+  const auto& records = pack->records();
+  // One of the editor's items of a kind, made and styled for the body, that
+  // leaves the slots taken so far alone; UINT32_MAX for none. xam spreads the
+  // items evenly over the avatars asked for at once (0x8197FA98) and gives
+  // clothes one of their color sets; here each is picked on its own, in its
+  // first colors.
+  auto pick = [&](const RandomPartChance& kind, uint32_t taken) {
+    if (random() % 100 >= (gender == 1 ? kind.male : kind.female)) {
+      return UINT32_MAX;
     }
+    std::vector<uint32_t> items;
+    for (uint32_t i = 0; i < records.size(); ++i) {
+      const AvatarAssetPack::Record& r = records[i];
+      if (r.strb_offset && r.type >= 1 && r.type <= 3 && (r.flags & 1) &&
+          (r.gender & gender) && (!r.style || (r.style & gender)) &&
+          (r.slots & (0u - r.slots)) == kind.slot && !(r.slots & taken)) {
+        items.push_back(i);
+      }
+    }
+    return items.empty() ? UINT32_MAX : items[random() % items.size()];
   };
-  for (uint32_t slots :
-       {0x100000u, 0x80000u, 0x200000u, 0x8000u, 0x2000u, 0x4000u}) {
-    pick({slots});
+  for (const RandomPartChance& kind : kRandomFeatures) {
+    const uint32_t index = pick(kind, 0);
+    if (index != UINT32_MAX) {
+      avatar->items.push_back(index);
+    }
   }
-  if (avatar->gender == 1 && random() % 3 == 0) {
-    pick({0x10000});
+  uint32_t taken = 0;
+  std::vector<uint32_t> clothes;
+  for (const RandomPartChance& kind : kRandomWearables) {
+    const uint32_t index = pick(kind, taken);
+    if (index == UINT32_MAX) {
+      continue;
+    }
+    taken |= OccupiedSlots(records[index]);
+    // Hair, top, trousers and shoes go last: the manifest repeats its last
+    // four clothes as the ones to go back to.
+    if (kind.slot & 0x3C) {
+      clothes.push_back(index);
+    } else {
+      avatar->items.push_back(index);
+    }
   }
-  // Colors (from titles' default avatars).
-  static const uint32_t kSkin[] = {0xFF40280E, 0xFF64411B, 0xFF98652F,
-                                   0xFFBE8749, 0xFFD7AA71, 0xFFD7B971};
-  static const uint32_t kHair[] = {0xFF0D0D0D, 0xFF1F120B, 0xFF493421,
-                                   0xFF523436, 0xFF553921, 0xFF92340E};
-  static const uint32_t kLips[] = {0xFF83463F, 0xFF8A1A0E, 0xFFB56157,
-                                   0xFFD46552, 0xFFD59282, 0xFFEB7D80};
-  static const uint32_t kEyes[] = {0xFF243F53, 0xFF2A72A4, 0xFF312114,
-                                   0xFF595D5C, 0xFF82501D, 0xFFAE9843};
-  static const uint32_t kEyeShadow[] = {0xFF195381, 0xFF904F33, 0xFFA9CEF0,
-                                        0xFFB2B05D, 0xFFC1C335};
-  static const uint32_t kPaint[] = {0xFF399251, 0xFF4265BC, 0xFF654428,
-                                    0xFFAD5F47, 0xFFD13927};
-  const uint32_t hair = kHair[random() % std::size(kHair)];
-  avatar->colors = {kSkin[random() % std::size(kSkin)],
+  avatar->items.insert(avatar->items.end(), clothes.begin(), clothes.end());
+  // The hair color goes with the skin; eyebrows and facial hair have it too.
+  auto color = [&random](std::span<const uint32_t> colors) {
+    return colors[random() % colors.size()];
+  };
+  const size_t skin = random() % std::size(kRandomSkin);
+  const uint32_t hair = color(kRandomHairForSkin[skin]);
+  const uint32_t paint = color(kRandomFacePaint);
+  avatar->colors = {kRandomSkin[skin],
                     hair,
-                    kLips[random() % std::size(kLips)],
-                    kEyes[random() % std::size(kEyes)],
+                    color(kRandomLips),
+                    color(kRandomEyes),
                     hair,
-                    kEyeShadow[random() % std::size(kEyeShadow)],
+                    color(kRandomEyeShadow),
                     hair,
-                    kPaint[random() % std::size(kPaint)],
-                    kPaint[random() % std::size(kPaint)]};
-  pick({kSlotHair});
-  pick({0x8, 0x208});
-  pick({0x10});
-  pick({0x20});
+                    paint,
+                    paint};
   return true;
 }
 

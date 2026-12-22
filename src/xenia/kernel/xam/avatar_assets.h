@@ -34,6 +34,9 @@ class AvatarAssetPack {
     uint32_t slots = 0;
     // 1 male, 2 female, 3 both.
     uint8_t gender = 0;
+    // Whom it is styled for, as gender; 0 anyone. Hair and faces fit both
+    // bodies, but most are meant for one.
+    uint8_t style = 0;
     // Bit 0: offered in the avatar editor (not a hat variant of a hairstyle).
     uint8_t flags = 0;
     uint32_t subcategory = 0;
@@ -195,8 +198,8 @@ uint8_t GetAvatarManifestBodyType(std::span<const uint8_t> manifest);
 // and the body at 0x140; the console keeps the body at 0x120 and the head at
 // 0x140. Swaps such a manifest's two records. True if it did.
 bool PutAvatarBodyFirst(std::span<uint8_t> manifest);
-// A random avatar of the pack's editor items: body_type 1 male, 2 female,
-// anything else either.
+// A random avatar of the pack's editor items, each kind with the console's
+// chance of being worn: body_type 1 male, 2 female, anything else either.
 bool GenerateAvatarManifest(uint64_t seed, uint32_t body_type,
                             std::span<uint8_t> manifest);
 
