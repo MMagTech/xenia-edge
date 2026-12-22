@@ -612,7 +612,9 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     // The firmware stops sending its processed mix a few windows after
     // starting, with the array calibration a console makes in its Kinect audio
     // tuning as without it, so the microphones' average stands in for all of
-    // it. Why it stops isn't known; it's given silence as the sound played.
+    // it. Most likely it runs out of packets: the endpoint asks to be read
+    // every 2 ms, 8 packets a window, which the raw microphones alone fill.
+    // Sound at the speaker endpoint in place of silence didn't change it.
     for (uint32_t i = 0; i < MicrophoneWindow::kSamples; ++i) {
       int64_t sum = 0;
       for (uint32_t m = 0; m < MicrophoneWindow::kMicrophones; ++m) {
