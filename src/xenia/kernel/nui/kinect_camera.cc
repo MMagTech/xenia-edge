@@ -774,6 +774,9 @@ constexpr uint32_t kChipSkippedFrameTicks = 3000000;
 constexpr auto kChipViewMinDelay = std::chrono::milliseconds(20);
 // When the gap wasn't seen.
 constexpr auto kChipViewMaxDelay = std::chrono::milliseconds(150);
+// How long a full detail view may go without a whole color frame before the
+// whole picture is put back (CheckColorAtView): 15 frames at 30 a second.
+constexpr auto kChipViewNoFrameLimit = std::chrono::milliseconds(500);
 
 float ChipGainToFloat(uint16_t value) {
   return float(value & 0x7F) / 32.0f * (value & 0x80 ? 2.0f : 1.0f) *
@@ -1593,6 +1596,59 @@ class KinectCameraLinux : public KinectCamera {
     }
   }
 
+  // On the exposure's thread, with its lock held. A sensor that stops sending
+  // whole color frames while it reads a full detail view would leave titles
+  // without color until the camera is opened again, and no later view would
+  // be sent, each waiting for a frame. Seen once in play, the moment a title
+  // first turned the window on; not seen in the same steps elsewhere. So the
+  // whole picture is put back, the window then made from it as without views,
+  // and views stay off until the camera is opened again. The log says what
+  // the color stream did since the view was set.
+  void CheckColorAtView(std::unique_lock<std::mutex>& lock) {
+    if (!has_color_views_ || !view_on_chip_ || !color_streaming_) {
+      return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const auto last = std::max(
+        view_change_time_,
+        std::chrono::steady_clock::time_point(
+            std::chrono::steady_clock::duration(color_.last_delivered.load())));
+    // A long exposure slows the stream by itself.
+    const auto limit = std::max(
+        kChipViewNoFrameLimit,
+        std::chrono::milliseconds(
+            std::lround(3.0f * std::max(exposure_now_.time_ms, 0.0f))));
+    if (now - last < limit) {
+      return;
+    }
+    XELOGW(
+        "Kinect: no color frame for {} ms at a full detail view, going back "
+        "to the whole picture for the rest of the session. Color since the "
+        "start: {} packets, {} frames ended, {} handed over, {} with a packet "
+        "lost, {} of another size (last {} bytes), {} not known; {} transfers "
+        "live, {} couldn't go again",
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - last)
+            .count(),
+        color_.packets.load(), color_.frames_ended.load(),
+        color_.frames_delivered.load(), color_.frames_lost_packet.load(),
+        color_.frames_wrong_size.load(), color_.last_wrong_size.load(),
+        color_.frames_view_unknown.load(), color_.live_transfers.load(),
+        color_.resubmit_failures.load());
+    has_color_views_ = false;
+    view_wanted_ = ColorView();
+    view_changed_ = false;
+    exposure_busy_ = true;
+    lock.unlock();
+    const bool whole = WriteColorView(ColorView(), true);
+    lock.lock();
+    exposure_busy_ = false;
+    view_chip_ = view_frame_ = ColorView();
+    view_on_chip_known_ = whole;
+    view_on_chip_ = !whole;
+    view_pending_ = false;
+    exposure_wake_.notify_all();
+  }
+
   // On the thread handling the color stream's events: finds what a frame that
   // has arrived shows. False if that isn't known, for one to be left out.
   bool UpdateColorFrameView(std::chrono::steady_clock::time_point begin,
@@ -1747,6 +1803,7 @@ class KinectCameraLinux : public KinectCamera {
       if (!running_ || exposure_leaving_) {
         return;
       }
+      CheckColorAtView(lock);
       if (!woken) {
         // The light may have changed.
         if (!exposure_manual_) {
@@ -1811,6 +1868,22 @@ class KinectCameraLinux : public KinectCamera {
     bool synced = false;
     uint8_t expected_sequence = 0;
     std::chrono::steady_clock::time_point frame_begin;
+    // The bytes a frame brought, kept even past the frame's size.
+    size_t frame_bytes_seen = 0;
+    // What became of the packets and frames, read on the exposure's thread
+    // when the color stream stops: so a log can tell a camera that sends
+    // nothing from one whose frames are lost or of another size.
+    std::atomic<uint32_t> packets = 0;
+    std::atomic<uint32_t> frames_ended = 0;
+    std::atomic<uint32_t> frames_delivered = 0;
+    std::atomic<uint32_t> frames_lost_packet = 0;
+    std::atomic<uint32_t> frames_wrong_size = 0;
+    std::atomic<uint32_t> frames_view_unknown = 0;
+    std::atomic<size_t> last_wrong_size = 0;
+    std::atomic<uint32_t> resubmit_failures = 0;
+    std::atomic<int> live_transfers = 0;
+    // When the last frame went to the title, in steady clock ticks.
+    std::atomic<int64_t> last_delivered = 0;
   };
 
   bool StartStream(Stream& stream, unsigned char endpoint, int packet_size,
@@ -1818,6 +1891,15 @@ class KinectCameraLinux : public KinectCamera {
                    FrameCallback callback) {
     stream.camera = this;
     stream.flag_base = flag_base;
+    for (std::atomic<uint32_t>* count :
+         {&stream.packets, &stream.frames_ended, &stream.frames_delivered,
+          &stream.frames_lost_packet, &stream.frames_wrong_size,
+          &stream.frames_view_unknown, &stream.resubmit_failures}) {
+      *count = 0;
+    }
+    stream.last_wrong_size = 0;
+    stream.live_transfers = 0;
+    stream.last_delivered = 0;
     stream.callback = std::move(callback);
     stream.frame.resize(frame_bytes);
     int submitted = 0;
@@ -1836,6 +1918,7 @@ class KinectCameraLinux : public KinectCamera {
       stream.transfers.push_back(transfer);
       if (usb_.libusb_submit_transfer(transfer) == 0) {
         ++active_transfers_;
+        ++stream.live_transfers;
         ++submitted;
       }
     }
@@ -1858,10 +1941,20 @@ class KinectCameraLinux : public KinectCamera {
       }
     }
     if (self->running_ && transfer->status != LIBUSB_TRANSFER_CANCELLED &&
-        transfer->status != LIBUSB_TRANSFER_NO_DEVICE &&
-        self->usb_.libusb_submit_transfer(transfer) == 0) {
-      return;
+        transfer->status != LIBUSB_TRANSFER_NO_DEVICE) {
+      const int result = self->usb_.libusb_submit_transfer(transfer);
+      if (result == 0) {
+        return;
+      }
+      // The stream has one transfer less from now on, and none at all once
+      // every one has failed so.
+      if (stream->resubmit_failures++ < 10) {
+        XELOGW("Kinect: a {} transfer couldn't be sent again ({}), {} left",
+               stream->flag_base == kColorFlagBase ? "color" : "depth",
+               result, stream->live_transfers - 1);
+      }
     }
+    --stream->live_transfers;
     --self->active_transfers_;
   }
 
@@ -1872,8 +1965,10 @@ class KinectCameraLinux : public KinectCamera {
     }
     const uint8_t flag = packet[3];
     const uint8_t sequence = packet[5];
+    ++stream.packets;
     if (flag == (stream.flag_base | 0x1)) {
       stream.frame_size = 0;
+      stream.frame_bytes_seen = 0;
       stream.frame_damaged = false;
       stream.synced = true;
       stream.frame_begin = std::chrono::steady_clock::now();
@@ -1885,6 +1980,7 @@ class KinectCameraLinux : public KinectCamera {
     }
     stream.expected_sequence = uint8_t(sequence + 1);
     size_t data_size = size_t(length - 12);
+    stream.frame_bytes_seen += data_size;
     if (stream.frame_size + data_size > stream.frame.size()) {
       stream.frame_damaged = true;
       data_size = stream.frame.size() - stream.frame_size;
@@ -1905,8 +2001,18 @@ class KinectCameraLinux : public KinectCamera {
           &stream != &stream.camera->color_ ||
           !stream.camera->has_color_views_ ||
           stream.camera->UpdateColorFrameView(stream.frame_begin, timestamp);
-      if (view_known && !stream.frame_damaged &&
-          stream.frame_size == stream.frame.size()) {
+      ++stream.frames_ended;
+      if (!view_known) {
+        ++stream.frames_view_unknown;
+      } else if (stream.frame_bytes_seen != stream.frame.size()) {
+        ++stream.frames_wrong_size;
+        stream.last_wrong_size = stream.frame_bytes_seen;
+      } else if (stream.frame_damaged) {
+        ++stream.frames_lost_packet;
+      } else {
+        ++stream.frames_delivered;
+        stream.last_delivered =
+            std::chrono::steady_clock::now().time_since_epoch().count();
         stream.callback(stream.frame.data(), stream.frame_size, timestamp);
       }
       stream.synced = false;
