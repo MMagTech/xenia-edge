@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstring>
 #include <mutex>
+#include <random>
 
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
@@ -1157,12 +1158,24 @@ DECLARE_XAM_EXPORT1(XamNuiHudGetVersions, kNone, kImplemented);
    - most require message calls to xam in 0x0002Cxxx area
 */
 qword_result_t XamNuiIdentityGetSessionId_entry() {
-  auto nui_ = kernel_state()->nui();
-  if (nui_->GetSessionId() == 0) {
-    // xboxkrnl::XeCryptRandom_entry(NUI_Session_Id, 8);
-    nui_->SetSessionId(0xDEADF00DDEADF00D);
-  }
-  return nui_->GetSessionId();
+  // Eight random bytes, made the first time they're asked for and kept until
+  // the console is switched off (xam 17559, 0x8180DAC8); here for as long as
+  // the emulator runs, also from one title to the next. A title's identity
+  // runtime keeps what it learned of the players in view under this number,
+  // for the next title to go on with. Under another number it starts again
+  // from the faces saved with the profiles, which is how a player is known
+  // after the console was off.
+  static const uint64_t session_id = []() {
+    std::random_device random;
+    uint64_t made;
+    do {
+      made = uint64_t(random()) << 32 | random();
+    } while (!made);
+    XELOGI("NUI identity: a new session number for this start");
+    return made;
+  }();
+  kernel_state()->nui()->SetSessionId(session_id);
+  return session_id;
 }
 DECLARE_XAM_EXPORT1(XamNuiIdentityGetSessionId, kNone, kImplemented);
 
