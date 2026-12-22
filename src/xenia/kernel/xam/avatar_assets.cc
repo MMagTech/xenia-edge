@@ -896,6 +896,38 @@ void SetColorRecord(uint32_t* record, uint32_t argb) {
   }
 }
 
+// Parameter 0x1B, the light on a part's edges and its strength: xam has one
+// for each of 18 skin colors and takes the nearest's (0x81967E08).
+void SetRimLightRecord(uint32_t* record, uint32_t skin) {
+  static constexpr struct {
+    uint32_t skin;
+    uint32_t light;
+  } kRimLights[] = {
+      {0x653C23, 0x68402F}, {0xC69D71, 0x8C7869}, {0xE8DCDD, 0x828282},
+      {0x5C3C1A, 0x774740}, {0xAF8049, 0x896846}, {0xE5CAB9, 0x82736B},
+      {0x3B240D, 0x482D24}, {0x8C5D2E, 0x6D472E}, {0xD4AD8E, 0x82746B},
+      {0xCAB7B7, 0x837876}, {0xD19C76, 0x7B6859}, {0xC6AB71, 0x847159},
+      {0xDDA593, 0x8C6B68}, {0xCD864D, 0x815036}, {0xB88C4C, 0x7B6F4D},
+      {0xD1886B, 0x735052}, {0xC36F3C, 0x766155}, {0x9B733E, 0x75573E},
+  };
+  uint32_t light = 0;
+  int32_t nearest = INT32_MAX;
+  for (const auto& entry : kRimLights) {
+    int32_t distance = 0;
+    for (uint32_t shift = 0; shift < 24; shift += 8) {
+      const int32_t difference = int32_t((entry.skin >> shift) & 0xFF) -
+                                 int32_t((skin >> shift) & 0xFF);
+      distance += difference * difference;
+    }
+    if (distance < nearest) {
+      nearest = distance;
+      light = entry.light;
+    }
+  }
+  SetColorRecord(record, light);
+  record[5] = FloatBits(1.6f);
+}
+
 // Where a facial feature texture goes in the head's textures (as its pixel
 // shader layers them): by the texture asset's kind.
 int32_t HeadTextureSlot(uint32_t texture_details) {
@@ -1400,6 +1432,9 @@ bool BuildAvatarAssets(std::span<const uint8_t> manifest,
             SetColorRecord(record, parsed.colors[record[1] - 0xD]);
           } else if (record[1] >= 0x16 && record[1] <= 0x18) {
             SetColorRecord(record, tints[record[1] - 0x16]);
+          } else if (record[1] == 0x1B) {
+            // The light on a part's edges, the same for every part.
+            SetRimLightRecord(record, parsed.colors[0]);
           }
         }
         for (size_t i = 0; i < 6; ++i) {
