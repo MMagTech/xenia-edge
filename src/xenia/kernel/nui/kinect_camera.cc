@@ -773,7 +773,10 @@ constexpr uint16_t kChipReadModeFullDetail = 0x0000;
 // After a change the chip leaves out a frame, so the first one showing it
 // comes two frames of the camera's 60 MHz timestamp after the one before. Of
 // 149 changes measured, it began to arrive 39 to 73 ms after the change was
-// written, and frames from before the change began up to 8 ms after.
+// written, and frames from before the change began up to 8 ms after. All of
+// that at 30 frames a second: an exposure longer than a frame makes every
+// frame as long as itself, and the times here grow with it (FrameStretch).
+constexpr uint32_t kChipFrameTicks = 2000000;
 constexpr uint32_t kChipSkippedFrameTicks = 3000000;
 constexpr auto kChipViewMinDelay = std::chrono::milliseconds(20);
 // When the gap wasn't seen.
@@ -922,6 +925,7 @@ class KinectCameraLinux : public KinectCamera {
     view_wanted_ = view_chip_ = view_frame_ = ColorView();
     view_changed_ = view_pending_ = view_on_chip_ = false;
     last_color_timestamp_ = 0;
+    color_frame_ticks_ = kChipFrameTicks;
     uint16_t version = 0;
     has_color_views_ = has_color_exposure_ &&
                        ReadChip(kChipVersion, version) &&
@@ -1665,6 +1669,18 @@ class KinectCameraLinux : public KinectCamera {
     exposure_wake_.notify_all();
   }
 
+  // With the exposure's lock held: how many times longer than at 30 frames a
+  // second the color frames are, by the last one before the view changed or
+  // the exposure last sent, whichever is longer. The chip keeps a long
+  // exposure for some frames after it's told to go back to its own, and frames
+  // sent before a longer one don't show it yet.
+  float FrameStretch() const {
+    const float by_frames = float(color_frame_ticks_) / kChipFrameTicks;
+    const float by_exposure =
+        exposure_now_.time_ms * 60000.0f / float(kChipFrameTicks);
+    return std::clamp(std::max(by_frames, by_exposure), 1.0f, 4.0f);
+  }
+
   // On the thread handling the color stream's events: finds what a frame that
   // has arrived shows. False if that isn't known, for one to be left out.
   bool UpdateColorFrameView(std::chrono::steady_clock::time_point begin,
@@ -1673,11 +1689,18 @@ class KinectCameraLinux : public KinectCamera {
     const uint32_t ticks = timestamp - last_color_timestamp_;
     last_color_timestamp_ = timestamp;
     if (!view_pending_) {
+      color_frame_ticks_ = ticks;
       return true;
     }
+    // At 10 frames a second every frame comes later than one left out does at
+    // 30: taken for the new view too soon, the exposure would be written while
+    // the view comes in, which can stop color (ExposureMain).
+    const float stretch = FrameStretch();
     if ((begin > view_change_time_ + kChipViewMinDelay &&
-         ticks > kChipSkippedFrameTicks) ||
-        begin > view_change_time_ + kChipViewMaxDelay) {
+         float(ticks) > kChipSkippedFrameTicks * stretch) ||
+        begin > view_change_time_ +
+                    std::chrono::milliseconds(std::lround(
+                        float(kChipViewMaxDelay.count()) * stretch))) {
       view_pending_ = false;
       view_frame_ = view_chip_;
       exposure_wake_.notify_all();
@@ -2107,6 +2130,8 @@ class KinectCameraLinux : public KinectCamera {
   bool view_on_chip_known_ = false;
   std::chrono::steady_clock::time_point view_change_time_;
   uint32_t last_color_timestamp_ = 0;
+  // From one color frame to the next, while no view is on its way.
+  uint32_t color_frame_ticks_ = kChipFrameTicks;
   uint32_t view_log_count_ = 0;
   // A title's metering window, as 0x226 and 0x227 are to hold it and as they
   // read back.
