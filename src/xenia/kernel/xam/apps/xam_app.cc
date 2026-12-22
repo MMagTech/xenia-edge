@@ -13,6 +13,7 @@
 
 #include <cstring>
 #include <limits>
+#include <string_view>
 
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
@@ -305,12 +306,30 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
           // A setting by name. xam 17559 (0x8180DB88) checks the name
           // ("Nui" and at most 0x13 bytes), empties the output buffer for its
           // whole capacity, then looks the name up in what Xbox Live sent, its
-          // saved copy of that, and five face settings of its own. A console
-          // not on Live answers 0x80151802 for any other name (0x81699FD8),
-          // the size word left as it was; titles then use their own defaults.
-          // xam's own five aren't given here, so every name gets that answer.
+          // saved copy of that, and five face settings of its own
+          // (0x8160DB9C). A console not on Live answers its own five as text,
+          // and 0x80151802 for any other name (0x81699FD8); titles then use
+          // their own defaults. The size word is left as it was either way.
+          //
+          // The face settings are distances between two face prints, lower
+          // meaning more alike: up to which a face is surely, clearly or
+          // maybe an enrolled player's, then the one up to which a player is
+          // taken for the owner of a face saved with a profile. Only that
+          // fourth number differs from what titles have built in (0.037 and
+          // 0.038), so a console knows a profile's owner a little sooner.
+          static constexpr struct {
+            std::string_view name;
+            std::string_view text;
+          } kSettings[] = {
+              {"NuiV1FaceLoRes", "0.0343,0.0397,0.042,0.039,0.037,0.001"},
+              {"NuiV1FaceHiRes", "0.038,0.0397,0.042,0.039,0.038,0.001"},
+              {"NuiV1UpFaceLoRes", "0.0343,0.0397,0.042,0.039,0.037,0.001"},
+              {"NuiV1UpFaceHiRes", "0.038,0.0397,0.042,0.039,0.038,0.001"},
+              {"NuiIdCfgVer", "2"},
+          };
           if (!request->in_ptr || !request->in_size ||
-              request->in_size > 0x13 || !request->out_size_ptr) {
+              request->in_size > 0x13 || !request->out_ptr ||
+              !request->out_size_ptr) {
             return X_E_INVALIDARG;
           }
           const char* name =
@@ -318,10 +337,23 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
           if (std::strncmp(name, "Nui", 3) != 0) {
             return X_E_INVALIDARG;
           }
-          if (request->out_ptr) {
-            std::memset(memory_->TranslateVirtual(request->out_ptr), 0,
-                        xe::load_and_swap<uint32_t>(
-                            memory_->TranslateVirtual(request->out_size_ptr)));
+          const uint32_t capacity = xe::load_and_swap<uint32_t>(
+              memory_->TranslateVirtual(request->out_size_ptr));
+          uint8_t* out = memory_->TranslateVirtual(request->out_ptr);
+          std::memset(out, 0, capacity);
+          const std::string_view asked(name, strnlen(name, request->in_size));
+          for (const auto& setting : kSettings) {
+            if (asked != setting.name) {
+              continue;
+            }
+            // The text and its end must fit.
+            if (setting.text.size() >= capacity) {
+              return X_E_INSUFFICIENT_BUFFER;
+            }
+            std::memcpy(out, setting.text.data(), setting.text.size());
+            XELOGI("XamApp: NUI setting {} answered with the system's own",
+                   setting.name);
+            return X_E_SUCCESS;
           }
           return static_cast<X_HRESULT>(0x80151802);
         }
