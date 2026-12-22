@@ -62,8 +62,23 @@ NuiIdentity::NuiIdentity(KernelState* kernel_state)
 NuiIdentity::~NuiIdentity() = default;
 
 void NuiIdentity::SetHandler(uint32_t handler) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  handler_ = handler;
+  bool first;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    first = !handler_ && handler;
+    handler_ = handler;
+  }
+  // As xam 17559 does (0x8180FA80): a title that registers a handler where
+  // there was none is told at once to read who holds which slot. Slots may be
+  // held from before it started.
+  if (first && XThread::IsInThread()) {
+    uint64_t args[] = {kMessageBindingsChanged, 0};
+    const uint32_t result = uint32_t(kernel_state_->processor()->Execute(
+        XThread::GetCurrentThread()->thread_state(), handler, args,
+        xe::countof(args)));
+    XELOGI("NUI identity: the title's new handler took {:08X}: {:08X}",
+           kMessageBindingsChanged, result);
+  }
 }
 
 void NuiIdentity::RequestEnrollment(uint32_t tracking_id, uint32_t user_index) {
@@ -224,14 +239,21 @@ void NuiIdentity::AnnounceBindings(uint32_t user_index,
     std::lock_guard<std::mutex> lock(mutex_);
     handler = handler_;
   }
-  // As xam 17559 does where a title's call changes a binding (0x816E2E30,
-  // 0x8180DB38, 0x8180F280): the title's handler first, at once and on the
-  // calling thread, so the identity runtime knows before the call returns,
-  // then the notification. The console's Kinect ID setup clears a slot
-  // straight after XamUserNuiUnbind, which its runtime refuses until it has
-  // heard the slot is nobody's.
-  if (on_calling_thread && handler && XThread::IsInThread()) {
-    uint64_t args[] = {kMessageBindingsChanged, 0};
+  // As xam 17559 does (0x816E2E30, 0x8180DB38, 0x8180F280): the title's
+  // handler first, with the user number, and the notification once it has
+  // returned, so a title that hears the notification finds its identity
+  // runtime already told.
+  if (!handler) {
+    kernel_state_->BroadcastNotification(kXNotificationSystemNUIBindingChanged,
+                                         user_index);
+    return;
+  }
+  // Where a title's own call changes a binding: at once and on the calling
+  // thread, so the identity runtime knows before the call returns. The
+  // console's Kinect ID setup clears a slot straight after XamUserNuiUnbind,
+  // which its runtime refuses until it has heard the slot is nobody's.
+  if (on_calling_thread && XThread::IsInThread()) {
+    uint64_t args[] = {kMessageBindingsChanged, user_index};
     const uint32_t result = uint32_t(kernel_state_->processor()->Execute(
         XThread::GetCurrentThread()->thread_state(), handler, args,
         xe::countof(args)));
@@ -241,11 +263,26 @@ void NuiIdentity::AnnounceBindings(uint32_t user_index,
                                          user_index);
     return;
   }
-  kernel_state_->BroadcastNotification(kXNotificationSystemNUIBindingChanged,
-                                       user_index);
-  if (handler) {
-    CallHandler(handler, kMessageBindingsChanged, {});
-  }
+  // Else both on a thread of their own, in the same order.
+  KernelState* kernel_state = kernel_state_;
+  auto thread = object_ref<XHostThread>(new XHostThread(
+      kernel_state, 64 * 1024, 0,
+      [kernel_state, handler, user_index]() {
+        uint64_t args[] = {kMessageBindingsChanged, user_index};
+        const uint32_t result = uint32_t(kernel_state->processor()->Execute(
+            XThread::GetCurrentThread()->thread_state(), handler, args,
+            xe::countof(args)));
+        XELOGI("NUI identity: the title's handler took {:08X}: {:08X}",
+               kMessageBindingsChanged, result);
+        kernel_state->BroadcastNotification(
+            kXNotificationSystemNUIBindingChanged, user_index);
+        return 0;
+      },
+      kernel_state->GetSystemProcess()));
+  thread->set_name("NUI Identity");
+  thread->Create();
+  std::lock_guard<std::mutex> lock(mutex_);
+  request_thread_ = thread;
 }
 
 uint32_t NuiIdentity::TallyMatch(uint32_t tracking_id, uint32_t flags,

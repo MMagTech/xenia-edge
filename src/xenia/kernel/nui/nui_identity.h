@@ -60,6 +60,8 @@ class NuiIdentity {
   explicit NuiIdentity(KernelState* kernel_state);
   ~NuiIdentity();
 
+  // The title's handler for identity messages, or 0 for none. A first one is
+  // called at once with 0x2C00F, to read who holds which slot.
   void SetHandler(uint32_t handler);
   // Asks the title to enroll the player with the tracking ID for the profile
   // signed in as user_index.
@@ -108,10 +110,10 @@ class NuiIdentity {
   void BindSlot(uint32_t slot, uint32_t user_index);
   bool FindUserIndex(uint32_t slot, uint32_t& user_index_out);
   bool FindSlot(uint32_t user_index, uint32_t& slot_out);
-  // Tells everyone the bindings changed (0x6001D) and has the title read
-  // them again (0x2C00F). Without the lock held. On the calling thread, for
-  // a change a title's own call makes, the title's handler is called at once
-  // there, before the notification; else on a thread of its own, after it.
+  // Has the title read the bindings again (0x2C00F, with the user they
+  // changed for), then tells everyone they changed (0x6001D). Without the
+  // lock held. On the calling thread, for a change a title's own call makes,
+  // at once there; else both on a thread of their own.
   void AnnounceBindings(uint32_t user_index, bool on_calling_thread = false);
 
   // The last answer for each tracking ID.
