@@ -32,7 +32,9 @@ Updated 2026-12-21. Everything was checked on Linux with one Kinect for Xbox 360
 | Unplugging during play | **Not handled** | See [Left out on purpose](#left-out-on-purpose) |
 | Serial number | Every sensor gives a game the same made-up number, twelve zeros, so a game can't tell one person's Kinect from another's | Read back in the code only |
 | Voice | Built by dcwestra. The Kinect's own microphones, or the PC's | Played, earlier build: spoken commands worked in Dance Central 3's menus |
-| Avatars in games | Built from the console's avatar pack: the vertices, seams, height and weight as on the console, and the console's own idle movements | Played: the player's avatar in Kinect Sports looked right |
+| Avatars in games | Built from the console's avatar pack: the vertices, seams, height, weight and edge light as on the console, and the console's own idle movements | Played: the player's avatar in Kinect Sports looked right |
+| The dashboard's avatar on the card's screens | Moves by the console's own idle animations, read from the installed system files. Discs' avatar packs don't have them | Hidden run |
+| Random avatars, the Avatar Editor's starting points among them | Dressed with the console's own chances, hair to go with the skin | Hidden run: 100 avatars |
 | 360 Avatar Editor (584D07D1) | Starts, lists the pack's items, shows and moves the avatar, saves outfits and the avatar | Played with a controller: two outfits saved, one loaded, one deleted. "Save and Exit": hidden run on this code, played on an earlier build. The men's items: hidden run only |
 | Avatars saved by older builds | Older builds stored an avatar's head and body in each other's place. This is put right the first time the avatar is read, and saved back | Hidden run |
 | PNG pictures (`XamPngDecode`) | Decoded as the console does, except interlaced ones and the form that fills a texture header | Hidden run: the Avatar Editor's 108 calls |
@@ -84,12 +86,10 @@ Things the console does that this code doesn't, looked at and left. Anyone is we
 Small, and open. None stops a game.
 
 - **Hands in front of the chest are picked up less** in Fruit Ninja Kinect than hands out to the sides: tracked 7 to 85 percent of the time against 81 to 97, over five played runs on four builds. A hand close to the body is hard for the depth camera, and no console was there to compare.
-- **Avatar Editor: one earring has no picture in its list.** The right beaded earring shows on the avatar, but not on its tile.
-- **Avatar Editor: the ready-made avatars can look oddly dressed.** Every item has the same chance of being picked. The console favors some over others.
-- **Avatar Editor: light skin on the feet of a dark-skinned avatar** in open shoes. Likely cause, not proven: the skin color reaches the body and not a shoe that draws its own bare foot.
-- **Avatar Editor: dark faces are hard to read.** The screen was dimmed when this was seen, so it may not be the emulator.
-- **Dashboard: the avatar stands stiff, arms out,** on the calibration card's screens (Settings > Kinect > Kinect Tuner). On a console it moves. The dashboard draws the avatar its own way, and no animation reaches it.
-- **Dashboard: the card's box is drawn in front of the avatar for a moment** on the first of those screens, then goes behind it, where it belongs.
+- **Avatar Editor: one earring has no picture in its list.** The right beaded earring shows on the avatar, but not on its tile. The other right-side earrings have theirs. Its model is in two pieces, where the others looked at are in one.
+- **Avatar Editor: light skin on the feet of a dark-skinned avatar** in open shoes. Seen once on a TV. Not seen again in a hidden look at 35 ready-made avatars, and the cause isn't known.
+- **Avatar Editor: dark faces are hard to read.** When this was seen the screen was dimmed, and avatars still lacked the edge light. Not looked at on a TV since.
+- **Dashboard: the card's box and the avatar's legs go through each other** on the first of the calibration card's screens.
 - **Joy Ride: a square bubble over a player's head stays black** at times during play. Which picture belongs in it isn't known.
 - **More tracking frames lost in two replays.** In one replay each, Kinect Adventures! and Fantasia: Music Evolved lost about 8 percent of the tracked frames, against 2.5 percent or less on a build of the day before. Seen once, not repeated and not looked into yet.
 - **A game that aims the sensor again loses the player and finds them with a new tracking ID.** The game's own Kinect code starts tracking afresh while the motor moves, so the console most likely does this too.
@@ -193,8 +193,8 @@ Each is also named in the code, beside what came from it.
 **What came from Kixenia's code:**
 
 - **Ported**, so close to the original: reading the avatar pack's animations.
-- **Followed closely, written again**: an avatar's height and weight, with its tables of numbers; joining an avatar's seams; choosing the players a game follows; the depth table; averaging the motor's readings.
-- **Methods and facts**: reading the motor in the background, the command that stops it, forgetting the floor, turning the tilt readings to the floor, calling the game's tilt code on the asking thread, reading the sensor's calibration, the grid an avatar's vertices sit on, turning avatars for the other handedness, the Tuner's saved setting, the layout of the color settings, and the color chip's start values and tone curve.
+- **Followed closely, written again**: an avatar's height and weight, with its tables of numbers; joining an avatar's seams; the chances and colors of random avatars; choosing the players a game follows; the depth table; averaging the motor's readings.
+- **Methods and facts**: reading the motor in the background, the command that stops it, forgetting the floor, turning the tilt readings to the floor, calling the game's tilt code on the asking thread, reading the sensor's calibration, the grid an avatar's vertices sit on, turning avatars for the other handedness, the later layout of the avatar pack, that every avatar part gets an edge light, the Tuner's saved setting, the layout of the color settings, and the color chip's start values and tone curve.
 - dcwestra's microphone code follows Kixenia's too, as the README says.
 
 **The check.** On 2026-12-21 every line added since dcwestra's fork was compared with every source file of Kixenia at commit 20743b2bf, ignoring spaces, very short lines, and lines the fork already had. Of 3,318 different lines, 112 are the same in Kixenia. Over a third are the names and layouts of the console's own functions and data. Most of the others are short everyday lines. The largest group with a shared shape is the code that chooses the players, about 20 lines. A check like this can't see code that was followed but written differently, which is why the list above matters more than the number.
