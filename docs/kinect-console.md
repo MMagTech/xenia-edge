@@ -66,7 +66,7 @@ The table has 8192 entries, one for each raw value a sensor could give. Only 1 t
 - **A pair put in force without storing it:** xam's export 0x86C (0x817FCAE8, which the export table wrongly calls `XamNuiIdentityGetQualityFlagsMessage`) sends request 0x28 with two floats and writes nothing to the sensor. The calibration card program applies 1 and 0 before it measures and puts back the pair it read at start when it leaves. We hold such a pair in the emulator only: the depth table (0x18) and 0x2C use it until another is applied or the emulator closes. A scale outside 0.5 to 1.5 is taken as 1 and 0, as for the stored pair.
 - **The lens numbers** (`XamNuiGetCameraIntrinsics`, 0x816F9B90) are request 0x2E with selector 0x100: four floats, the focal length across and down and the picture's center. The console's driver answers from a fixed table of its own, the same for every sensor; its values are not known. The calibration card finds the card in the 640x480 color picture with them, and it measures with the color window on (the middle 640x480 of the sensor's full 1280x960 picture), so we give the color camera's published nominal focal length at full resolution, 1062.3 pixels (531.15 at 640x480, doubled), and the center 320, 240.
 - **Storing the card's result:** `XamNuiStoreDepthCalibration` (0x816F9A50) deletes the sensor's file at 0x3E00, writes a 0x38-byte record (16-bit 0x001A, 32-bit 0, then the 0x30 bytes the card hands over, of which only the scale and offset are kept) and puts the pair in force at once (0x817FCA90). We keep the pair in a file on the computer instead, `nui/depth_calibration.system.bin` under the content root, put it in force the same way and again each time the sensor opens, and `XamNuiGetDepthCalibration` answers from it. Nothing is written to the sensor. The card counts a negative answer as a failed save (0x9BD19408), so success is the driver's status with 0x10000000 set, as xam answers.
-- **The color window** is the middle 640x480 of the sensor's full-resolution picture on the console. Here it is still the middle quarter of the 640x480 picture blown up to twice the size, so it has half the console's detail. The calibration card passes its nearest target with it but not the farther ones.
+- **The color window** is 640x480 of the sensor's full-resolution picture, at 30 frames a second, as titles get it on the console. Here the color chip is told to read only that part of its pixels at full detail (see the color settings below). The calibration card passes its nearest target with an enlarged window, but not the farther ones.
 - Microsoft's Windows driver makes the table with the same curve and the same limits, but without the two corrections. So that part of the formula rests on Kixenia alone.
 
 ### Matching color to depth (0x0D, 0x0E, 0x0B)
@@ -113,7 +113,7 @@ Source: games, Kixenia.
 
 - 0x24 gives back the exposure and gains the camera really uses.
 - Every color frame carries the number of the settings it was taken with. Most games drop frames with the old number, for up to five frames. Source: games (58410B79 at 0x821CFA08 and 0x821BFCD8).
-- The face window is most likely a zoomed part of the picture. Microsoft's public `NUI_IMAGE_VIEW_AREA` has the same three values. Kixenia reads it as the area where brightness is measured. Whether the console zooms from a sharper picture is not known; this code enlarges a part of the normal one.
+- The face window is a zoomed part of the picture: games tag every color frame with it and drop frames from an old one, and Microsoft's public `NUI_IMAGE_VIEW_AREA` has the same three values (Kixenia reads it as the area where brightness is measured). Titles still get 640x480 frames at 30 a second with it on, which the camera's own 1280x1024 mode (10 a second) can't give, and the console's driver writes the color chip's read area and read mode (Kixenia). The chip can read a 640x512 part of its pixels at full detail at 30 frames a second, and move it between frames (measured). This code does that: the part follows the window, changes are held with the chip's sync bit so they land between frames, frames from before a change are left out, and the chip is put back to the whole picture when the window turns off and when the sensor stops. `kinect_full_detail_window` turns it off; it is not used while recording, since recordings hold the whole picture. What the console writes to the chip for it exactly is not known.
 - An exposure can be longer than a frame. At 100 ms the color camera gives 10 pictures a second, and depth stays at 30. Source: measured.
 
 **What the console's driver writes to the color chip** (a Micron MT9M111) each time color starts. Source: Kixenia; the names are from Micron's datasheet and Linux.
@@ -228,7 +228,7 @@ The console's xam carries a whole avatar library. A game asks for an avatar and 
 
 - What the console puts in the timing figures (0x19).
 - Which motor event makes it forget the floor on a 1414.
-- Whether the face window is sharp on a console.
+- The exact chip writes the console makes for the face window.
 - How often a console's own tracking makes a hand jump.
 - What the Kinect Guide's menu holds.
 - How any of this differs on a model 1473, apart from its motor, which xam drives another way.
