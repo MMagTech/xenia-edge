@@ -694,9 +694,10 @@ dword_result_t XamAvatarLoadAnimation_entry(
       result = X_E_SUCCESS;
     } else if (!info.found) {
       // The console's system pack holds every stock animation; a pack here
-      // may be missing or a disc's copy. The title is told it has the
-      // animation, with nothing in it, so it keeps its avatar renderer
-      // (4D53093B gives it up when one of its idles fails).
+      // may be missing or a disc's copy, with no system files installed. The
+      // title is told it has the animation, with nothing in it, so it keeps
+      // its avatar renderer (4D53093B and the dashboard give it up when one
+      // fails).
       XELOGW("Avatars: animation {} is not in the avatar pack", name);
       result = X_E_SUCCESS;
     } else {

@@ -46,6 +46,15 @@ constexpr uint8_t kTocMagic[16] = {0x8A, 0x76, 0x2D, 0xF4, 0xC0, 0x67,
                                    0x6B, 0x1B, 0x82, 0x80};
 constexpr size_t kTocHeaderSize = 0x28;
 constexpr size_t kTocRecordSize = 0xF8;
+// The later layout, in the package of system update 17559: a longer header,
+// and 18 names in a record where the other has 13 (after Kixenia,
+// github.com/davicarlos/kixenia,
+// src/xenia/kernel/xam/xam_avatar_assets.cc).
+constexpr uint8_t kLaterTocMagic[16] = {0x58, 0x0A, 0x07, 0xD6, 0x4B, 0xCD,
+                                        0x40, 0xBE, 0xBF, 0x37, 0x25, 0x4B,
+                                        0xE8, 0x26, 0xFB, 0x0B};
+constexpr size_t kLaterTocHeaderSize = 0x30;
+constexpr size_t kLaterTocRecordSize = 0x10C;
 
 constexpr uint32_t kStrbBlockAnimation = 1;
 constexpr uint32_t kStrbBlockTexture = 2;
@@ -986,7 +995,10 @@ const AvatarAssetPack* AvatarAssetPack::Get() {
                            std::vector<uint8_t> data) {
     std::vector<uint8_t> toc;
     auto loaded = std::make_unique<AvatarAssetPack>();
-    if (!ExtractToc(std::move(data), &toc) || !loaded->Load(std::move(toc))) {
+    // The later layout is left to GetFromSystemFiles: avatars were only
+    // checked with the assets of the earlier one.
+    if (!ExtractToc(std::move(data), &toc) || !loaded->Load(std::move(toc)) ||
+        loaded->header_size_ != kTocHeaderSize) {
       return false;
     }
     size_t present = 0;
@@ -1087,16 +1099,39 @@ const AvatarAssetPack* AvatarAssetPack::Get() {
   return packs.empty() ? nullptr : packs.back().get();
 }
 
+const AvatarAssetPack* AvatarAssetPack::GetFromSystemFiles() {
+  static const std::unique_ptr<AvatarAssetPack> pack = [] {
+    std::vector<uint8_t> data;
+    std::vector<uint8_t> toc;
+    auto loaded = std::make_unique<AvatarAssetPack>();
+    if (!ReadGuestFile("\\Device\\Harddisk0\\SystemExtPartition\\Content\\"
+                       "0000000000000000\\FFFE07DF\\00008000\\"
+                       "FFFE07DF00000002",
+                       &data) ||
+        !ReadStfsFile(data, "AvatarAssetPack.toc", &toc) ||
+        !loaded->Load(std::move(toc))) {
+      loaded.reset();
+    }
+    return loaded;
+  }();
+  return pack.get();
+}
+
 bool AvatarAssetPack::Load(std::vector<uint8_t> toc) {
-  if (toc.size() < kTocHeaderSize ||
-      std::memcmp(toc.data(), kTocMagic, sizeof(kTocMagic))) {
+  if (toc.size() < kLaterTocHeaderSize) {
+    return false;
+  }
+  if (!std::memcmp(toc.data(), kLaterTocMagic, sizeof(kLaterTocMagic))) {
+    header_size_ = kLaterTocHeaderSize;
+    record_size_ = kLaterTocRecordSize;
+  } else if (std::memcmp(toc.data(), kTocMagic, sizeof(kTocMagic))) {
     return false;
   }
   toc_ = std::move(toc);
   const uint32_t count = xe::load_and_swap<uint32_t>(&toc_[0x1C]);
   for (uint32_t i = 0; i < count; ++i) {
-    const size_t offset = kTocHeaderSize + size_t(i) * kTocRecordSize;
-    if (offset + kTocRecordSize > toc_.size()) {
+    const size_t offset = header_size_ + size_t(i) * record_size_;
+    if (offset + record_size_ > toc_.size()) {
       break;
     }
     const uint8_t* r = &toc_[offset];
@@ -1108,8 +1143,9 @@ bool AvatarAssetPack::Load(std::vector<uint8_t> toc) {
     record.subcategory = xe::load_and_swap<uint32_t>(r + 0x98);
     record.linked_slots = xe::load_and_swap<uint32_t>(r + 0x9C);
     record.linked_index = xe::load_and_swap<uint32_t>(r + 0xA0) >> 16;
-    const uint32_t strb = xe::load_and_swap<uint32_t>(r + 0xF0);
-    const uint32_t size = xe::load_and_swap<uint32_t>(r + 0xF4);
+    // The last two words.
+    const uint32_t strb = xe::load_and_swap<uint32_t>(r + record_size_ - 8);
+    const uint32_t size = xe::load_and_swap<uint32_t>(r + record_size_ - 4);
     std::vector<StrbBlock> blocks;
     if (strb && size >= 0x20 && size_t(strb) + size <= toc_.size() &&
         ParseStrb(std::span<const uint8_t>(&toc_[strb], size), &blocks)) {
@@ -1137,7 +1173,7 @@ std::string AvatarAssetPack::GetName(uint32_t index) const {
     return std::string();
   }
   // The first of 13 localized names (UTF-16BE).
-  const size_t record = kTocHeaderSize + size_t(index) * kTocRecordSize;
+  const size_t record = header_size_ + size_t(index) * record_size_;
   const uint32_t offset = xe::load_and_swap<uint32_t>(&toc_[record + 0xBC]);
   std::string name;
   for (size_t i = offset; i + 1 < toc_.size() && name.size() < 64; i += 2) {
@@ -1155,7 +1191,7 @@ bool AvatarAssetPack::MatchesEnumFilter(uint32_t index, uint32_t slots,
   if (index >= records_.size()) {
     return false;
   }
-  const uint8_t* r = &toc_[kTocHeaderSize + size_t(index) * kTocRecordSize];
+  const uint8_t* r = &toc_[header_size_ + size_t(index) * record_size_];
   // Flags byte: 1 offered in the avatar editor, 2 never listed.
   if ((r[6] & 2) || (!(r[6] & 1) && !(flags & 2))) {
     return false;
@@ -1174,7 +1210,7 @@ void AvatarAssetPack::WriteEnumRecord(uint32_t index, uint32_t language,
   if (index >= records_.size()) {
     return;
   }
-  const uint8_t* r = &toc_[kTocHeaderSize + size_t(index) * kTocRecordSize];
+  const uint8_t* r = &toc_[header_size_ + size_t(index) * record_size_];
   // The asset ID {slots, index << 16 | gender, the pack's 8 bytes with their
   // top four bits set to 0xC}.
   std::memcpy(out, r, 4);
@@ -1187,7 +1223,7 @@ void AvatarAssetPack::WriteEnumRecord(uint32_t index, uint32_t language,
   xe::store_and_swap<uint32_t>(out + 0x18, r[6]);
   std::memcpy(out + 0x1C, r + 7, 0x91);
   std::memcpy(out + 0xC0, r + 0x98, 0x24);
-  std::memcpy(out + 0x164, r + 0xF0, 8);
+  std::memcpy(out + 0x164, r + record_size_ - 8, 8);
   const uint32_t version = xe::load_and_swap<uint32_t>(&toc_[0x20]);
   out[0x2C0] = uint8_t(uint64_t(1) << ((version - 1) & 0x3F));
   if (!with_name) {
@@ -1760,6 +1796,16 @@ bool LoadAvatarAnimation(const uint8_t* id, uint8_t* animation,
   // slots must agree.
   const uint32_t index = xe::load_and_swap<uint32_t>(id + 4) >> 16;
   const AvatarAssetPack::Record* record = pack->GetRecord(index);
+  if (!record) {
+    // The dashboard's own animations (its idles and the sleeping avatar) are
+    // only in the later package that comes with the system files; discs'
+    // packages leave their places empty.
+    pack = AvatarAssetPack::GetFromSystemFiles();
+    if (!pack || !IsPackAssetId(*pack, id + 4)) {
+      return false;
+    }
+    record = pack->GetRecord(index);
+  }
   std::vector<uint8_t> block;
   if (!record || record->slots != xe::load_and_swap<uint32_t>(id) ||
       !pack->ReadBlock(index, kStrbBlockAnimation, &block) ||
