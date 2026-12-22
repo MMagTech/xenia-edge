@@ -413,12 +413,14 @@ bool PsCamDevice::GetLensNumbers(float numbers[4]) {
   // The Kinect calibration card finds the card in the 640x480 color picture
   // with them, and it measures with the color window on (0x23): the middle
   // 640x480 of the sensor's full 1280x960 picture, not all of it at half the
-  // resolution. So these are the color camera's at full resolution: its
-  // published nominal focal length, 531.15 pixels at 640x480, doubled, and
-  // the window's center. With half of it, a player has to stand twice as
-  // far away as the card's targets say.
-  numbers[0] = 1062.3f;
-  numbers[1] = 1062.3f;
+  // resolution. So the color camera's own would be its published nominal focal
+  // length, 531.15 pixels at 640x480, doubled. But titles aren't handed the
+  // color camera's picture: it's enlarged to lie on depth's (kColorScale), and
+  // the focal length grows with it. Without that the card seems 9% nearer than
+  // it is, and the program saves a correction that pulls all of depth nearer.
+  constexpr float kFocalLength = 531.15f * 2.0f / kColorScale;
+  numbers[0] = kFocalLength;
+  numbers[1] = kFocalLength;
   numbers[2] = 320.0f;
   numbers[3] = 240.0f;
   return true;
