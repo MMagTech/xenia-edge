@@ -182,19 +182,55 @@ struct X_NUI_DEPTH_CALIBRATION {
 };
 static_assert_size(X_NUI_DEPTH_CALIBRATION, 0x30);
 
-dword_result_t XamNuiGetDepthCalibration_entry(
-    pointer_t<X_NUI_DEPTH_CALIBRATION> depth_data) {
-  // always cleared before new data written
-  std::memset(depth_data, 0, sizeof(X_NUI_DEPTH_CALIBRATION));
-  return X_STATUS_NO_SUCH_FILE | X_FACILITY_NT_BIT;
-}
-DECLARE_XAM_EXPORT1(XamNuiGetDepthCalibration, kNone, kStub);
-
 // What xam 17559 gets back from the camera driver, as it hands it on: the
 // driver's status with 0x10000000 set.
 uint32_t CameraDriverAnswer(X_STATUS status) {
   return uint32_t(status) | 0x10000000;
 }
+
+// The Kinect calibration card's stored result (xam 17559, 0x816F9990: the
+// 0x30 bytes of the sensor's flash file 0x3E00, always cleared first). Here
+// it's what XamNuiStoreDepthCalibration kept on this computer; the sensor's
+// own flash isn't read.
+dword_result_t XamNuiGetDepthCalibration_entry(
+    pointer_t<X_NUI_DEPTH_CALIBRATION> depth_data) {
+  // always cleared before new data written
+  std::memset(depth_data, 0, sizeof(X_NUI_DEPTH_CALIBRATION));
+  float pair[2];
+  if (!kernel_state()->pscam_device()->GetStoredCardCalibration(pair)) {
+    return X_STATUS_NO_SUCH_FILE | X_FACILITY_NT_BIT;
+  }
+  auto* out = reinterpret_cast<xe::be<float>*>(depth_data->data);
+  out[0] = pair[0];
+  out[1] = pair[1];
+  return CameraDriverAnswer(X_STATUS_SUCCESS);
+}
+DECLARE_XAM_EXPORT1(XamNuiGetDepthCalibration, kNone, kSketchy);
+
+// Stores the Kinect calibration card's result (xam 17559, 0x816F9A50): of
+// the 0x30 bytes only the scale and offset are kept, then they're put in
+// force at once. The console writes them to the sensor's flash; here they go
+// to a file on this computer and the sensor is left as it is. The card
+// program counts a negative answer as a failed save.
+dword_result_t XamNuiStoreDepthCalibration_entry(
+    pointer_t<X_NUI_DEPTH_CALIBRATION> depth_data) {
+  if (!depth_data) {
+    return X_E_INVALIDARG;
+  }
+  if (!cvars::allow_nui_initialization) {
+    return CameraDriverAnswer(X_E_FAIL);
+  }
+  auto* pscam = kernel_state()->pscam_device();
+  if (!pscam->IsAvailable()) {
+    return CameraDriverAnswer(X_STATUS_DEVICE_NOT_CONNECTED);
+  }
+  const auto* pair = reinterpret_cast<const xe::be<float>*>(depth_data->data);
+  if (!pscam->StoreCardCalibration(pair[0], pair[1])) {
+    return CameraDriverAnswer(X_STATUS_UNSUCCESSFUL);
+  }
+  return CameraDriverAnswer(X_STATUS_SUCCESS);
+}
+DECLARE_XAM_EXPORT1(XamNuiStoreDepthCalibration, kNone, kImplemented);
 
 // The Kinect calibration card's scale and offset the camera driver is using
 // now (xam 17559, 0x817FCB40: camera request 0x2C), into two floats. The

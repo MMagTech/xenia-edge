@@ -25,6 +25,7 @@
 #include "xenia/emulator.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/nui/kinect_camera.h"
+#include "xenia/kernel/nui/nui_data_store.h"
 #include "xenia/kernel/xthread.h"
 
 DECLARE_bool(log_kinect);
@@ -220,6 +221,57 @@ void PsCamDevice::OpenCamera() {
   if (synthetic_) {
     XELOGI("Kinect: no Kinect, streaming empty depth frames instead");
   }
+  // As xam does at every sensor start (0x817FCA90): the stored card pair, if
+  // any, is put in force through 0x28.
+  float stored[2];
+  if ((camera_ || synthetic_) && GetStoredCardCalibration(stored)) {
+    ApplyCardCalibrationLocked(stored[0], stored[1], "kept on this computer");
+  }
+}
+
+namespace {
+// The record xam keeps on the sensor: 16-bit 0x001A, then the 0x30 bytes the
+// card program hands over, of which only the pair (two big-endian floats)
+// survives. Here it's a file of the NUI data store, with 0x1A as its version.
+constexpr char kCardCalibrationKey[] = "depth_calibration";
+constexpr uint64_t kCardCalibrationVersion = 0x1A;
+constexpr size_t kCardCalibrationSize = 0x30;
+}  // namespace
+
+bool PsCamDevice::GetStoredCardCalibration(float pair[2]) {
+  uint64_t version;
+  std::vector<uint8_t> data;
+  if (!kernel_state_->nui_data_store()->Read(
+          nui::NuiDataStore::Kind::kSystem, kCardCalibrationKey, version,
+          data) ||
+      version != kCardCalibrationVersion || data.size() < 8) {
+    return false;
+  }
+  pair[0] = xe::load_and_swap<float>(data.data());
+  pair[1] = xe::load_and_swap<float>(data.data() + 4);
+  return true;
+}
+
+bool PsCamDevice::StoreCardCalibration(float scale, float offset) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  OpenCamera();
+  if (!camera_ && !synthetic_) {
+    return false;
+  }
+  std::vector<uint8_t> data(kCardCalibrationSize, 0);
+  xe::store_and_swap<float>(data.data(), scale);
+  xe::store_and_swap<float>(data.data() + 4, offset);
+  if (!kernel_state_->nui_data_store()->Write(
+          nui::NuiDataStore::Kind::kSystem, kCardCalibrationKey,
+          kCardCalibrationVersion, data.data(), data.size())) {
+    return false;
+  }
+  XELOGI(
+      "Kinect: calibration card pair {:.4f} and {:.1f} mm kept on this "
+      "computer, not on the sensor",
+      scale, offset);
+  ApplyCardCalibrationLocked(scale, offset, "kept on this computer");
+  return true;
 }
 
 bool PsCamDevice::GetDepthTable(uint16_t* table) {
@@ -262,6 +314,12 @@ bool PsCamDevice::ApplyCardCalibration(float scale, float offset) {
   if (!camera_ && !synthetic_) {
     return false;
   }
+  ApplyCardCalibrationLocked(scale, offset, "not stored");
+  return true;
+}
+
+void PsCamDevice::ApplyCardCalibrationLocked(float scale, float offset,
+                                             const char* source) {
   if (!(scale >= 0.5f && scale <= 1.5f) || !std::isfinite(offset)) {
     scale = 1.0f;
     offset = 0.0f;
@@ -269,11 +327,8 @@ bool PsCamDevice::ApplyCardCalibration(float scale, float offset) {
   card_pair_applied_ = true;
   applied_card_pair_[0] = scale;
   applied_card_pair_[1] = offset;
-  XELOGI(
-      "Kinect: calibration card pair {:.4f} and {:.1f} mm in force, not "
-      "stored",
-      scale, offset);
-  return true;
+  XELOGI("Kinect: calibration card pair {:.4f} and {:.1f} mm in force, {}",
+         scale, offset, source);
 }
 
 bool PsCamDevice::GetLensNumbers(float numbers[4]) {

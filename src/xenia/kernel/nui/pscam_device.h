@@ -76,6 +76,14 @@ class PsCamDevice {
   // driver does, a scale outside 0.5 to 1.5 is taken as 1 and 0. False
   // without a sensor.
   bool ApplyCardCalibration(float scale, float offset);
+  // Keeps a calibration card pair as the console's xam keeps it on the
+  // sensor (XamNuiStoreDepthCalibration), but in a file on the computer, the
+  // emulator's nui folder: nothing is written to the sensor. Then puts it in
+  // force as 0x28 does, and again each time the sensor is opened. False
+  // without a sensor or if the file can't be written.
+  bool StoreCardCalibration(float scale, float offset);
+  // The pair kept by StoreCardCalibration, as it was given; false if none.
+  bool GetStoredCardCalibration(float pair[2]);
   // The color camera's lens numbers at 640x480 (0x2E with selector 0x100):
   // the focal length across and down and the picture's center, in pixels.
   // False without a sensor.
@@ -126,6 +134,9 @@ class PsCamDevice {
 
  private:
   void OpenCamera();
+  // ApplyCardCalibration with the lock held.
+  void ApplyCardCalibrationLocked(float scale, float offset,
+                                  const char* source);
   void StartWorker();
   void StartStreaming();
   static uint64_t FrameTimeMs();
