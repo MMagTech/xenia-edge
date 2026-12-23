@@ -11,8 +11,10 @@
 
 #include "xenia/kernel/xam/apps/xam_app.h"
 
+#include <atomic>
 #include <cstring>
 #include <limits>
+#include <string>
 #include <string_view>
 
 #include "xenia/base/cvar.h"
@@ -248,6 +250,16 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
               memory_->TranslateVirtual<xe::be<uint32_t>*>(request->size);
           const uint32_t capacity = *size_ptr;
           *size_ptr = uint32_t(data.size());
+          // A title's identity runtime reads its database and each profile's
+          // face here before it compares a player with them, and says nothing
+          // when it gives the player up: these lines show how far it came.
+          // The first two hundred, then one in fifty.
+          static std::atomic<uint32_t> reads = 0;
+          if (const uint32_t count = ++reads; count <= 200 || !(count % 50)) {
+            XELOGI(
+                "XamApp: NUI data {} read, version {:X}, {} bytes, room for {}",
+                key, version, data.size(), capacity);
+          }
           if (request->buffer_ptr) {
             if (capacity < data.size()) {
               return X_E_INSUFFICIENT_BUFFER;
@@ -293,6 +305,16 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
               request->out_size_ptr);
           const uint32_t capacity = *out_size;
           *out_size = request->in_size;
+          // What was read above goes through here on its way to being
+          // compared, first for its size and then for the data. The first
+          // two hundred get a line, then one in fifty.
+          static std::atomic<uint32_t> copies = 0;
+          if (const uint32_t count = ++copies; count <= 200 || !(count % 50)) {
+            XELOGI("XamApp: NUI identity service operation {}, {} bytes in, {}",
+                   request->operation.get(), request->in_size.get(),
+                   request->out_ptr ? fmt::format("room for {}", capacity)
+                                    : std::string("size only"));
+          }
           if (!request->out_ptr) {
             return X_E_SUCCESS;
           }

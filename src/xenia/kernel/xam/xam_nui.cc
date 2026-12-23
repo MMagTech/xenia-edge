@@ -17,6 +17,7 @@
 #include <cstring>
 #include <mutex>
 #include <random>
+#include <string>
 
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
@@ -143,14 +144,34 @@ dword_result_t XamXStudioRequest_entry(dword_t request_type,
 }
 DECLARE_XAM_EXPORT2(XamXStudioRequest, kNone, kStub, kHighFrequency);
 
+// A title's identity runtime says nothing of its own when it gives a player
+// up (the console's Kinect ID setup shows one failure page for every cause,
+// and its debug texts go nowhere), so the log tells of the questions it asks
+// the system on the way: the first two hundred of each kind, then one in
+// fifty.
+namespace {
+bool LogsIdentityQuestion(std::atomic<uint32_t>& asked) {
+  const uint32_t count = ++asked;
+  return count <= 200 || !(count % 50);
+}
+}  // namespace
+
 // Which signed-in user a Kinect ID enrollment slot of the title's identity
-// runtime is bound to.
+// runtime is bound to. Among other times, the runtime asks for the slot it
+// has just enrolled a player in, before it compares them with the faces saved
+// with the profiles.
 dword_result_t XamUserNuiGetUserIndex_entry(dword_t slot,
                                             lpdword_t user_index_ptr) {
+  static std::atomic<uint32_t> asked = 0;
   uint32_t user_index;
   const bool bound =
       kernel_state()->nui_identity()->GetUserIndex(slot, user_index) &&
       kernel_state()->xam_state()->GetUserProfile(user_index);
+  if (LogsIdentityQuestion(asked)) {
+    XELOGI(
+        "XamUserNuiGetUserIndex(slot {}): {}", uint32_t(slot),
+        bound ? fmt::format("user {}", user_index) : std::string("nobody's"));
+  }
   if (!bound) {
     return X_E_NO_SUCH_USER;
   }
@@ -1183,6 +1204,16 @@ qword_result_t XamNuiIdentityGetSessionId_entry() {
     return made;
   }();
   kernel_state()->nui()->SetSessionId(session_id);
+  // The runtime asks from a few places of its own: as it starts, as it loads
+  // and saves what it knows of the players, and each time a job of enrolling
+  // or identifying a player has ended (read in the console's Kinect ID setup,
+  // 17559). So the caller's return address tells what it has just done.
+  static std::atomic<uint32_t> asked = 0;
+  if (LogsIdentityQuestion(asked)) {
+    const XThread* thread = XThread::GetCurrentThread();
+    XELOGI("XamNuiIdentityGetSessionId from {:08X}",
+           thread ? uint32_t(thread->thread_state()->context()->lr) : 0);
+  }
   return session_id;
 }
 DECLARE_XAM_EXPORT1(XamNuiIdentityGetSessionId, kNone, kImplemented);
@@ -1327,8 +1358,14 @@ dword_result_t XamUserNuiGetEnrollmentIndex_entry(dword_t user_index,
   if (user_index >= XUserMaxUserCount || !index_ptr) {
     return X_E_INVALIDARG;
   }
+  static std::atomic<uint32_t> asked = 0;
   uint32_t slot;
-  if (!kernel_state()->nui_identity()->GetSlot(user_index, slot)) {
+  const bool bound = kernel_state()->nui_identity()->GetSlot(user_index, slot);
+  if (LogsIdentityQuestion(asked)) {
+    XELOGI("XamUserNuiGetEnrollmentIndex(user {}): {}", uint32_t(user_index),
+           bound ? fmt::format("slot {}", slot) : std::string("no slot"));
+  }
+  if (!bound) {
     *index_ptr = nui::NuiIdentity::kAnswerNobody;
     return X_E_NO_SUCH_USER;
   }
