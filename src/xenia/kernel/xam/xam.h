@@ -251,6 +251,9 @@ static_assert_size(X_USER_READ_PROFILE_SETTINGS, 8);
 #define XMBox_WAITANIMATION         0x00001000
 #define XMBox_LIVEPASSCODEMODE      0x00030000
 #define XMBox_MODEMASK              0x00030000
+// Tells the player to use a controller, with no text of the caller's: xam's own
+// XamShowNuiControllerRequiredUI is this box (17559, 0x816C21C8).
+#define XMBox_CONTROLLERREQUIRED    0x00070000
 
 #define XMBox_OK                    1
 #define XMBox_CANCEL                2

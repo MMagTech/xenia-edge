@@ -565,6 +565,10 @@ void KeyboardInputDialog::OnDraw(ImGuiIO& io) {
   ImGui::PopStyleColor(10);
 }
 
+static constexpr char kControllerRequiredTitle[] = "Controller needed";
+static constexpr char kControllerRequiredDescription[] =
+    "Use a controller for this part.";
+
 // kinect: for the Kinect player with the tracking ID, choosing with their
 // hand.
 static dword_result_t XamShowMessageBoxUi(
@@ -591,6 +595,15 @@ static dword_result_t XamShowMessageBoxUi(
     buttons.push_back("OK");
   }
 
+  // The dashboard asks for it when a hand opens a tile that needs a
+  // controller. Its value has the passcode modes' bits in it.
+  const bool controller_required =
+      (flags & XMBox_CONTROLLERREQUIRED) == XMBox_CONTROLLERREQUIRED;
+  if (controller_required) {
+    title = kControllerRequiredTitle;
+    text = kControllerRequiredDescription;
+  }
+
   X_RESULT result;
   switch (flags & 0xF) {
     case XMBox_NOICON: {
@@ -613,7 +626,8 @@ static dword_result_t XamShowMessageBoxUi(
   xe::ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
   xe::hid::InputSystem* input_system = emulator->input_system();
 
-  if (flags & XMBox_PASSCODEMODE || flags & XMBox_VERIFYPASSCODEMODE) {
+  if (!controller_required &&
+      (flags & XMBox_PASSCODEMODE || flags & XMBox_VERIFYPASSCODEMODE)) {
     auto close = [result_ptr,
                   active_button](ui::ProfilePasscodeUI* dialog) -> X_RESULT {
       if (dialog->SelectedSignedIn()) {
@@ -976,7 +990,8 @@ dword_result_t XamShowNuiControllerRequiredUI_entry(dword_t tracking_id) {
       [&]() {
         auto* dialog = new MessageBoxDialog(
             emulator->imgui_drawer(), emulator->input_system(),
-            "Controller needed", "Use a controller for this part.", {"OK"}, 0);
+            kControllerRequiredTitle, kControllerRequiredDescription, {"OK"},
+            0);
         dialog->EnableKinectCursor(player);
         return dialog;
       },
