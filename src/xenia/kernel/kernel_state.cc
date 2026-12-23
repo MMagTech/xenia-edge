@@ -58,6 +58,7 @@ DEFINE_uint32(kernel_build_version, 17559, "Define current kernel version",
 UPDATE_from_uint32(kernel_build_version, 2026, 10, 15, 4, 1888);
 
 DECLARE_string(cl);
+DECLARE_bool(allow_nui_initialization);
 
 namespace xe {
 namespace kernel {
@@ -128,6 +129,10 @@ nui::NuiMicrophones* KernelState::nui_microphones() {
 }
 
 nui::KinectMotor* KernelState::kinect_motor() {
+  // With Kinect switched off the sensor is left alone, its motor too.
+  if (!cvars::allow_nui_initialization) {
+    return nullptr;
+  }
   std::lock_guard<std::mutex> lock(pscam_device_mutex_);
   if (!kinect_motor_opened_) {
     kinect_motor_opened_ = true;
@@ -1403,9 +1408,12 @@ void KernelState::RegisterNotifyListener(XNotifyListener* listener) {
                                   xam_state()->IsUIActive());
     listener->EnqueueNotification(kXNotificationSystemSignInChanged, 1);
     // The Kinect's status flags, which xam sends at every title's start
-    // (xam 17559, 0x816A94E0).
-    listener->EnqueueNotification(kXNotificationSystemNUIHardwareStatusChanged,
-                                  kinect_status);
+    // (xam 17559, 0x816A94E0). Not with Kinect switched off: titles are told
+    // nothing of a sensor then.
+    if (cvars::allow_nui_initialization) {
+      listener->EnqueueNotification(
+          kXNotificationSystemNUIHardwareStatusChanged, kinect_status);
+    }
     // Sent when a storage device comes or goes. The dashboard rescans its
     // content on it. Content can change on the host between runs so the
     // dashboard gets one at start.

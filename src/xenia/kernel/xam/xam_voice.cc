@@ -13,6 +13,7 @@
 #include <cfloat>
 
 #include "xenia/base/byte_order.h"
+#include "xenia/base/cvar.h"
 #include "xenia/base/math.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/nui/nui_microphones.h"
@@ -20,6 +21,8 @@
 #include "xenia/kernel/xam/xam_private.h"
 #include "xenia/kernel/xevent.h"
 #include "xenia/xbox.h"
+
+DECLARE_bool(allow_nui_initialization);
 
 namespace xe {
 namespace kernel {
@@ -57,8 +60,12 @@ DECLARE_XAM_EXPORT1(XamVoiceSubmitPacket, kNone, kStub);
 // kixenia (https://github.com/davicarlos/kixenia, notes under CC BY 4.0). The
 // addresses are the functions in xam 17559.
 
-// 2 without the array (0x816FBBE8); Dance Central 2 checks for that.
+// 2 without the array (0x816FBBE8); Dance Central 2 checks for that. With
+// Kinect switched off (allow_nui_initialization), 0: not connected.
 dword_result_t XamVoiceGetMicArrayStatus_entry() {
+  if (!cvars::allow_nui_initialization) {
+    return 0;
+  }
   return kernel_state()->nui_microphones()->available() ? 1 : 2;
 }
 DECLARE_XAM_EXPORT1(XamVoiceGetMicArrayStatus, kNone, kImplemented);

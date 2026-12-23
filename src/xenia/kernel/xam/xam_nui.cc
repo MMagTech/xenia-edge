@@ -89,6 +89,8 @@ constexpr uint32_t kNuiDeviceStatusPresent = 0x1;
 constexpr uint32_t kNuiDeviceStatusReady = 0x2;
 // What each part's status and the answer are with no sensor.
 constexpr uint32_t kNuiDeviceNotConnected = 0xC000009D;
+// The answer with Kinect switched off (allow_nui_initialization).
+constexpr uint32_t kNuiDeviceSwitchedOff = 0xC0050006;
 
 uint32_t NuiDeviceStatusFlags(bool look) {
   if (!kernel_state()->nui()->NuiInitialized()) {
@@ -109,6 +111,11 @@ uint32_t NuiDeviceStatusFlags(bool look) {
 dword_result_t XamNuiGetDeviceStatus_entry(
     pointer_t<X_NUI_DEVICE_STATUS> status_ptr) {
   status_ptr.Zero();
+  // With Kinect switched off, the answer titles got before there was a
+  // sensor to ask.
+  if (!cvars::allow_nui_initialization) {
+    return kNuiDeviceSwitchedOff;
+  }
   const uint32_t flags = NuiDeviceStatusFlags(true);
   if (!flags) {
     status_ptr->camera_status = kNuiDeviceNotConnected;
@@ -1056,6 +1063,10 @@ static bool ReadConsoleNuiSetting(uint8_t* setting) {
 // of console setting 7/9 is set, and TRUE if the setting can't be read (xam
 // 17559 0x816F9E90). A console never switched off answers TRUE.
 dword_result_t XamNuiIsChatMicEnabled_entry() {
+  // With Kinect switched off there are no microphones to chat through.
+  if (!cvars::allow_nui_initialization) {
+    return 0;
+  }
   uint8_t setting[kConsoleNuiSize] = {};
   if (!ReadConsoleNuiSetting(setting)) {
     return 1;

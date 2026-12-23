@@ -2,7 +2,7 @@
 
 This page is for anyone who wants to test, fix or review Kinect support, or Xbox 360 avatars, in this copy of Xenia. How the Xbox 360 itself does these things is in [kinect-console.md](kinect-console.md). How to log, record, replay and compare is in [kinect-testing.md](kinect-testing.md). Setting a Kinect up, or a webcam in place of one, is in the [README](../README.md#kinect-for-xbox-360).
 
-Kinect is off until a game's own config turns it on with `allow_nui_initialization = true`. Avatars need `allow_avatar_initialization = true`. [`game-configs/`](../game-configs/) has these for most of the games below; for others, add them yourself.
+Kinect is off until a game's own config turns it on with `allow_nui_initialization = true`. While it is off, games are told there is no Kinect, as on Xenia Edge without this work, and the sensor is left alone. Avatars need `allow_avatar_initialization = true`. [`game-configs/`](../game-configs/) has these for most of the games below; for others, add them yourself.
 
 The goal is one Kinect that works for every game. We find out what the console does, do the same, and fix nothing for a single game. The work is built on [dcwestra's fork](https://github.com/dcwestra/xenia-edge) of Xenia Edge.
 

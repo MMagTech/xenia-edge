@@ -39,6 +39,7 @@
 #include "xenia/memory.h"
 
 DECLARE_bool(log_kinect);
+DECLARE_bool(allow_nui_initialization);
 DECLARE_string(kinect_microphone);
 DECLARE_bool(kinect_sensor_echo_cancellation);
 
@@ -84,7 +85,7 @@ NuiMicrophones::NuiMicrophones(KernelState* kernel_state)
 NuiMicrophones::~NuiMicrophones() { Shutdown(); }
 
 bool NuiMicrophones::available() const {
-  return cvars::kinect_microphone != "off";
+  return cvars::allow_nui_initialization && cvars::kinect_microphone != "off";
 }
 
 // On opener_: opening the Kinect's audio device can take seconds, while its
