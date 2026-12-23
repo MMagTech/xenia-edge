@@ -318,12 +318,6 @@ dword_result_t XamNuiGetCameraIntrinsics_entry(lpvoid_t buffer_ptr,
 }
 DECLARE_XAM_EXPORT1(XamNuiGetCameraIntrinsics, kNone, kImplemented);
 
-// Skeleton
-qword_result_t XamNuiSkeletonGetBestSkeletonIndex_entry(int_t unk) {
-  return 0xffffffffffffffff;
-}
-DECLARE_XAM_EXPORT1(XamNuiSkeletonGetBestSkeletonIndex, kNone, kStub);
-
 /* XamNuiCamera Notes
    - most require message calls to xam in 0x0002Bxxx area
 */
@@ -1463,6 +1457,215 @@ void XamNuiPlayerEngagementUpdate_entry(
   last_count = tracked_count;
 }
 DECLARE_XAM_EXPORT1(XamNuiPlayerEngagementUpdate, kNone, kImplemented);
+
+// The first of the two players XamNuiPlayerEngagementUpdate chose who is
+// tracked in this frame, or -1 (xam 17559 0x8198B170, export 0x893).
+qword_result_t XamNuiSkeletonGetBestSkeletonIndex_entry(lpvoid_t frame_ptr) {
+  if (!frame_ptr) {
+    return UINT64_MAX;
+  }
+  const uint8_t* frame = frame_ptr.as<uint8_t*>();
+  for (uint32_t n = 0; n < 2; ++n) {
+    const uint32_t id =
+        xe::load_and_swap<uint32_t>(frame + kNuiFrameChosenIds + n * 4);
+    if (!id) {
+      continue;
+    }
+    for (uint32_t i = 0; i < kNuiSkeletonCount; ++i) {
+      const uint8_t* skeleton =
+          frame + kNuiFrameSkeletons + i * kNuiSkeletonSize;
+      if (xe::load_and_swap<uint32_t>(skeleton + 4) != id) {
+        continue;
+      }
+      if (xe::load_and_swap<uint32_t>(skeleton) == kNuiSkeletonTracked) {
+        return i;
+      }
+      break;
+    }
+  }
+  return UINT64_MAX;
+}
+DECLARE_XAM_EXPORT1(XamNuiSkeletonGetBestSkeletonIndex, kNone, kImplemented);
+
+// How well one tracked player stands for a system Kinect screen, and what is
+// in the way of it.
+struct X_NUI_SKELETON_SCORE {
+  xe::be<uint32_t> tracking_state;
+  // The same, or position only (1) while anything below is in the way.
+  xe::be<uint32_t> usable_state;
+  xe::be<float> shoulders_missing;
+  xe::be<uint32_t> upper_body_missing;
+  // 1 at the picture's left edge to -1 at its right.
+  xe::be<float> side_position;
+  xe::be<uint32_t> near_side_edge;
+  xe::be<float> distance;
+  xe::be<uint32_t> too_close;
+  // Between the shoulder line and the picture's width.
+  xe::be<float> turn_degrees;
+  // xam 17559 never sets this one.
+  xe::be<uint32_t> turned_away;
+  // 1 from the first time a hand of this player was tracked.
+  xe::be<float> hand_seen;
+  xe::be<uint32_t> no_hand_seen;
+  xe::be<uint32_t> tracking_id;
+  xe::be<uint32_t> skeleton_index;
+  // Not in this place on the frame before.
+  xe::be<uint32_t> is_new;
+};
+static_assert_size(X_NUI_SKELETON_SCORE, 0x3C);
+
+struct X_NUI_SKELETON_SCORES {
+  X_NUI_SKELETON_SCORE players[2];
+  xe::be<uint32_t> count;
+};
+static_assert_size(X_NUI_SKELETON_SCORES, 0x7C);
+
+// xam 17559 0x8198B390.
+static void ScoreSkeleton(const uint8_t* frame, uint32_t index,
+                          X_NUI_SKELETON_SCORE& score) {
+  constexpr uint32_t kShoulderCenter = 2, kHead = 3, kShoulderLeft = 4,
+                     kHandLeft = 7, kShoulderRight = 8, kHandRight = 11;
+  const uint8_t* skeleton =
+      frame + kNuiFrameSkeletons + index * kNuiSkeletonSize;
+  const auto value = [](const uint8_t* from) {
+    return xe::load_and_swap<float>(from);
+  };
+  const auto joint_missing = [&](uint32_t joint) {
+    return xe::load_and_swap<uint32_t>(skeleton + 0x160 + joint * 4) !=
+           kNuiSkeletonTracked;
+  };
+
+  const uint32_t state = xe::load_and_swap<uint32_t>(skeleton);
+  score.tracking_state = state;
+  score.usable_state = state;
+  if (state != kNuiSkeletonTracked) {
+    return;
+  }
+  const uint32_t shoulders_missing =
+      joint_missing(kShoulderLeft) + joint_missing(kShoulderRight);
+  score.shoulders_missing = float(shoulders_missing);
+  score.upper_body_missing = shoulders_missing == 2 && joint_missing(kHead);
+
+  // The place across the 320 wide depth picture, in whole points (0x8198B0F0).
+  const float x = value(skeleton + 0x10), z = value(skeleton + 0x18);
+  const int32_t column =
+      z == 0.0f ? 0
+                : int32_t(std::clamp(x * 285.63f / z + 160.0f, -1e6f, 1e6f));
+  const float side_position = float(160 - column) * (1.0f / 160.0f);
+  score.side_position = side_position;
+  score.near_side_edge = std::fabs(side_position) >= 0.7f;
+  score.distance = z;
+  score.too_close = z <= 1.0f;
+
+  // The shoulder line, taken from the half that is nearer to the sensor and
+  // laid flat on the floor.
+  const uint8_t* joints = skeleton + 0x20;
+  const uint8_t* left = joints + kShoulderLeft * 0x10;
+  const uint8_t* center = joints + kShoulderCenter * 0x10;
+  const uint8_t* right = joints + kShoulderRight * 0x10;
+  const bool left_nearer = value(right + 8) >= value(left + 8);
+  const uint8_t* from = left_nearer ? left : center;
+  const uint8_t* to = left_nearer ? center : right;
+  const uint8_t* up = frame + 0x20;
+  float line[3];
+  float along_up = 0.0f;
+  for (uint32_t i = 0; i < 3; ++i) {
+    line[i] = value(to + i * 4) - value(from + i * 4);
+    along_up += line[i] * value(up + i * 4);
+  }
+  float length_squared = 0.0f;
+  for (uint32_t i = 0; i < 3; ++i) {
+    line[i] -= along_up * value(up + i * 4);
+    length_squared += line[i] * line[i];
+  }
+  const float across =
+      length_squared > 0.0f ? line[0] / std::sqrt(length_squared) : 0.0f;
+  score.turn_degrees =
+      std::acos(std::clamp(across, -1.0f, 1.0f)) * 57.29578f;
+  score.turned_away = 0;
+
+  if (!joint_missing(kHandLeft) || !joint_missing(kHandRight)) {
+    score.hand_seen = 1.0f;
+  }
+  score.no_hand_seen = float(score.hand_seen) == 0.0f;
+  if (score.upper_body_missing || score.near_side_edge || score.too_close ||
+      score.turned_away || score.no_hand_seen) {
+    score.usable_state = 1;
+  }
+}
+
+// Keeps the frame's tracked players in two places, each in their own from
+// frame to frame, and scores them (xam 17559 0x8198B628, export 0x894). A
+// system Kinect screen looks for its wave only in the players this counts:
+// without it the dashboard sees a player and never gives them a hand. The
+// layout was first worked out by davicarlos for Kixenia
+// (https://github.com/davicarlos/kixenia,
+// src/xenia/kernel/xam/xam_nui_hud.cc, BSD-3); read again in the console's
+// code, which never calls a player turned away and remembers a hand it saw.
+dword_result_t XamNuiSkeletonScoreUpdate_entry(
+    lpvoid_t frame_ptr, pointer_t<X_NUI_SKELETON_SCORES> scores) {
+  if (!frame_ptr || !scores) {
+    return X_ERROR_SUCCESS;
+  }
+  const uint8_t* frame = frame_ptr.as<uint8_t*>();
+  constexpr uint32_t kNone = UINT32_MAX;
+  uint32_t place[2] = {kNone, kNone};
+  uint32_t newcomers[2] = {kNone, kNone};
+  uint32_t count = 0, new_count = 0;
+  const auto id_of = [&](uint32_t index) {
+    return xe::load_and_swap<uint32_t>(frame + kNuiFrameSkeletons +
+                                       index * kNuiSkeletonSize + 4);
+  };
+  for (uint32_t i = 0; i < kNuiSkeletonCount && count < 2; ++i) {
+    if (xe::load_and_swap<uint32_t>(frame + kNuiFrameSkeletons +
+                                    i * kNuiSkeletonSize) !=
+        kNuiSkeletonTracked) {
+      continue;
+    }
+    const uint32_t id = id_of(i);
+    if (scores->players[0].tracking_id == id) {
+      place[0] = i;
+    } else if (scores->players[1].tracking_id == id) {
+      place[1] = i;
+    } else {
+      newcomers[new_count++] = i;
+    }
+    ++count;
+  }
+  // The second player is the only one left: they move to the first place.
+  if (count == 1 && !new_count && place[0] == kNone) {
+    scores->players[0] = scores->players[1];
+    std::memset(&scores->players[1], 0, sizeof(X_NUI_SKELETON_SCORE));
+    place[0] = place[1];
+  }
+  uint32_t next_newcomer = 0;
+  for (uint32_t n = 0; n < count; ++n) {
+    X_NUI_SKELETON_SCORE& score = scores->players[n];
+    bool is_new = false;
+    if (place[n] == kNone) {
+      if (next_newcomer >= new_count) {
+        break;
+      }
+      place[n] = newcomers[next_newcomer++];
+      is_new = true;
+    }
+    const uint32_t id = id_of(place[n]);
+    if (score.tracking_id && score.tracking_id != id) {
+      std::memset(&score, 0, sizeof(score));
+      is_new = true;
+    }
+    if (is_new) {
+      score.hand_seen = 0.0f;
+    }
+    ScoreSkeleton(frame, place[n], score);
+    score.tracking_id = id;
+    score.skeleton_index = place[n];
+    score.is_new = is_new;
+  }
+  scores->count = count;
+  return X_ERROR_SUCCESS;
+}
+DECLARE_XAM_EXPORT1(XamNuiSkeletonScoreUpdate, kNone, kImplemented);
 
 }  // namespace xam
 }  // namespace kernel
