@@ -331,15 +331,16 @@ void ProvideResolveOutput(uint32_t address, uint32_t length, bool write) {
   }
 }
 
-// Copies ranges packed back to back in source into guest RAM, through the
-// physical view, which the read watch does not protect.
+// Copies ranges packed back to back in source into guest RAM. Not through the
+// physical view: it carries the guest's protection when guest RAM has no GPU
+// import, and this runs from access callbacks, under the global critical
+// region, where a fault halts the guest thread holding it.
 void CopyPackedRangesToGuestRam(
     const void* source,
     const std::vector<std::pair<uint32_t, uint32_t>>& ranges) {
   const uint8_t* source_bytes = static_cast<const uint8_t*>(source);
   for (const auto& range : ranges) {
-    std::memcpy(memory_->TranslatePhysical(range.first), source_bytes,
-                range.second);
+    memory_->WritePhysicalUnprotected(range.first, source_bytes, range.second);
     source_bytes += range.second;
   }
 }

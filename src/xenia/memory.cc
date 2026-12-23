@@ -19,6 +19,9 @@
 #if XE_PLATFORM_MAC
 #include <sys/mman.h>
 #endif
+#if XE_PLATFORM_LINUX
+#include <unistd.h>
+#endif
 
 #include "third_party/fmt/include/fmt/format.h"
 #include "xenia/base/arm64_load_store.h"
@@ -379,6 +382,43 @@ bool Memory::Initialize() {
          sizeof(uint32_t));
 
   return true;
+}
+
+void Memory::WritePhysicalUnprotected(uint32_t guest_address, const void* data,
+                                      size_t length) {
+  guest_address &= 0x1FFFFFFF;
+  length = std::min(length, size_t(0x20000000 - guest_address));
+#if XE_PLATFORM_LINUX
+  // The physical view maps the backing file from 0x100000000, and writing the
+  // file isn't subject to any view's protection.
+  if (mapping_ != xe::memory::kFileMappingHandleInvalid) {
+    const uint8_t* source = static_cast<const uint8_t*>(data);
+    off_t offset = off_t(0x100000000ull + guest_address);
+    while (length) {
+      ssize_t written = pwrite(mapping_, source, length, offset);
+      if (written < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true, std::memory_order_relaxed)) {
+          XELOGE("Memory: Failed to write guest physical memory at {:08X}: {}",
+                 uint32_t(offset - 0x100000000ull), std::strerror(errno));
+        }
+        break;
+      }
+      source += written;
+      offset += written;
+      length -= size_t(written);
+    }
+    if (!length) {
+      return;
+    }
+    data = source;
+    guest_address = uint32_t(offset - 0x100000000ull);
+  }
+#endif
+  std::memcpy(TranslatePhysical(guest_address), data, length);
 }
 
 void Memory::SetMMIOExceptionRecordingCallback(
