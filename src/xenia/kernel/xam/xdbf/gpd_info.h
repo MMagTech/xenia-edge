@@ -32,6 +32,7 @@ enum class GpdSection : uint16_t {
   kTitle = 0x4,  // Dashboard Gpd exclusive
   kString = 0x5,
   kProtectedAchievement = 0x6,  // GFWL only
+  kAvatarAward = 0x6,           // TitleGpd exclusive, on the console
 };
 
 enum class AchievementTypeFlags : uint32_t {
@@ -78,6 +79,22 @@ struct X_XDBF_GPD_ACHIEVEMENT {
   }
 };
 static_assert_size(X_XDBF_GPD_ACHIEVEMENT, 0x1C);
+
+// An avatar award in a title's GPD, as xam 17559 writes it (0x8192D558). The
+// layout was first read by davicarlos (https://github.com/davicarlos/kixenia).
+struct X_XDBF_GPD_AVATAR_AWARD {
+  xe::be<uint32_t> struct_size;
+  uint8_t asset_id[16];
+  xe::be<uint32_t> image_id;
+  xe::be<uint32_t> flags;  // AchievementFlags
+  xe::be<uint64_t> unlock_time;
+  xe::be<uint32_t> subcategory;
+  xe::be<uint32_t> unknown;
+  // wchar_t* name;
+  // wchar_t* description;
+  // wchar_t* unearned_description;
+};
+static_assert_size(X_XDBF_GPD_AVATAR_AWARD, 0x2C);
 
 struct X_XDBF_GPD_TITLE_PLAYED {
   xe::be<uint32_t> title_id;

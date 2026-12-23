@@ -12,12 +12,15 @@
 #include <cstring>
 #include <future>
 #include <memory>
+#include <set>
 #include <span>
 #include <vector>
 
 #include "xenia/emulator.h"
 #include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/util/game_info_database.h"
+#include "xenia/kernel/xam/achievement_manager.h"
+#include "xenia/kernel/xam/avatar_stored_items.h"
 #include "xenia/kernel/xam/live_sessions.h"
 #include "xenia/kernel/xam/user_property.h"
 #include "xenia/kernel/xam/user_settings.h"
@@ -977,20 +980,37 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
           memory_->TranslateVirtual<X_USER_AVATAR_ASSET*>(
               award_avatar_assets->assets_ptr);
 
-      for (uint32_t i = 0; i < award_avatar_assets->num_assets; i++) {
-        const X_USER_AVATAR_ASSET& avatar_asset = avatar_assets[i];
-
-        const auto user =
-            kernel_state_->xam_state()->GetUserProfile(avatar_asset.user_index);
-
-        if (user) {
-          XELOGI("Player: {} Unlocked Avatar Award Asset ID: {}", user->name(),
-                 avatar_asset.award_id.get());
-        } else {
+      // 0x8190A3E8: every user is checked, then the awards are recorded in
+      // the profiles, then their items stored.
+      const uint32_t count = award_avatar_assets->num_assets;
+      for (uint32_t i = 0; i < count; i++) {
+        if (avatar_assets[i].user_index >= XUserMaxUserCount) {
+          return X_E_NOTFOUND;
+        }
+      }
+      auto* user_tracker = kernel_state_->xam_state()->user_tracker();
+      std::set<uint32_t> award_ids;
+      for (uint32_t i = 0; i < count; i++) {
+        const uint32_t award_id = avatar_assets[i].award_id;
+        const auto user = kernel_state_->xam_state()->GetUserProfile(
+            avatar_assets[i].user_index);
+        if (!user) {
           XELOGI(
               "XUserAwardAvatarAssets: asset {} for user {}, who has no "
               "profile signed in",
-              avatar_asset.award_id.get(), avatar_asset.user_index.get());
+              award_id, avatar_assets[i].user_index.get());
+          continue;
+        }
+        award_ids.insert(award_id);
+        if (user_tracker->AwardAvatarAsset(user->xuid(), award_id)) {
+          ShowAvatarAwardNotification(
+              user_tracker->GetAvatarAwardName(award_id));
+        }
+      }
+      for (const uint32_t award_id : award_ids) {
+        for (const auto& asset_id :
+             user_tracker->GetAvatarAwardAssets(award_id)) {
+          InstallAvatarAward(asset_id.data());
         }
       }
 

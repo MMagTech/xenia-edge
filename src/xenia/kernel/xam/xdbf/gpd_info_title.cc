@@ -8,7 +8,10 @@
  */
 
 #include "xenia/kernel/xam/xdbf/gpd_info_title.h"
+#include <array>
 #include <ranges>
+
+#include "xenia/kernel/xam/avatar_award.h"
 
 namespace xe {
 namespace kernel {
@@ -129,6 +132,68 @@ void GpdInfoTitle::AddAchievement(const AchievementDetails* header) {
                                         header->unachieved,
                                         header->unachieved.length() + 1);
 
+  UpsertEntry(&new_entry);
+}
+
+std::vector<uint64_t> GpdInfoTitle::GetAvatarAwardIds() const {
+  std::vector<uint64_t> ids;
+  for (const auto& entry : entries_) {
+    if (!IsSyncEntry(&entry) &&
+        IsEntryOfSection(&entry, GpdSection::kAvatarAward) &&
+        entry.data.size() >= sizeof(X_XDBF_GPD_AVATAR_AWARD)) {
+      ids.push_back(entry.info.id);
+    }
+  }
+  return ids;
+}
+
+X_XDBF_GPD_AVATAR_AWARD* GpdInfoTitle::GetAvatarAwardEntry(const uint64_t key) {
+  Entry* entry = GetEntry(static_cast<uint16_t>(GpdSection::kAvatarAward), key);
+  if (!entry || entry->data.size() < sizeof(X_XDBF_GPD_AVATAR_AWARD)) {
+    return nullptr;
+  }
+  return reinterpret_cast<X_XDBF_GPD_AVATAR_AWARD*>(entry->data.data());
+}
+
+std::span<const uint8_t> GpdInfoTitle::GetAvatarAwardData(
+    const uint64_t key) const {
+  const Entry* entry =
+      GetEntry(static_cast<uint16_t>(GpdSection::kAvatarAward), key);
+  return entry ? std::span<const uint8_t>(entry->data)
+               : std::span<const uint8_t>();
+}
+
+void GpdInfoTitle::AddAvatarAward(const AvatarAwardTableEntry* award,
+                                  const std::u16string& name,
+                                  const std::u16string& description,
+                                  const std::u16string& unearned_description) {
+  const uint64_t key = avatar_award::GpdKey(award->asset_id);
+  if (GetAvatarAwardEntry(key)) {
+    return;
+  }
+  X_XDBF_GPD_AVATAR_AWARD info = {};
+  info.struct_size = sizeof(X_XDBF_GPD_AVATAR_AWARD);
+  memcpy(info.asset_id, award->asset_id, sizeof(info.asset_id));
+  info.image_id = award->image_id;
+  info.flags = award->flags;
+  info.subcategory = award->subcategory;
+
+  const std::array<const std::u16string*, 3> strings = {&name, &description,
+                                                        &unearned_description};
+  size_t entry_size = sizeof(info);
+  for (const auto* string : strings) {
+    entry_size += string_util::size_in_bytes(*string);
+  }
+  Entry new_entry(key, static_cast<uint16_t>(GpdSection::kAvatarAward),
+                  static_cast<uint32_t>(entry_size));
+  uint8_t* write_ptr = new_entry.data.data();
+  memcpy(write_ptr, &info, sizeof(info));
+  write_ptr += sizeof(info);
+  for (const auto* string : strings) {
+    string_util::copy_and_swap_truncating(
+        reinterpret_cast<char16_t*>(write_ptr), *string, string->length() + 1);
+    write_ptr += string_util::size_in_bytes(*string);
+  }
   UpsertEntry(&new_entry);
 }
 

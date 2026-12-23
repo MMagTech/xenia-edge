@@ -224,6 +224,9 @@ class AchievementManager {
   std::unique_ptr<AchievementBackendInterface> default_achievements_backend_;
 };
 
+// Tells the player their avatar was given an item, as for an achievement.
+void ShowAvatarAwardNotification(const std::string& name);
+
 }  // namespace xam
 }  // namespace kernel
 }  // namespace xe

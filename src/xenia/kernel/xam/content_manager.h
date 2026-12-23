@@ -310,6 +310,13 @@ class ContentManager {
   X_RESULT ResolvePackageRelativePath(const uint64_t xuid,
                                       const XCONTENT_AGGREGATE_DATA& data,
                                       std::string& relative_path);
+  // The same as a path on the host: a package file or an extracted package's
+  // folder.
+  X_RESULT ResolvePackageHostPath(const uint64_t xuid,
+                                  const XCONTENT_AGGREGATE_DATA& data,
+                                  std::filesystem::path& path) {
+    return ResolvePackagePath(xuid, data, path);
+  }
   bool ContentExists(const uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data);
   X_RESULT WriteContentHeaderFile(const uint64_t xuid,
                                   XCONTENT_AGGREGATE_DATA data);

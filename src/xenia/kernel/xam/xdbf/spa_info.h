@@ -242,6 +242,22 @@ struct AchievementTableEntry {
   xe::be<uint32_t> unk20;
 };
 static_assert_size(AchievementTableEntry, 0x24);
+
+// One item the title can give players' avatars (the XGAA table). An award made
+// for each body has an entry for each, with the same award index in the asset
+// ID (see avatar_award.h). Read by davicarlos
+// (https://github.com/davicarlos/kixenia) from xam 17559 (0x8190DEE0).
+struct AvatarAwardTableEntry {
+  uint8_t asset_id[16];
+  xe::be<uint16_t> label_id;
+  xe::be<uint16_t> description_id;
+  xe::be<uint16_t> unearned_id;
+  xe::be<uint16_t> unk16;
+  xe::be<uint32_t> image_id;  // In the image section.
+  xe::be<uint32_t> flags;     // AchievementFlags
+  xe::be<uint32_t> subcategory;
+};
+static_assert_size(AvatarAwardTableEntry, 0x24);
 #pragma pack(pop)
 
 class SpaInfo : public XdbfFile {
@@ -285,6 +301,13 @@ class SpaInfo : public XdbfFile {
     return achievements_;
   }
 
+  const std::vector<const AvatarAwardTableEntry*>& GetAvatarAwards() const {
+    return avatar_awards_;
+  }
+  // The entries of the award the title gives as |award_id|.
+  std::vector<const AvatarAwardTableEntry*> GetAvatarAwards(
+      uint32_t award_id) const;
+
   std::vector<const XdbfContextTableEntry*> GetContexts() const {
     return contexts_;
   }
@@ -326,6 +349,7 @@ class SpaInfo : public XdbfFile {
 
   // SPA is Read-Only so it's reasonable to make it readonly.
   std::vector<const AchievementTableEntry*> achievements_;
+  std::vector<const AvatarAwardTableEntry*> avatar_awards_;
   std::vector<const XdbfContextTableEntry*> contexts_;
   std::vector<const XdbfPropertyTableEntry*> properties_;
   std::vector<ViewTable> stats_views_;
@@ -338,6 +362,7 @@ class SpaInfo : public XdbfFile {
 
   void LoadTitleInformation();
   void LoadAchievements();
+  void LoadAvatarAwards();
 
   void LoadLanguageData();
 

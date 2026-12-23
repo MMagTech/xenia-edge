@@ -172,6 +172,23 @@ void AchievementManager::ShowAchievementEarnedNotification(
   });
 }
 
+void ShowAvatarAwardNotification(const std::string& name) {
+  const Emulator* emulator = kernel_state()->emulator();
+  if (!cvars::show_achievement_notification || !emulator->display_window()) {
+    return;
+  }
+  ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
+  const uint8_t position = cvars::achievement_notification_position_by_game
+                               ? kernel_state()->notification_position_
+                               : 2;
+  emulator->display_window()->app_context().CallInUIThread(
+      [imgui_drawer, name, position]() {
+        ui::AudioHelper::Instance().PlayAchievementSound();
+        new ui::AchievementNotificationWindow(
+            imgui_drawer, "Avatar award unlocked", name, 0, position);
+      });
+}
+
 }  // namespace xam
 }  // namespace kernel
 }  // namespace xe

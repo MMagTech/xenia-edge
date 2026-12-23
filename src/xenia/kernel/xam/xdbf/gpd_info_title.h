@@ -12,8 +12,10 @@
 
 #include "xenia/kernel/xam/achievement_manager.h"
 #include "xenia/kernel/xam/xdbf/gpd_info.h"
+#include "xenia/kernel/xam/xdbf/spa_info.h"
 #include "xenia/kernel/xam/xdbf/xdbf_io.h"
 
+#include <span>
 #include <string>
 #include <vector>
 
@@ -42,6 +44,18 @@ class GpdInfoTitle : public GpdInfo {
   std::u16string GetAchievementTitle(const uint32_t id);
   std::u16string GetAchievementDescription(const uint32_t id);
   std::u16string GetAchievementUnachievedDescription(const uint32_t id);
+
+  // The avatar awards, one entry for each body type an award is made for,
+  // under the keys avatar_award::GpdKey gives.
+  std::vector<uint64_t> GetAvatarAwardIds() const;
+  X_XDBF_GPD_AVATAR_AWARD* GetAvatarAwardEntry(const uint64_t key);
+  // The entry with the strings after it.
+  std::span<const uint8_t> GetAvatarAwardData(const uint64_t key) const;
+  // Adds an award nobody has earned yet, unless there is an entry for it.
+  void AddAvatarAward(const AvatarAwardTableEntry* award,
+                      const std::u16string& name,
+                      const std::u16string& description,
+                      const std::u16string& unearned_description);
 
   uint32_t GetTotalGamerscore() const;
   uint32_t GetGamerscore() const;
