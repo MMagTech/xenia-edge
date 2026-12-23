@@ -8,6 +8,14 @@
 
 Xenia Edge is yet another experimental fork of the Xenia emulator, originally based on [Xenia Canary](https://github.com/xenia-canary/xenia-canary). Edge builds have evolved far beyond Canary in many areas, starting from the UI and ranging to kernel emulation, networking, graphics backend features, JIT improvements, arm64 and macOS support, and many others. Exact differences are hard to pin down any longer due to how extensive they are and how much has been ported back into Canary over time to various degrees. In general Edge will run more games, and run them better, but this code is under active development and there are always regressions so YMMV.
 
+> [!NOTE]
+> **This copy adds Kinect for Xbox 360 and Xbox avatar support to Xenia Edge.** It is not the official Xenia Edge, and nobody from Xenia has reviewed the added work. The rest of this page is Xenia Edge's own.
+>
+> - **Playing with a Kinect:** [Kinect for Xbox 360](#kinect-for-xbox-360), at the end of this page
+> - **What works, what was tested and what is missing:** [docs/kinect.md](docs/kinect.md)
+> - **Helping to test it:** [docs/kinect-testing.md](docs/kinect-testing.md)
+> - **Faults of Kinect or avatars** go to this copy's issues, never to Xenia Edge. Everything else goes to [Xenia Edge](https://github.com/has207/xenia-edge), if it happens on their own build too.
+
 ## Compatibility
 
 All known games should at least get to gameplay, render correctly, and run at their target framerates or better. Exceptions are tracked in the [wiki](https://github.com/has207/xenia-edge/wiki/Known-Compatibility-Issues).
@@ -60,3 +68,42 @@ FAQ
 - Q: Will you accept donations of money or games/hardware for testing?<br>
   A: No, this project is strictly a hobby and I would like to keep it that way. I pay for all games/hardware I test out of my own pocket and do not want to receive any compensation for my work on Xenia.
 
+## Kinect for Xbox 360
+
+This copy plays Kinect games with a real Kinect for Xbox 360 (model 1414) on Linux. Kinect games find the players themselves, with code on the disc. The console only hands them the camera's pictures and a few services, and that is what is added here: the depth and color cameras, the tilt motor, the light, the microphones, Kinect ID, the system's Kinect boxes with a hand cursor, and the Xbox avatars games show for their players. What each game does, and what is still missing, is in [docs/kinect.md](docs/kinect.md).
+
+### Setting it up
+
+1. Plug the Kinect in with its power and USB adapter. `libusb-1.0` must be installed; most distributions have it.
+2. Give your user access to the sensor with the udev rule in [`tools/kinect/`](tools/kinect/). The file says how to install it. Then unplug the Kinect and plug it in again.
+3. Copy the game's config from [`game-configs/`](game-configs/) into your Xenia `config/` folder. It turns on `allow_nui_initialization`, and `allow_avatar_initialization` where a game shows avatars. Both are Xenia Edge's own settings and off by default: until Kinect is turned on, games are told there is none. For a game without a config there, set them yourself.
+4. For voice commands the Kinect's microphones need its audio firmware, which is not on game discs. Download the Xbox 360 USB system update from Microsoft (`SystemUpdate_17559_USB.zip`) and set `kinect_audio_firmware_path` to the file `$SystemUpdate/FFFE07DF00000001` in it. The sensor forgets the firmware without power, so it is sent again whenever a game first listens.
+5. Stand 2 to 3 m in front of the sensor, with your feet in view.
+
+Settings:
+
+- `kinect_tilt` (on): lets games move the tilt motor.
+- `kinect_record_path` and `kinect_playback_path`: record what the sensor sees to a file, and play it to a game later without a sensor. A recording shows your room and everybody in it, like a video.
+- `kinect_microphone` (`auto`): `off` hides the microphones from games.
+- `kinect_microphone_gain` (8): makes the Kinect's microphones louder. They come off USB quieter than games expect.
+- `kinect_sensor_echo_cancellation` (off): has the Kinect take the sound being played out of what its microphones hear, as on the console. Nothing permanent is written to the Kinect.
+- `log_kinect`: logs what games ask of the camera and the Kinect services. It also saves pictures of what the camera sees, as `kinect_*.raw` in the cache folder.
+- `avatar_asset_pack_path`: the system's avatar package (`FFFE07DF00000002` from a disc's `$SystemUpdate` folder), for avatar games whose disc has none.
+
+### Limits
+
+- Linux only, and only the first Kinect for Xbox 360 (model 1414). The Xbox One Kinect is not supported.
+- The microphones skip the sensor's own processing unless `kinect_sensor_echo_cancellation` is on, which has not been tried in a loud room.
+- More in [Known problems](docs/kinect.md#known-problems).
+
+### Made with AI
+
+The Kinect and avatar work was written with an AI coding assistant (Anthropic's Claude, in Claude Code) at the direction of the people named below, who tested it with their own Kinects and games. Its commits say so. No Xenia developer has reviewed it.
+
+### Credits
+
+- [Xenia](https://github.com/xenia-project/xenia), [Xenia Canary](https://github.com/xenia-canary/xenia-canary) and [Xenia Edge](https://github.com/has207/xenia-edge), whose developers built the emulator.
+- [dcwestra](https://github.com/dcwestra/xenia-edge), who built the Kinect, microphone and Xbox avatar support all of this stands on. His fork has more that is not here: a webcam standing in for a Kinect, a window that shows what the Kinect sees, an avatar editor, and his Linux, Batocera and graphics work.
+- [davicarlos](https://github.com/davicarlos/kixenia), whose Kixenia code (BSD) and notes on the console's Kinect and avatar code (CC BY 4.0) much of this follows.
+- [libfreenect](https://github.com/OpenKinect/libfreenect) by the OpenKinect project, for facts about the sensor's USB commands.
+- The full list, with what came from where: [docs/kinect.md](docs/kinect.md#credits-and-sources).
