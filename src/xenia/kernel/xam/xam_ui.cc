@@ -1680,6 +1680,46 @@ dword_result_t XamShowFriendsUI_entry(dword_t user_index) {
 }
 DECLARE_XAM_EXPORT1(XamShowFriendsUI, kUserProfiles, kImplemented);
 
+// The Kinect screens of Live first want a user signed in to it.
+static X_RESULT CheckNuiLiveUser(uint32_t user_index) {
+  const auto* profile =
+      kernel_state()->xam_state()->GetUserProfile(user_index);
+  return !profile                  ? X_ERROR_NO_SUCH_USER
+         : profile->IsLiveEnabled() ? X_ERROR_SUCCESS
+                                    : X_ERROR_NOT_LOGGED_ON;
+}
+
+dword_result_t XamShowNuiFriendsUI_entry(dword_t tracking_id,
+                                         dword_t user_index) {
+  if (auto result = kernel_state()->nui()->NuiHudCheck(tracking_id)) {
+    return result;
+  }
+  if (auto result = CheckNuiLiveUser(user_index)) {
+    return result;
+  }
+  return XamShowFriendsUI_entry(user_index);
+}
+DECLARE_XAM_EXPORT1(XamShowNuiFriendsUI, kUserProfiles, kImplemented);
+
+// The console's answer without a party.
+dword_result_t XamShowNuiPartyUI_entry(dword_t tracking_id,
+                                       dword_t user_index) {
+  return X_ERROR_ACCESS_DENIED;
+}
+DECLARE_XAM_EXPORT1(XamShowNuiPartyUI, kUI, kStub);
+
+dword_result_t XamShowNuiCommunitySessionsUI_entry(dword_t tracking_id,
+                                                   dword_t user_index) {
+  if (auto result = CheckNuiLiveUser(user_index)) {
+    return result;
+  }
+  if (auto result = kernel_state()->nui()->NuiHudCheck(tracking_id)) {
+    return result;
+  }
+  return X_ERROR_FUNCTION_FAILED;
+}
+DECLARE_XAM_EXPORT1(XamShowNuiCommunitySessionsUI, kUI, kStub);
+
 dword_result_t XamShowGameInviteUI_entry(dword_t user_index,
                                          lpqword_t recipients_ptr,
                                          dword_t recipient_count,
