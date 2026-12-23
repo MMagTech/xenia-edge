@@ -2987,16 +2987,17 @@ bool BaseHeap::ApplyHostProtect(uint32_t start_page_number,
       (host_offset_aligned &&
        (((page_count << page_size_shift_) & page_size_mask) == 0) &&
        (((start_page_number << page_size_shift_) & page_size_mask) == 0))) {
-    memory::PageAccess old_protect_access;
+    // The old protection is the guest's, so the page table answers it, as on
+    // every other path here. The host's can be stricter (watches), and asking
+    // for it on POSIX parses /proc/self/maps under the global lock.
     if (!xe::memory::Protect(
             TranslateRelative(start_page_number << page_size_shift_),
-            page_count << page_size_shift_, ToPageAccess(protect),
-            old_protect ? &old_protect_access : nullptr)) {
+            page_count << page_size_shift_, ToPageAccess(protect), nullptr)) {
       XELOGE("BaseHeap::Protect failed due to host VirtualProtect failure");
       return false;
     }
     if (old_protect) {
-      *old_protect = FromPageAccess(old_protect_access);
+      *old_protect = page_table_[start_page_number].current_protect;
     }
     return true;
   }
