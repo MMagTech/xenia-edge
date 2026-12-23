@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <random>
 #include <unordered_map>
@@ -29,6 +30,8 @@
 #include "xenia/emulator.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/util/shim_utils.h"
+#include "xenia/kernel/xam/avatar_award.h"
+#include "xenia/kernel/xam/avatar_stored_items.h"
 #include "xenia/vfs/virtual_file_system.h"
 
 DEFINE_path(avatar_asset_pack_path, "",
@@ -63,6 +66,7 @@ constexpr uint32_t kStrbBlockAnimation = 1;
 constexpr uint32_t kStrbBlockTexture = 2;
 constexpr uint32_t kStrbBlockModel = 3;
 constexpr uint32_t kStrbBlockShapeOverrides = 4;
+constexpr uint32_t kStrbBlockSkeleton = 5;
 constexpr uint32_t kStrbBlockColorTable = 7;
 constexpr uint32_t kStrbBlockMetadata = 8;
 
@@ -827,6 +831,8 @@ struct ManifestItem {
   uint32_t index = 0;
   // A title's custom asset (an index into BuildAvatarAssets' custom assets).
   int32_t custom = -1;
+  // An item given by a title or bought, kept as content.
+  bool stored = false;
   std::array<uint8_t, 16> asset_id = {};
   std::array<uint32_t, 3> custom_colors = {};
 };
@@ -869,7 +875,7 @@ ParsedManifest ParseManifest(const AvatarAssetPack& pack,
     if (slots >= 0x2000 && !(slots & (slots - 1)) &&
         IsPackAssetId(pack, &manifest[offset + 4])) {
       ManifestItem item;
-      std::memcpy(item.asset_id.data(), &manifest[offset + 4], 12);
+      std::memcpy(item.asset_id.data(), &manifest[offset], 16);
       if (accept(slots, &manifest[offset + 4], &item)) {
         parsed.features.push_back(item);
       }
@@ -885,7 +891,7 @@ ParsedManifest ParseManifest(const AvatarAssetPack& pack,
       break;
     }
     ManifestItem item;
-    std::memcpy(item.asset_id.data(), &manifest[offset + 4], 16);
+    std::memcpy(item.asset_id.data(), &manifest[offset], 16);
     for (size_t i = 0; i < 3; ++i) {
       item.custom_colors[i] =
           xe::load_and_swap<uint32_t>(&manifest[offset + 20 + 4 * i]);
@@ -898,9 +904,136 @@ ParsedManifest ParseManifest(const AvatarAssetPack& pack,
     } else if (IsPackAssetId(pack, &manifest[offset + 4]) &&
                accept(slots, &manifest[offset + 4], &item)) {
       parsed.components.push_back(item);
+    } else if (avatar_award::Source(&manifest[offset]) ==
+                   avatar_award::kSourceAward ||
+               avatar_award::Source(&manifest[offset]) ==
+                   avatar_award::kSourceMarketplace) {
+      item.slots = slots;
+      item.stored = true;
+      parsed.components.push_back(item);
     }
   }
   return parsed;
+}
+
+void QuaternionMultiply(const float a[4], const float b[4], float out[4]) {
+  out[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+  out[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+  out[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+  out[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+}
+
+// A prop's skeleton, its STRB block 5: a 0x1C-byte header, then the bone count,
+// the quantizations of their positions and rotations and a record per bone, the
+// parent and three indices into each lattice, in the model's space
+// (0x81970830). Ported from Kixenia (https://github.com/davicarlos/kixenia,
+// src/xenia/kernel/xam/xam_avatar_assets.cc, ReadSkeletonStream, LinkBones and
+// LocalizeBones).
+bool ReadPropSkeleton(std::span<const uint8_t> block,
+                      std::vector<AvatarBone>* bones) {
+  constexpr size_t kHeaderSize = 0x1C;
+  constexpr size_t kRecordsBit = 0x144;
+  bones->clear();
+  if (block.size() <= kHeaderSize) {
+    return false;
+  }
+  const BitReader bits(block.subspan(kHeaderSize));
+  struct Quantization {
+    float scale;
+    float origin[3];
+    uint32_t width[3];
+  } quantizations[2];
+  size_t record_bits = 8;
+  for (uint32_t q = 0; q < 2; ++q) {
+    const size_t at = 0x20 + q * 0x92;
+    auto read_float = [&](size_t bit) {
+      const uint32_t value = bits.Read(bit, 32);
+      float result;
+      std::memcpy(&result, &value, sizeof(result));
+      return result;
+    };
+    quantizations[q].scale = read_float(at);
+    for (uint32_t i = 0; i < 3; ++i) {
+      quantizations[q].origin[i] = read_float(at + 0x20 + i * 0x20);
+      quantizations[q].width[i] = bits.Read(at + 0x80 + i * 6, 6);
+      if (quantizations[q].width[i] > 32) {
+        return false;
+      }
+      record_bits += quantizations[q].width[i];
+    }
+  }
+  const uint32_t count = bits.Read(0, 32);
+  if (!count || count > kAvatarMaxBones ||
+      kRecordsBit + count * record_bits > bits.size_bits()) {
+    return false;
+  }
+  bones->resize(count);
+  size_t at = kRecordsBit;
+  for (uint32_t i = 0; i < count; ++i) {
+    AvatarBone& bone = (*bones)[i];
+    bone.parent = uint8_t(bits.Read(at, 8));
+    at += 8;
+    float values[2][3];
+    for (uint32_t q = 0; q < 2; ++q) {
+      uint32_t index[3];
+      for (uint32_t k = 0; k < 3; ++k) {
+        index[k] = bits.Read(at, quantizations[q].width[k]);
+        at += quantizations[q].width[k];
+      }
+      DequantizeLatticePosition(index, quantizations[q].scale,
+                                quantizations[q].origin, values[q]);
+    }
+    std::copy_n(values[0], 3, bone.model_position);
+    // The rotation is its axis times half its angle (0x81970110).
+    const float* v = values[1];
+    const float angle = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    const float s = angle != 0.0f ? std::sin(angle) / angle : 0.0f;
+    for (uint32_t k = 0; k < 3; ++k) {
+      bone.model_rotation[k] = v[k] * s;
+    }
+    bone.model_rotation[3] = std::cos(angle);
+  }
+  for (uint32_t i = 0; i < count; ++i) {
+    AvatarBone& bone = (*bones)[i];
+    // 0x8196F260: a bone's child is the last one that names it as its parent,
+    // and the siblings go down from there.
+    bone.first_child = 0xFF;
+    uint32_t last = 0xFF;
+    for (uint32_t j = count; j-- > i + 1;) {
+      if ((*bones)[j].parent != i) {
+        continue;
+      }
+      if (last == 0xFF) {
+        bone.first_child = uint8_t(j);
+      } else {
+        (*bones)[last].next_sibling = uint8_t(j);
+      }
+      last = j;
+    }
+    if (last != 0xFF) {
+      (*bones)[last].next_sibling = 0xFF;
+    }
+    // 0x8196F520: its place relative to its parent.
+    if (!i || bone.parent >= count) {
+      bone.next_sibling = 0xFF;
+      std::copy_n(bone.model_position, 3, bone.local_position);
+      std::copy_n(bone.model_rotation, 4, bone.local_rotation);
+      continue;
+    }
+    const AvatarBone& parent = (*bones)[bone.parent];
+    const float* p = parent.model_rotation;
+    const float inverse[4] = {-p[0], -p[1], -p[2], p[3]};
+    const float offset[4] = {bone.model_position[0] - parent.model_position[0],
+                             bone.model_position[1] - parent.model_position[1],
+                             bone.model_position[2] - parent.model_position[2],
+                             0.0f};
+    float turned[4], position[4];
+    QuaternionMultiply(inverse, offset, turned);
+    QuaternionMultiply(turned, p, position);
+    std::copy_n(position, 3, bone.local_position);
+    QuaternionMultiply(inverse, bone.model_rotation, bone.local_rotation);
+  }
+  return true;
 }
 
 // The color parameter words of an ARGB color.
@@ -1305,6 +1438,8 @@ bool BuildAvatarAssets(std::span<const uint8_t> manifest,
                        std::span<const std::vector<uint8_t>> custom_assets) {
   out->models.clear();
   out->gpu_data.clear();
+  out->prop_skeleton.clear();
+  out->prop_animation.clear();
   const AvatarAssetPack* pack = AvatarAssetPack::Get();
   if (!pack || manifest.size() < kAvatarManifestSize) {
     return false;
@@ -1312,25 +1447,54 @@ bool BuildAvatarAssets(std::span<const uint8_t> manifest,
   const ParsedManifest parsed = ParseManifest(*pack, manifest);
   // The body first, then the head, then the rest as the manifest lists them.
   std::vector<const ManifestItem*> components;
+  // The containers of the items that aren't in the pack.
+  std::map<const ManifestItem*, std::vector<uint8_t>> stored_items;
+  auto item_strb =
+      [&](const ManifestItem& item) -> const std::vector<uint8_t>* {
+    if (item.custom >= 0) {
+      return size_t(item.custom) < custom_assets.size()
+                 ? &custom_assets[item.custom]
+                 : nullptr;
+    }
+    const auto it = stored_items.find(&item);
+    return it != stored_items.end() ? &it->second : nullptr;
+  };
+  for (const ManifestItem& item : parsed.components) {
+    if (!item.stored || !(item.slots & component_mask)) {
+      continue;
+    }
+    std::vector<uint8_t> strb;
+    if (ReadStoredAvatarItemFile(item.asset_id.data(), kStoredAvatarItemAsset,
+                                 &strb)) {
+      stored_items.emplace(&item, std::move(strb));
+    } else {
+      XELOGW("Avatars: item {:08X}{:08X} of title {:08X} isn't stored",
+             item.slots, xe::load_and_swap<uint32_t>(&item.asset_id[4]),
+             avatar_award::TitleId(item.asset_id.data()));
+    }
+  }
   for (uint32_t first : {kSlotBody, kSlotHead, 0u}) {
     for (const ManifestItem& item : parsed.components) {
       const bool is_first = item.slots == kSlotBody || item.slots == kSlotHead;
       if ((first ? item.slots == first : !is_first) &&
           (item.slots & component_mask) &&
-          (item.custom >= 0 ? size_t(item.custom) < custom_assets.size()
-                            : pack->GetRecord(item.index)->type == 1)) {
+          (item.custom >= 0 || item.stored
+               ? item_strb(item) != nullptr
+               : pack->GetRecord(item.index)->type == 1)) {
         components.push_back(&item);
       }
     }
   }
   for (const ManifestItem* item : components) {
     std::shared_ptr<const DecodedModel> model;
-    if (item->custom >= 0) {
+    // Null for the pack's items.
+    const std::vector<uint8_t>* strb = item_strb(*item);
+    if (strb) {
       // A title's own; empty ones (Kinect Sports' clothes for its sports
-      // outfits) only hide the body.
+      // outfits) only hide the body. Or a stored one.
       std::vector<uint8_t> raw;
       auto decoded = std::make_shared<DecodedModel>();
-      if (ReadStrbBlock(custom_assets[item->custom], kStrbBlockModel, &raw) &&
+      if (ReadStrbBlock(*strb, kStrbBlockModel, &raw) &&
           DecodeModel(raw, decoded.get())) {
         model = decoded;
       }
@@ -1340,9 +1504,21 @@ bool BuildAvatarAssets(std::span<const uint8_t> manifest,
     if (!model) {
       continue;
     }
+    if (item->slots & kAvatarSlotProp) {
+      // 0x81966C98: a prop has a skeleton of its own and may have an
+      // animation for the avatar to play with it.
+      std::vector<uint8_t> skeleton;
+      if (!strb || !ReadStrbBlock(*strb, kStrbBlockSkeleton, &skeleton) ||
+          !ReadPropSkeleton(skeleton, &out->prop_skeleton)) {
+        XELOGW("Avatars: a prop without a skeleton");
+        continue;
+      }
+      ReadStrbBlock(*strb, kStrbBlockAnimation, &out->prop_animation);
+    }
     AvatarAssetModel result;
     result.slots = item->slots;
     result.asset_id = item->asset_id;
+    result.custom_colors = item->custom_colors;
     std::copy_n(model->header.begin(), result.header.size(),
                 result.header.begin());
     // Texture fetch constants address 4 KB units.
@@ -1370,10 +1546,9 @@ bool BuildAvatarAssets(std::span<const uint8_t> manifest,
       for (const ManifestItem* other : components) {
         std::vector<uint8_t> block;
         bool found;
-        if (other->custom >= 0) {
-          // Custom assets carry theirs.
-          found = ReadStrbBlock(custom_assets[other->custom],
-                                kStrbBlockShapeOverrides, &block);
+        if (const std::vector<uint8_t>* other_strb = item_strb(*other)) {
+          // Items that aren't in the pack carry theirs.
+          found = ReadStrbBlock(*other_strb, kStrbBlockShapeOverrides, &block);
         } else {
           const AvatarAssetPack::Record* record = pack->GetRecord(other->index);
           found = record->linked_slots == kSlotHidingTemplate &&
@@ -1448,10 +1623,8 @@ bool BuildAvatarAssets(std::span<const uint8_t> manifest,
     } else {
       // {u32 count, then entries of 3 {color, ?}}, little-endian.
       std::vector<uint8_t> table;
-      if ((item->custom >= 0
-               ? ReadStrbBlock(custom_assets[item->custom],
-                               kStrbBlockColorTable, &table)
-               : pack->ReadBlock(item->index, kStrbBlockColorTable, &table)) &&
+      if ((strb ? ReadStrbBlock(*strb, kStrbBlockColorTable, &table)
+                : pack->ReadBlock(item->index, kStrbBlockColorTable, &table)) &&
           table.size() >= 28 && LoadLE32(&table[0])) {
         for (size_t i = 0; i < 3; ++i) {
           tints[i] = LoadLE32(&table[4 + 8 * i]);
@@ -1815,12 +1988,20 @@ bool LoadAvatarAnimation(const uint8_t* id, uint8_t* animation,
   }
   std::vector<uint8_t> block;
   if (!record || record->slots != xe::load_and_swap<uint32_t>(id) ||
-      !pack->ReadBlock(index, kStrbBlockAnimation, &block) ||
-      block.size() < 0x28) {
+      !pack->ReadBlock(index, kStrbBlockAnimation, &block)) {
     return false;
   }
   if (info) {
     info->found = true;
+  }
+  return ReadAvatarAnimation(block, animation, data, flip, info);
+}
+
+bool ReadAvatarAnimation(std::span<const uint8_t> block, uint8_t* animation,
+                         std::span<uint8_t> data, bool flip,
+                         AvatarAnimationInfo* info) {
+  if (block.size() < 0x28) {
+    return false;
   }
   // 0x81977310: a 0x28-byte header (the data's size at bit 0x120), then the
   // data, copied whole to the title's buffer; the key frames stay packed for
@@ -1950,12 +2131,20 @@ std::vector<std::pair<uint32_t, uint32_t>> GetAvatarManifestCustomAssets(
 
 void GetAvatarAssetsSizes(uint32_t component_mask, uint32_t* result_size,
                           uint32_t* gpu_size) {
-  *result_size = kResultSize;
+  // With props the console adds room for one's skeleton and animation
+  // (0x81967628).
+  *result_size =
+      kResultSize + (component_mask & kAvatarSlotProp ? kAvatarPropSize : 0);
   *gpu_size = 0;
   const AvatarAssetPack* pack = AvatarAssetPack::Get();
   if (!pack) {
     return;
   }
+  // The room the console's xam gives each slot, which is what items that aren't
+  // in the pack are made to fit.
+  static constexpr uint32_t kSlotSizes[] = {
+      0x53800, 0x12C00, 0xE000, 0x14400, 0xF000, 0xD400, 0xA400,
+      0x6800,  0x8400,  0x5C00, 0x5800,  0x5C00, 0x19000};
   // The largest model of each slot.
   uint32_t total = 0x1000;
   for (uint32_t bit = 0; bit < 24; ++bit) {
@@ -1963,7 +2152,7 @@ void GetAvatarAssetsSizes(uint32_t component_mask, uint32_t* result_size,
     if (!(component_mask & slot)) {
       continue;
     }
-    uint32_t largest = 0;
+    uint32_t largest = bit < std::size(kSlotSizes) ? kSlotSizes[bit] : 0;
     const auto& records = pack->records();
     for (uint32_t i = 0; i < records.size(); ++i) {
       if (records[i].strb_offset && records[i].type == 1 &&
@@ -2052,7 +2241,8 @@ bool ReadAvatarManifest(std::span<const uint8_t> manifest,
     avatar->items.push_back(item.index);
   }
   for (const ManifestItem& item : parsed.components) {
-    if (item.slots == kSlotHead || item.slots == kSlotBody) {
+    if (item.slots == kSlotHead || item.slots == kSlotBody ||
+        item.custom >= 0 || item.stored) {
       continue;
     }
     // Hair under a hat is the hat variant a hairstyle links to.

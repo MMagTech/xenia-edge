@@ -12,6 +12,7 @@
 #include "xenia/kernel/xam/xam_avatar.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -22,6 +23,8 @@
 #include "xenia/emulator.h"
 #include "xenia/kernel/util/shim_utils.h"
 #include "xenia/kernel/xam/avatar_assets.h"
+#include "xenia/kernel/xam/avatar_award.h"
+#include "xenia/kernel/xam/avatar_stored_items.h"
 #include "xenia/kernel/xam/xam_private.h"
 #include "xenia/kernel/xam/xam_state.h"
 #include "xenia/memory.h"
@@ -65,10 +68,13 @@ void WriteGpuData(uint32_t address, const uint8_t* data, size_t size) {
 // negated. Kixenia (github.com/davicarlos/kixenia) reads it the same way.
 // The body's height and weight set each bone's scale and the root's local
 // position (0x819660A0, 0x81975C00).
+// What the avatar holds isn't in the lists: +4 points to {+0 its skeleton,
+// +4 its asset ID, +20 its slots, +24 its colors, +36 its entry, +88 its
+// animation object or 0} (0x81966C98).
 void WriteAvatarAssetsResult(uint32_t result, uint32_t result_size,
                              uint32_t gpu, uint32_t gpu_size,
                              const AvatarAssets& assets, bool flip,
-                             const AvatarBodyScale& body) {
+                             bool flip_animation, const AvatarBodyScale& body) {
   constexpr uint32_t kSkeletonOffset = 0x40;
   constexpr uint32_t kBonesOffset = 0x100;
   Memory* memory = kernel_state()->memory();
@@ -82,30 +88,38 @@ void WriteAvatarAssetsResult(uint32_t result, uint32_t result_size,
     return bits;
   };
   words(result)[0] = result + kSkeletonOffset;
-  words(result + kSkeletonOffset)[0] = uint32_t(kAvatarSkeleton.size());
-  words(result + kSkeletonOffset)[1] = result + kBonesOffset;
-  // Bones: {parent, first child, next sibling, 0}, then float4 model
-  // position, model rotation, local position, local rotation and scale.
-  for (size_t i = 0; i < kAvatarSkeleton.size(); ++i) {
-    const AvatarBone& bone = kAvatarSkeleton[i];
-    xe::be<uint32_t>* b = words(result + kBonesOffset + uint32_t(96 * i));
-    b[0] = bone.parent;
-    b[1] = bone.first_child;
-    b[2] = bone.next_sibling;
-    for (size_t k = 0; k < 3; ++k) {
-      const float sign = flip && k == 2 ? -1.0f : 1.0f;
-      b[4 + k] = float_bits(sign * bone.model_position[k]);
-      const float root = i == 0 ? body.root_position[k] : 1.0f;
-      b[12 + k] = float_bits(sign * bone.local_position[k] * root);
+  // A skeleton is {bone count, bones}. Bones: {parent, first child, next
+  // sibling, 0}, then float4 model position, model rotation, local position,
+  // local rotation and scale. The factors are the root's local position's.
+  auto write_skeleton = [&](uint32_t skeleton, uint32_t bones_address,
+                            std::span<const AvatarBone> bones,
+                            const float* root_factors, auto&& bone_scale) {
+    words(skeleton)[0] = uint32_t(bones.size());
+    words(skeleton)[1] = bones_address;
+    for (size_t i = 0; i < bones.size(); ++i) {
+      const AvatarBone& bone = bones[i];
+      xe::be<uint32_t>* b = words(bones_address + uint32_t(96 * i));
+      b[0] = bone.parent;
+      b[1] = bone.first_child;
+      b[2] = bone.next_sibling;
+      for (size_t k = 0; k < 3; ++k) {
+        const float sign = flip && k == 2 ? -1.0f : 1.0f;
+        b[4 + k] = float_bits(sign * bone.model_position[k]);
+        const float root = i == 0 ? root_factors[k] : 1.0f;
+        b[12 + k] = float_bits(sign * bone.local_position[k] * root);
+      }
+      for (size_t k = 0; k < 4; ++k) {
+        const float sign = flip && k < 2 ? -1.0f : 1.0f;
+        b[8 + k] = float_bits(sign * bone.model_rotation[k]);
+        b[16 + k] = float_bits(sign * bone.local_rotation[k]);
+        b[20 + k] = float_bits(bone_scale(i, k));
+      }
+      b[7] = b[15] = float_bits(1.0f);
     }
-    for (size_t k = 0; k < 4; ++k) {
-      const float sign = flip && k < 2 ? -1.0f : 1.0f;
-      b[8 + k] = float_bits(sign * bone.model_rotation[k]);
-      b[16 + k] = float_bits(sign * bone.local_rotation[k]);
-      b[20 + k] = float_bits(body.bones[i][k]);
-    }
-    b[7] = b[15] = float_bits(1.0f);
-  }
+  };
+  write_skeleton(result + kSkeletonOffset, result + kBonesOffset,
+                 kAvatarSkeleton, body.root_position.data(),
+                 [&](size_t i, size_t k) { return body.bones[i][k]; });
   uint32_t cursor =
       result + kBonesOffset + uint32_t(96 * kAvatarSkeleton.size());
   if (!gpu || assets.gpu_data.empty() || assets.gpu_data.size() > gpu_size) {
@@ -115,9 +129,18 @@ void WriteAvatarAssetsResult(uint32_t result, uint32_t result_size,
     }
     return;
   }
+  const AvatarAssetModel* prop = nullptr;
+  uint32_t count = 0;
   uint32_t needed = cursor - result;
   for (const AvatarAssetModel& model : assets.models) {
-    needed += 32 + 52 + 44 * uint32_t(model.textures.size()) +
+    if (model.slots & kAvatarSlotProp) {
+      prop = &model;
+      needed += kAvatarPropSize + 0x20;
+    } else {
+      ++count;
+      needed += 32 + 52;
+    }
+    needed += 44 * uint32_t(model.textures.size()) +
               512 * uint32_t(model.batches.size());
   }
   if (needed > result_size) {
@@ -126,20 +149,23 @@ void WriteAvatarAssetsResult(uint32_t result, uint32_t result_size,
     return;
   }
   WriteGpuData(gpu, assets.gpu_data.data(), assets.gpu_data.size());
-  const uint32_t count = uint32_t(assets.models.size());
   const uint32_t ids = cursor;
   const uint32_t entries = ids + 32 * count;
   cursor = entries + 52 * count;
   words(result)[2] = count;
   words(result)[3] = ids;
   words(result)[4] = entries;
-  for (uint32_t i = 0; i < count; ++i) {
-    const AvatarAssetModel& model = assets.models[i];
-    std::memcpy(memory->TranslateVirtual(ids + 32 * i), model.asset_id.data(),
+  // As the manifest holds them (0x819669A0).
+  auto write_id = [&](uint32_t address, const AvatarAssetModel& model) {
+    std::memcpy(memory->TranslateVirtual(address), model.asset_id.data(),
                 model.asset_id.size());
-    words(ids + 32 * i)[4] = model.slots << 16;
-    words(ids + 32 * i)[5] = 0xFF008000;
-    xe::be<uint32_t>* e = words(entries + 52 * i);
+    words(address)[4] = model.slots << 16;
+    for (size_t k = 0; k < model.custom_colors.size(); ++k) {
+      words(address)[5 + k] = model.custom_colors[k];
+    }
+  };
+  auto write_entry = [&](uint32_t address, const AvatarAssetModel& model) {
+    xe::be<uint32_t>* e = words(address);
     for (size_t k = 0; k < model.header.size(); ++k) {
       e[k] = model.header[k];
     }
@@ -167,6 +193,45 @@ void WriteAvatarAssetsResult(uint32_t result, uint32_t result_size,
     e[10] = gpu + model.ib_offset;
     e[11] = batches;
     e[12] = textures;
+  };
+  uint32_t index = 0;
+  for (const AvatarAssetModel& model : assets.models) {
+    if (&model != prop) {
+      write_id(ids + 32 * index, model);
+      write_entry(entries + 52 * index, model);
+      ++index;
+    }
+  }
+  if (!prop) {
+    return;
+  }
+  const uint32_t record = cursor;
+  const uint32_t skeleton =
+      xe::align<uint32_t>(record + kAvatarPropRecordSize, 0x10);
+  const uint32_t animation = skeleton + kAvatarSkeletonSize;
+  const uint32_t animation_data = animation + uint32_t(kAvatarAnimationSize);
+  cursor = animation_data + kAvatarPropAnimationDataSize;
+  words(result)[1] = record;
+  words(record)[0] = skeleton;
+  write_id(record + 4, *prop);
+  write_entry(record + 36, *prop);
+  // The body's scale moves and scales the prop's root.
+  write_skeleton(
+      skeleton, skeleton + 0x10, assets.prop_skeleton, body.bones[0].data(),
+      [&](size_t i, size_t k) { return i == 0 ? body.bones[0][k] : 1.0f; });
+  if (assets.prop_animation.empty()) {
+    return;
+  }
+  words(animation)[0x5988 / 4] = kAvatarPropAnimationDataSize;
+  words(animation)[0x598C / 4] = animation_data;
+  if (ReadAvatarAnimation(assets.prop_animation,
+                          memory->TranslateVirtual(animation),
+                          {memory->TranslateVirtual(animation_data),
+                           kAvatarPropAnimationDataSize},
+                          flip_animation, nullptr)) {
+    words(record)[0x58 / 4] = animation;
+  } else {
+    XELOGW("Avatars: a prop's animation is malformed");
   }
 }
 }  // namespace
@@ -387,7 +452,10 @@ dword_result_t XamAvatarGetAssets_entry(
   // Titles that never initialized get the current skinning.
   const uint32_t version = avatar_version;
   const bool old_skinning = version != 0 && version < 3;
+  // As XamAvatarLoadAnimation does.
+  const bool flip_animation = flip && version > 1;
   auto run = [manifest, custom_assets, component_mask, result, gpu, flip,
+              flip_animation,
               old_skinning](uint32_t& extended_error, uint32_t& length) {
     extended_error = X_ERROR_SUCCESS;
     length = 0;
@@ -417,7 +485,7 @@ dword_result_t XamAvatarGetAssets_entry(
         body.bones[4][0], body.bones[4][1], body.bones[4][2], body.bones[26][0],
         body.bones[26][1], body.bones[26][2]);
     WriteAvatarAssetsResult(result, result_size, gpu, gpu_size, assets, flip,
-                            body);
+                            flip_animation, body);
     return X_ERROR_SUCCESS;
   };
   if (overlapped_ptr) {
@@ -585,9 +653,66 @@ dword_result_t XamAvatarGetInstrumentation_entry(qword_t unk1, lpdword_t unk2) {
 }
 DECLARE_XAM_EXPORT1(XamAvatarGetInstrumentation, kAvatars, kStub);
 
+namespace {
+// These calls answer with an HRESULT. With an overlapped they answer success
+// once the request is on its way, not that it is pending as others do, and the
+// overlapped gets the result (0x816A2CF0). The Avatar Editor takes anything
+// else for a picture that can't be had.
+dword_result_t CompleteAvatarCall(X_HRESULT result, uint32_t overlapped_ptr) {
+  if (!overlapped_ptr) {
+    return result;
+  }
+  kernel_state()->CompleteOverlappedImmediateEx(
+      overlapped_ptr,
+      XFAILED(result) ? X_ERROR_FUNCTION_FAILED : X_ERROR_SUCCESS, result, 0);
+  return X_E_SUCCESS;
+}
+
+bool IsStoredAvatarItem(lpvoid_t asset_id_ptr) {
+  if (!asset_id_ptr) {
+    return false;
+  }
+  const uint8_t source =
+      avatar_award::Source(asset_id_ptr.as<const uint8_t*>());
+  return source == avatar_award::kSourceAward ||
+         source == avatar_award::kSourceMarketplace;
+}
+
+// Gives the title a file of a stored item's package (0x8196AB10): *size_ptr is
+// the buffer's size going in and the file's coming out.
+X_HRESULT CopyStoredAvatarItemFile(lpvoid_t asset_id_ptr, uint32_t flags,
+                                   std::string_view name, lpdword_t size_ptr,
+                                   lpvoid_t buffer_ptr) {
+  // Not to look among the stored items; the console is left with its servers.
+  constexpr uint32_t kSkipStored = 0x200000;
+  if (!size_ptr || !buffer_ptr) {
+    return X_E_INVALIDARG;
+  }
+  std::vector<uint8_t> file;
+  if ((flags & kSkipStored) ||
+      !ReadStoredAvatarItemFile(asset_id_ptr.as<const uint8_t*>(), name,
+                                &file)) {
+    return X_HRESULT_FROM_WIN32(X_ERROR_FILE_NOT_FOUND);
+  }
+  if (file.size() > *size_ptr) {
+    return X_HRESULT(0x8007000E);  // E_OUTOFMEMORY
+  }
+  std::memcpy(buffer_ptr.as<uint8_t*>(), file.data(), file.size());
+  *size_ptr = uint32_t(file.size());
+  return X_E_SUCCESS;
+}
+}  // namespace
+
 dword_result_t XamAvatarGetAssetIcon_entry(
-    lpqword_t unk1, dword_t unk2, lpqword_t unk3, lpqword_t unk4,
-    pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
+    lpvoid_t asset_id_ptr, dword_t flags, lpdword_t size_ptr,
+    lpvoid_t buffer_ptr, pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
+  if (IsStoredAvatarItem(asset_id_ptr)) {
+    return CompleteAvatarCall(
+        CopyStoredAvatarItemFile(asset_id_ptr, flags, kStoredAvatarItemIcon,
+                                 size_ptr, buffer_ptr),
+        overlapped_ptr.guest_address());
+  }
+  // The pack's items have no pictures here.
   if (overlapped_ptr) {
     kernel_state()->CompleteOverlappedImmediate(overlapped_ptr,
                                                 X_ERROR_SUCCESS);
@@ -596,11 +721,17 @@ dword_result_t XamAvatarGetAssetIcon_entry(
 
   return X_STATUS_SUCCESS;
 }
-DECLARE_XAM_EXPORT1(XamAvatarGetAssetIcon, kAvatars, kStub);
+DECLARE_XAM_EXPORT1(XamAvatarGetAssetIcon, kAvatars, kSketchy);
 
 dword_result_t XamAvatarGetAssetBinary_entry(
-    lpvoid_t asset_metadata, dword_t unk2, dword_t unk3, dword_t unk4,
-    pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
+    lpvoid_t asset_id_ptr, dword_t flags, lpdword_t size_ptr,
+    lpvoid_t buffer_ptr, pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
+  if (IsStoredAvatarItem(asset_id_ptr)) {
+    return CompleteAvatarCall(
+        CopyStoredAvatarItemFile(asset_id_ptr, flags, kStoredAvatarItemAsset,
+                                 size_ptr, buffer_ptr),
+        overlapped_ptr.guest_address());
+  }
   if (overlapped_ptr) {
     kernel_state()->CompleteOverlappedImmediate(overlapped_ptr,
                                                 X_ERROR_SUCCESS);
@@ -609,23 +740,20 @@ dword_result_t XamAvatarGetAssetBinary_entry(
 
   return X_STATUS_SUCCESS;
 }
-DECLARE_XAM_EXPORT1(XamAvatarGetAssetBinary, kAvatars, kStub);
+DECLARE_XAM_EXPORT1(XamAvatarGetAssetBinary, kAvatars, kSketchy);
 
 void XamAvatarGetInstalledAssetPackageDescription_entry(
-    pointer_t<X_ASSET_ID> asset_id_ptr,
-    pointer_t<XCONTENT_AGGREGATE_DATA>
-        content_data_ptr  // pointer_t<XCONTENT_DATA_INTERNAL>
-) {
-  XCONTENT_AGGREGATE_DATA content_data;
-  content_data.content_type = XContentType::kAvatarItem;
-  content_data.xuid = 0;
-  content_data.title_id = asset_id_ptr->title_id;
-  std::string file_name =
-      fmt::format("{:016X}{:08X}{:08X}", asset_id_ptr->data,
-                  asset_id_ptr->data2, asset_id_ptr->title_id);
-  content_data.set_file_name(file_name);
-  *content_data_ptr = content_data;
-  XELOGD("Looking for avatar asset: {:X}", file_name);
+    lpvoid_t asset_id_ptr, pointer_t<XCONTENT_DATA_INTERNAL> content_data_ptr) {
+  // 0x816756D0: no device, for the caller to fill in.
+  const XCONTENT_AGGREGATE_DATA content =
+      GetStoredAvatarItemContent(asset_id_ptr.as<const uint8_t*>());
+  XCONTENT_DATA_INTERNAL* content_data = content_data_ptr;
+  std::memset(static_cast<void*>(content_data), 0,
+              sizeof(XCONTENT_DATA_INTERNAL));
+  content_data->content_type = content.content_type;
+  content_data->set_file_name(content.file_name());
+  content_data->title_id = content.title_id;
+  XELOGD("Looking for avatar asset: {}", content.file_name());
 }
 DECLARE_XAM_EXPORT1(XamAvatarGetInstalledAssetPackageDescription, kAvatars,
                     kSketchy);
@@ -736,8 +864,8 @@ DECLARE_XAM_EXPORT1(XamAvatarGenerateMipMaps, kAvatars, kStub);
 // Enum
 namespace {
 // The enumeration XamAvatarBeginEnumAssets starts: the installed pack's items
-// that pass its filter, in the pack's order. The console's xam goes on to
-// items stored as content (downloaded or awarded); none are kept here yet.
+// that pass its filter, in the pack's order, then the user's awards and the
+// items bought for avatars.
 struct AvatarAssetEnumeration {
   std::mutex mutex;
   bool active = false;
@@ -746,40 +874,86 @@ struct AvatarAssetEnumeration {
   uint8_t gender = 0;
   uint32_t flags = 0;
   uint32_t next = 0;
+  // The records of the stored items, and the next one to give.
+  std::vector<std::array<uint8_t, kAvatarEnumRecordSize>> stored;
+  size_t next_stored = 0;
 };
 AvatarAssetEnumeration avatar_asset_enumeration;
 
-// These calls answer with an HRESULT; an overlapped gets the Win32 result
-// the console's xam gives it.
-dword_result_t CompleteAvatarEnumCall(X_HRESULT result,
-                                      uint32_t overlapped_ptr) {
-  if (!overlapped_ptr) {
-    return result;
+// The items XamAvatarBeginEnumAssets lists after the pack's.
+std::vector<std::array<uint8_t, kAvatarEnumRecordSize>> ListStoredAvatarRecords(
+    uint32_t user_index, uint32_t slots, uint8_t gender, uint32_t flags) {
+  std::vector<std::array<uint8_t, kAvatarEnumRecordSize>> records;
+  std::array<uint8_t, kAvatarEnumRecordSize> record;
+  auto installed_item = [](const StoredAvatarItem& item) {
+    return avatar_award::InstalledItem{true, item.subcategory, item.colorizable,
+                                       item.skeleton_mask, item.name};
+  };
+  // Awards (0x81980C28): what the user's profile has of every title it played,
+  // the running one first, earned or not.
+  const auto user = kernel_state()->xam_state()->GetUserProfile(user_index);
+  if (user) {
+    const auto* user_tracker = kernel_state()->xam_state()->user_tracker();
+    auto titles = user_tracker->GetPlayedTitles(user->xuid());
+    std::ranges::stable_partition(titles, [](const TitleInfo& title) {
+      return title.id == kernel_state()->title_id();
+    });
+    for (const TitleInfo& title : titles) {
+      for (const auto& award :
+           user_tracker->GetUserTitleAvatarAwards(user->xuid(), title.id)) {
+        StoredAvatarItem item;
+        const bool installed =
+            award.size() >= sizeof(X_XDBF_GPD_AVATAR_AWARD) &&
+            GetStoredAvatarItem(
+                reinterpret_cast<const X_XDBF_GPD_AVATAR_AWARD*>(award.data())
+                    ->asset_id,
+                &item);
+        if (avatar_award::WriteAwardEnumRecord(
+                award, slots, gender, flags, title.id, title.title_name,
+                installed ? installed_item(item)
+                          : avatar_award::InstalledItem(),
+                record.data())) {
+          records.push_back(record);
+        }
+      }
+    }
   }
-  kernel_state()->CompleteOverlappedImmediateEx(
-      overlapped_ptr,
-      XFAILED(result) ? X_ERROR_FUNCTION_FAILED : X_ERROR_SUCCESS, result, 0);
-  return X_ERROR_IO_PENDING;
+  // What was bought (0x81980548).
+  for (const StoredAvatarItem& item : ListStoredAvatarItems()) {
+    if (avatar_award::WriteStoredItemEnumRecord(
+            item.asset_id.data(), slots, gender, flags, installed_item(item),
+            record.data())) {
+      records.push_back(record);
+    }
+  }
+  return records;
 }
 }  // namespace
 
 dword_result_t XamAvatarBeginEnumAssets_entry(
-    dword_t sources, dword_t max_count, dword_t slots, dword_t gender,
+    dword_t user_index, dword_t max_count, dword_t slots, dword_t gender,
     dword_t flags, pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
-  // xam hands the first argument to each of its item sources; the installed
-  // pack's ignores it.
+  if (user_index >= XUserMaxUserCount && user_index != XUserIndexNone) {
+    return CompleteAvatarCall(X_E_INVALIDARG, overlapped_ptr.guest_address());
+  }
   const AvatarAssetPack* pack = AvatarAssetPack::Get();
+  auto stored =
+      ListStoredAvatarRecords(user_index, slots, uint8_t(gender), flags);
+  XELOGI("Avatars: listing items for slots {:X}, {} of them stored",
+         uint32_t(slots), stored.size());
   {
     AvatarAssetEnumeration& e = avatar_asset_enumeration;
     std::lock_guard<std::mutex> lock(e.mutex);
-    e.active = pack && !pack->records().empty();
+    e.active = (pack && !pack->records().empty()) || !stored.empty();
     e.max_count = max_count;
     e.slots = slots;
     e.gender = uint8_t(gender);
     e.flags = flags;
     e.next = 0;
+    e.stored = std::move(stored);
+    e.next_stored = 0;
   }
-  return CompleteAvatarEnumCall(X_E_SUCCESS, overlapped_ptr.guest_address());
+  return CompleteAvatarCall(X_E_SUCCESS, overlapped_ptr.guest_address());
 }
 DECLARE_XAM_EXPORT1(XamAvatarBeginEnumAssets, kAvatars, kSketchy);
 
@@ -787,8 +961,7 @@ dword_result_t XamAvatarEnumAssets_entry(
     lpvoid_t records_ptr, lpdword_t count_ptr,
     pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
   if (!count_ptr) {
-    return CompleteAvatarEnumCall(X_E_INVALIDARG,
-                                  overlapped_ptr.guest_address());
+    return CompleteAvatarCall(X_E_INVALIDARG, overlapped_ptr.guest_address());
   }
   const AvatarAssetPack* pack = AvatarAssetPack::Get();
   const uint32_t language = uint32_t(xeGetLanguage(false));
@@ -798,8 +971,7 @@ dword_result_t XamAvatarEnumAssets_entry(
     AvatarAssetEnumeration& e = avatar_asset_enumeration;
     std::lock_guard<std::mutex> lock(e.mutex);
     if (wanted > e.max_count) {
-      return CompleteAvatarEnumCall(X_E_INVALIDARG,
-                                    overlapped_ptr.guest_address());
+      return CompleteAvatarCall(X_E_INVALIDARG, overlapped_ptr.guest_address());
     }
     uint8_t* records = records_ptr.as<uint8_t*>();
     if (records) {
@@ -814,12 +986,18 @@ dword_result_t XamAvatarEnumAssets_entry(
         ++count;
       }
     }
+    while (e.active && records && count < wanted &&
+           e.next_stored < e.stored.size()) {
+      std::memcpy(records + count * kAvatarEnumRecordSize,
+                  e.stored[e.next_stored++].data(), kAvatarEnumRecordSize);
+      ++count;
+    }
   }
   *count_ptr = count;
   // Nothing left ends a title's loop whether it tests the count or the
   // result.
-  return CompleteAvatarEnumCall(count ? X_E_SUCCESS : X_E_NO_MORE_FILES,
-                                overlapped_ptr.guest_address());
+  return CompleteAvatarCall(count ? X_E_SUCCESS : X_E_NO_MORE_FILES,
+                            overlapped_ptr.guest_address());
 }
 DECLARE_XAM_EXPORT1(XamAvatarEnumAssets, kAvatars, kSketchy);
 
@@ -834,8 +1012,10 @@ dword_result_t XamAvatarEndEnumAssets_entry(
     e.gender = 0;
     e.flags = 0;
     e.next = 0;
+    e.stored.clear();
+    e.next_stored = 0;
   }
-  return CompleteAvatarEnumCall(X_E_SUCCESS, overlapped_ptr.guest_address());
+  return CompleteAvatarCall(X_E_SUCCESS, overlapped_ptr.guest_address());
 }
 DECLARE_XAM_EXPORT1(XamAvatarEndEnumAssets, kAvatars, kSketchy);
 

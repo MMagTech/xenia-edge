@@ -104,12 +104,40 @@ class AvatarAssetPack {
   mutable std::vector<uint32_t> gpu_sizes_;
 };
 
+// A bone of a skeleton as titles are handed it: its place in the hierarchy
+// (0xFF none) and its bind pose in model and parent space.
+struct AvatarBone {
+  uint8_t parent;
+  uint8_t first_child;
+  uint8_t next_sibling;
+  float model_position[3];
+  float model_rotation[4];
+  float local_position[3];
+  float local_rotation[4];
+};
+// The avatar skeleton titles render with.
+extern const std::array<AvatarBone, 71> kAvatarSkeleton;
+// Room for this many is in every skeleton handed out.
+constexpr uint32_t kAvatarMaxBones = 72;
+
+// The slot of what an avatar holds: a prop, with a skeleton of its own.
+constexpr uint32_t kAvatarSlotProp = 0x1000;
+// What a prop adds to the result: its record, skeleton, animation object and
+// the animation's data.
+constexpr uint32_t kAvatarPropRecordSize = 0x5C;
+constexpr uint32_t kAvatarSkeletonSize = 0x1B10;
+constexpr uint32_t kAvatarPropAnimationDataSize = 0x28000;
+constexpr uint32_t kAvatarPropSize = kAvatarPropRecordSize +
+                                     kAvatarSkeletonSize + 0x5990 +
+                                     kAvatarPropAnimationDataSize;
+
 // An avatar's component models as XamAvatarGetAssets returns them. Addresses
 // in textures and batches are offsets into gpu_data.
 struct AvatarAssetModel {
   uint32_t slots = 0;
-  // The asset ID from the manifest.
+  // The asset ID and the custom colors from the manifest.
   std::array<uint8_t, 16> asset_id = {};
+  std::array<uint32_t, 3> custom_colors = {};
   // The model header's first 7 words (sizes, mesh and texture counts).
   std::array<uint32_t, 7> header = {};
   // Its texture data, vertex and index buffers in gpu_data.
@@ -127,6 +155,10 @@ struct AvatarAssetModel {
 struct AvatarAssets {
   std::vector<AvatarAssetModel> models;
   std::vector<uint8_t> gpu_data;
+  // With a prop among the models: its skeleton, and the animation it comes
+  // with (an STRB animation block) if any.
+  std::vector<AvatarBone> prop_skeleton;
+  std::vector<uint8_t> prop_animation;
 };
 
 // The avatar manifest (X_AVATAR_METADATA) is 1000 bytes.
@@ -197,6 +229,10 @@ struct AvatarAnimationInfo {
 bool LoadAvatarAnimation(const uint8_t* id, uint8_t* animation,
                          std::span<uint8_t> data, bool flip,
                          AvatarAnimationInfo* info);
+// The same from an STRB container's animation block.
+bool ReadAvatarAnimation(std::span<const uint8_t> block, uint8_t* animation,
+                         std::span<uint8_t> data, bool flip,
+                         AvatarAnimationInfo* info);
 // The result and GPU data sizes that hold any avatar's components in the mask.
 void GetAvatarAssetsSizes(uint32_t component_mask, uint32_t* result_size,
                           uint32_t* gpu_size);
@@ -247,19 +283,6 @@ std::vector<uint32_t> GetAvatarEditorItems(std::span<const uint32_t> slots,
 bool DecodeAvatarTexture(const AvatarAssets& assets,
                          const std::array<uint32_t, 11>& texture,
                          uint32_t slice, std::vector<uint32_t>* rgba);
-
-// The avatar skeleton titles render with, as the result's skeleton holds it:
-// hierarchy (0xFF none) and the bind pose in model and parent space.
-struct AvatarBone {
-  uint8_t parent;
-  uint8_t first_child;
-  uint8_t next_sibling;
-  float model_position[3];
-  float model_rotation[4];
-  float local_position[3];
-  float local_rotation[4];
-};
-extern const std::array<AvatarBone, 71> kAvatarSkeleton;
 
 }  // namespace xam
 }  // namespace kernel
