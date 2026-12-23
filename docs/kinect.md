@@ -1,6 +1,6 @@
 # Kinect: where it stands, and how to help
 
-This page is for anyone who wants to test, fix or review Kinect support, or Xbox 360 avatars, in this copy of Xenia. How the Xbox 360 itself does these things is in [kinect-console.md](kinect-console.md). How to log, record, replay and compare is in [kinect-testing.md](kinect-testing.md). Setting a Kinect up, or a webcam in place of one, is in the [README](../README.md#kinect-for-xbox-360).
+This page is for anyone who wants to test, fix or review Kinect support, or Xbox 360 avatars, in this copy of Xenia. How the Xbox 360 itself does these things is in [kinect-console.md](kinect-console.md). How to log, record, replay and compare is in [kinect-testing.md](kinect-testing.md). Setting a Kinect up is in the [README](../README.md#kinect-for-xbox-360).
 
 Kinect is off until a game's own config turns it on with `allow_nui_initialization = true`. While it is off, games are told there is no Kinect, as on Xenia Edge without this work, and the sensor is left alone. Avatars need `allow_avatar_initialization = true`. [`game-configs/`](../game-configs/) has these for most of the games below; for others, add them yourself.
 
@@ -31,7 +31,7 @@ Updated 2026-12-22. Everything was checked on Linux with one Kinect for Xbox 360
 | Closing | On a normal close, both cameras and the projector stop, the color camera's settings go back, and the light goes off | Hidden runs with a real Kinect: both cameras read back off, 0.25 to 0.30 seconds after TERM. A person saw the light off on an earlier build. See [For front ends](#for-front-ends) |
 | Unplugging during play | **Not handled** | See [Left out on purpose](#left-out-on-purpose) |
 | Serial number | Every sensor gives a game the same made-up number, twelve zeros, so a game can't tell one person's Kinect from another's | Read back in the code only |
-| Voice | Built by dcwestra. The Kinect's own microphones, or the PC's. The Kinect's own way of keeping the TV's sound out of the microphones is there but off by default, see [Known problems](#known-problems) | Played, earlier build: spoken commands worked in Dance Central 3's menus, in a quiet room. **Not checked with loud music or other people talking** |
+| Voice | Built by dcwestra. The Kinect's own microphones. The Kinect's own way of keeping the TV's sound out of the microphones is there but off by default, see [Known problems](#known-problems) | Played, earlier build: spoken commands worked in Dance Central 3's menus, in a quiet room. **Not checked with loud music or other people talking** |
 | Avatars in games | Built from the console's avatar pack: the vertices, seams, height, weight and edge light as on the console, and the console's own idle movements | Played: the player's avatar in Kinect Sports looked right |
 | The dashboard's avatar on the card's screens | Moves by the console's own idle animations, read from the installed system files. Discs' avatar packs don't have them | Hidden run |
 | Random avatars, the Avatar Editor's starting points among them | Dressed with the console's own chances, hair to go with the skin | Hidden run: 100 avatars |
@@ -56,7 +56,7 @@ Updated 2026-12-22. Everything was checked on Linux with one Kinect for Xbox 360
 | Kinect Adventures! (4D5308ED) | Played on an earlier build. Replay on this code |
 | Dance Central 2 (373307D2) | Replay on this code |
 
-The songs in Dance Central 2 and 3 need a [title keys file](../README.md#title-keys-file) that you supply; without it they stop at a loading screen. The replays on this code ran to their end with no crash. dcwestra's [README](../README.md#kinect-for-xbox-360) lists the games he tested.
+The songs in Dance Central 2 and 3 are locked with keys the console makes for them, which this code doesn't have, so they stop at a loading screen. The replays on this code ran to their end with no crash. dcwestra's [README](https://github.com/dcwestra/xenia-edge#kinect-for-xbox-360) lists the games he tested.
 
 ### What a replay shows
 
@@ -159,12 +159,10 @@ For a launcher, a front end or a service that starts this emulator on a machine 
 | `xboxkrnl/xboxkrnl_usbcam.cc` | The camera requests games send the kernel, and the log of them |
 | `nui/pscam_device.*` | The camera as the console's driver has it: frame buffers, streams, color settings |
 | `nui/kinect_camera.*` | The real Kinect over USB: cameras, calibration, color chip, motor and light. Also makes and plays recordings |
-| `nui/kinect_microphones.*`, `nui/nui_microphones.*` | The Kinect's microphones, and the PC's |
+| `nui/kinect_microphones.*`, `nui/nui_microphones.*` | The Kinect's microphones |
 | `nui/nui_hud.*` | The hand cursor, the Guide gesture, the log of tracked bodies |
 | `nui/nui_identity.*` | Who is in which player slot |
 | `nui/nui_data_store.*` | The saved faces and other data games keep about players |
-| `nui/webcam_kinect.*`, `nui/pose_estimator.*`, `nui/body_renderer.*` | A webcam standing in for a Kinect |
-| `nui/kinect_view.*` | The Kinect view (F9) |
 | `xam/xam_nui.cc` | The system's Kinect functions: tilt, floor, device status, the Tuner step |
 | `xam/apps/xam_app.cc` | Numbered messages from games, "who is this?" among them |
 | `xam/xam_ui.cc`, `xam/ui/signin_ui.*` | The system's Kinect boxes, and the sign-in |
@@ -180,7 +178,7 @@ Each is also named in the code, beside what came from it.
 | Who | What we used | License |
 |---|---|---|
 | [Xenia](https://github.com/xenia-project/xenia), [Xenia Canary](https://github.com/xenia-canary/xenia-canary) and [Xenia Edge](https://github.com/has207/xenia-edge) | The emulator | BSD, see [LICENSE](../LICENSE) |
-| [dcwestra's fork](https://github.com/dcwestra/xenia-edge) | The Kinect, webcam, microphone and avatar support everything here is built on | BSD, the same |
+| [dcwestra's fork](https://github.com/dcwestra/xenia-edge) | The Kinect, microphone and avatar support everything here is built on. His fork also has a webcam and the computer's microphone standing in for a Kinect, a window that shows what the Kinect sees, and an avatar editor of its own, which are not here | BSD, the same |
 | [Kixenia](https://github.com/davicarlos/kixenia) by davicarlos, code | See the list below | BSD, the same |
 | [Kixenia's notes](https://github.com/davicarlos/kixenia/tree/main/docs/kixenia), © 2026 Davi Carlos | What the console's camera driver, xam and avatar library do. Read at commit 20743b2bf, then shortened, translated from Portuguese and partly checked again for these pages and our comments | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [libfreenect](https://github.com/OpenKinect/libfreenect) by the OpenKinect project | Facts about the sensor's USB commands, registers and depth curve. No code | Apache 2.0 or GPL 2 |
@@ -188,15 +186,13 @@ Each is also named in the code, beside what came from it.
 | Micron's datasheet for the MT9M111 (SOC1310) | What the color chip's registers do. Facts only | Micron's |
 | Microsoft's public Kinect for Windows SDK 1.8 | What its camera driver sends the sensor, and that its depth table has the same shape. No code, and no file of it is here | Microsoft's |
 | [stb_image](https://github.com/nothings/stb) by Sean Barrett | Decodes the pictures for `XamPngDecode`. It was already part of Xenia | MIT or public domain |
-| [MediaPipe](https://github.com/google-ai-edge/mediapipe) by Google | The pose models for the webcam (dcwestra's work). Downloaded by a script, not in the repository | Apache 2.0 |
-| [ONNX Runtime](https://github.com/microsoft/onnxruntime) by Microsoft | Runs those models (dcwestra's work) | MIT |
 
 **What came from Kixenia's code:**
 
 - **Ported**, so close to the original: reading the avatar pack's animations.
 - **Followed closely, written again**: an avatar's height and weight, with its tables of numbers; joining an avatar's seams; the chances and colors of random avatars; choosing the players a game follows; the depth table; averaging the motor's readings.
 - **Methods and facts**: reading the motor in the background, the command that stops it, forgetting the floor, turning the tilt readings to the floor, calling the game's tilt code on the asking thread, reading the sensor's calibration, the grid an avatar's vertices sit on, turning avatars for the other handedness, the later layout of the avatar pack, that every avatar part gets an edge light, the Tuner's saved setting, the layout of the color settings, and the color chip's start values and tone curve.
-- dcwestra's microphone code follows Kixenia's too, as the README says.
+- dcwestra's microphone code follows Kixenia's too, as his README says.
 
 **The check.** On 2026-12-21 every line added since dcwestra's fork was compared with every source file of Kixenia at commit 20743b2bf, ignoring spaces, very short lines, and lines the fork already had. Of 3,318 different lines, 112 are the same in Kixenia. Over a third are the names and layouts of the console's own functions and data. Most of the others are short everyday lines. The largest group with a shared shape is the code that chooses the players, about 20 lines. A check like this can't see code that was followed but written differently, which is why the list above matters more than the number.
 

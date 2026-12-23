@@ -31,7 +31,7 @@ Pictures:
                    Making a file shot-NAME.req in the run's folder takes one
                    too
   --private        nothing that can show the room is kept: no screenshots, no
-                   Kinect view, no frames saved by log_kinect. Always on with
+                   frames saved by log_kinect. Always on with
                    --playback and --kinect
   --pictures       allow them there too. Only for recordings nobody is in, or
                    when everybody in view agreed

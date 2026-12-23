@@ -8,10 +8,10 @@ How to check your own setup, make a log, record a session and play it back, tell
 
 1. Power the Kinect from its own supply and plug it into a USB port of its own. It needs most of a USB 2.0 bus: a webcam or a light gun camera beside it can leave one of them without room.
 2. Install the udev rule from [tools/kinect/51-kinect.rules](../tools/kinect/51-kinect.rules), then unplug the Kinect and plug it in again.
-3. Start a Kinect title with `allow_nui_initialization` on, and press F9 for the Kinect view: what the title sees, and the players it tracks.
+3. Start a Kinect title with `allow_nui_initialization` on. The log says `Kinect: camera opened` when the sensor was found.
 4. Stand 2 to 3 m away with your feet in view and no strong sunlight on you or the floor.
 
-If the picture in the Kinect view is right and the title still doesn't find you, that is worth a report. If there is no picture, the log says why.
+If the camera opened and the title still doesn't find you, that is worth a report. If it didn't open, the log says why.
 
 ## 2. Make a log
 
@@ -21,7 +21,6 @@ For a Kinect fault, add these to the command line, or set them in the title's co
 
 | Setting | What it adds |
 |---|---|
-| `log_fps=10` | the title's frame rate every 10 seconds |
 | `kinect_timing_log=FILE` | when each frame passed each stage (CSV, times only) |
 | `kinect_skeleton_log=FILE` | the joints of each player the title tracks (CSV, positions only) |
 | `log_kinect=true` | every request a title makes of the camera, in full |
@@ -155,7 +154,7 @@ First try the same thing on a build of Xenia Edge itself, if you can. If the fau
 
 - your profile's name (gamertag) and its ID, a number of 16 letters and digits,
 - the names of your folders and game files, and
-- the name of your webcam or microphone.
+- the name of your microphone.
 
 Replace what you don't want seen. The two CSV files hold only times and the positions of joints, and help with anything about tracking.
 

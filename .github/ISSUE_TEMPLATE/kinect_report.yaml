@@ -1,5 +1,5 @@
 name: Kinect or avatar fault
-description: Something wrong with a Kinect, with the webcam standing in for one, or with Xbox avatars.
+description: Something wrong with a Kinect or with Xbox avatars.
 body:
   - id: scope
     type: markdown
@@ -44,7 +44,6 @@ body:
         - Kinect for Xbox 360, model 1414
         - Kinect for Xbox 360, model 1473
         - Another Kinect (say which below)
-        - A webcam
         - A recording
         - None, it is about avatars
     validations:
