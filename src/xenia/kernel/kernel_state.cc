@@ -1229,6 +1229,8 @@ void KernelState::UnloadUserModule(const object_ref<UserModule>& module,
 
 void KernelState::TerminateTitle() {
   XELOGI("KernelState::TerminateTitle");
+  // The exit below skips closing the Kinect, which would go on streaming.
+  nui::LeaveKinectStopped();
   if (xe::IsUnattended()) {
     xe::ExitUnattended(EXIT_SUCCESS, "title exited");
   }
