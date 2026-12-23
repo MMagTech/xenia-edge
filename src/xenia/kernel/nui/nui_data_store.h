@@ -27,8 +27,10 @@ namespace nui {
 // - named data, the identity database ("NuiIdentity"),
 // - each profile's identity data the console caches,
 // - each profile's biometric data, which on the console travels with it.
-// The console encrypts these, and titles have XAM decrypt what they read
-// back; here they're kept as written, so decrypting is copying.
+// All are kept here as the title wrote them. The console does so with each
+// profile's cached data: in xam 17559 that is a plain file, byte for byte
+// what was written, and the service titles pass what they read back through
+// (app message 0x2C00C, operations 0 and 1) is a plain copy, with no key.
 class NuiDataStore {
  public:
   enum class Kind {

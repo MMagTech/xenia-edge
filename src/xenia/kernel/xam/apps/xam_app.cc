@@ -277,8 +277,10 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
     }
     case 0x0002C00C: {
       // A service of Kinect titles' identity runtime: an operation on a
-      // buffer, 0 and 1 decrypting what the NUI data store gave back, which
-      // is kept unencrypted here, and 2 looking up a tuning setting by name.
+      // buffer. 0 and 1 copy what the NUI data store gave back and change
+      // nothing in it: in xam 17559 (0x8180DE18) too they are a plain copy
+      // (0x8172D590), with no key and no console ID. 2 looks up a tuning
+      // setting by name.
       if (!cvars::allow_nui_initialization || !buffer_ptr) {
         break;
       }
