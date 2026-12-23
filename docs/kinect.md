@@ -37,6 +37,7 @@ Updated 2026-12-23. Everything was checked on Linux with one Kinect for Xbox 360
 | The dashboard's avatar on the card's screens | Moves by the console's own idle animations, read from the installed system files. Discs' avatar packs don't have them | Hidden run |
 | Random avatars, the Avatar Editor's starting points among them | Dressed with the console's own chances, hair to go with the skin | Hidden run: 100 avatars |
 | 360 Avatar Editor (584D07D1) | Starts, lists the pack's items, shows and moves the avatar, saves outfits and the avatar | Played with a controller: two outfits saved, one loaded, one deleted. "Save and Exit": hidden run on this code, played on an earlier build. The men's items: hidden run only |
+| Avatar awards and props that games give | Kept with the profile, and the item itself stored from the game's disc, as on the console. The Avatar Editor lists them and the avatar wears them | Hidden runs, awards given by a test: three items from Fruit Ninja Kinect and the trophy from Kinect Sports. Listed, put on, saved, and still on after a new start. Not yet seen from a game giving one by itself |
 | Avatars saved by older builds | Older builds stored an avatar's head and body in each other's place. This is put right the first time the avatar is read, and saved back | Hidden run |
 | PNG pictures (`XamPngDecode`) | Decoded as the console does, except interlaced ones and the form that fills a texture header | Hidden run: the Avatar Editor's 108 calls |
 
@@ -76,7 +77,7 @@ Things the console does that this code doesn't, looked at and left. Anyone is we
 | One answer in the face sign-in calls: the code for an entry that isn't there (messages 0x2A004 to 0x2A009) | Face sign-in as it works now | It changes what a game's face code is told. A change there can only be proven with a real face in front of the sensor | Tried with a person before and after |
 | Gamer Picture and Avatar Store in the Avatar Editor | "This feature isn't currently available", as on a 360 that is not on Xbox Live | The service behind them is gone, so there is nothing to connect to | Not wanted |
 | The Kinect Guide's own menu | A small box with "Back to game" and "Leave game" | The Guide is a program of the console's, which this emulator doesn't have, and its menu was not read | Reading that menu, and a way for any front end to put its own choices there |
-| Avatar awards and props earned in games | The Avatar Editor's Awards and Props pages show their introduction and go back, as on a console with none earned | Not looked into yet | Finding games that give them, where the console keeps such an item, listing stored items in `XamAvatarEnumAssets`, and one award forced in a test |
+| Avatar items from a few early games, Left 4 Dead 2's among them | Listed once earned, but the avatar can't put them on | As on a 360 with the last update: the disc has them for the first avatar skeleton only, and newer ones came from Xbox Live | Not wanted |
 | The calibration card step | A correction already stored in the sensor is used. With the console's system files installed, the console's own card program runs inside the dashboard, opened from the Kinect Tuner menu. Its result is kept in a file on the computer and used from then on, never written to the sensor | With a real Kinect and a printed card, at full detail: all four targets passed and the result was saved. That run used a lens number 9% too small for the picture the card was found in, so its correction pulled depth 9% too near. With the right one, its measurements agree with the sensor's factory depth within about 1 to 3% | A card run with the corrected lens number |
 | The Kinect Tuner's sound part | With the console's system files installed, the console's own sound check runs inside the dashboard, opened from the Kinect Tuner menu. The chat microphone switch it sets is kept in console setting 7/9 | With a real Kinect: every step passes, the background noise test and the microphone calibration (tones through the speakers). The calibration's result is kept in a file on the computer. Sending it to the sensor's working memory at every start, as the console does, is written and off by default (`kinect_send_microphone_calibration`): a real sensor took it twice and its microphones went on as before, but it made no difference | Trying the sensor's own cleaned-up mix (`kinect_sensor_echo_cancellation`, which sends the calibration too) with the TV loud, see [Known problems](#known-problems) |
 
@@ -166,9 +167,11 @@ For a launcher, a front end or a service that starts this emulator on a machine 
 | `xam/apps/xam_app.cc` | Numbered messages from games, "who is this?" among them |
 | `xam/xam_ui.cc`, `xam/ui/signin_ui.*` | The system's Kinect boxes, and the sign-in |
 | `xam/xam_avatar.cc`, `xam/avatar_assets.*` | Avatars: the calls, and reading the avatar pack |
+| `xam/avatar_award.*`, `xam/avatar_stored_items.*`, `xam/xam_avatar_award_enum.cc` | Avatar awards: their records and lists, and the items stored from games |
 | `xam/xam_image.cc` | `XamPngDecode` |
 | `xconfig.*` | The console's settings. The Tuner's result goes to `xconfig/console_nui.bin` in the storage folder |
 | `testing/kinect_depth_test.cc` | Tests of the depth table |
+| `testing/avatar_award_test.cc` | Tests of the avatar award records |
 
 ## Credits and sources
 
@@ -188,7 +191,7 @@ Each is also named in the code, beside what came from it.
 
 **What came from Kixenia's code:**
 
-- **Ported**, so close to the original: reading the avatar pack's animations.
+- **Ported**, so close to the original: reading the avatar pack's animations; recording and listing avatar awards; reading a prop's skeleton.
 - **Followed closely, written again**: an avatar's height and weight, with its tables of numbers; joining an avatar's seams; the chances and colors of random avatars; choosing the players a game follows; the depth table; averaging the motor's readings.
 - **Methods and facts**: reading the motor in the background, the command that stops it, forgetting the floor, turning the tilt readings to the floor, calling the game's tilt code on the asking thread, reading the sensor's calibration, the grid an avatar's vertices sit on, turning avatars for the other handedness, the later layout of the avatar pack, that every avatar part gets an edge light, the Tuner's saved setting, the layout of the color settings, and the color chip's start values and tone curve.
 - dcwestra's microphone code follows Kixenia's too, as his README says.
