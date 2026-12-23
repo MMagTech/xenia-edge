@@ -785,15 +785,15 @@ constexpr auto kChipViewMaxDelay = std::chrono::milliseconds(150);
 // a change of view, before it's started again (CheckColorAtView): 15 frames at
 // 30 a second.
 constexpr auto kChipViewNoFrameLimit = std::chrono::milliseconds(500);
-// While a view is on its way the chip leaves frames out by itself: the first
-// one showing it had arrived up to 3.2 frames after the change was written
-// (73 ms to begin and a frame to arrive, at 30 a second). So then no less
-// than six frames, nearly twice that, as long as FrameStretch has them: 600
+// That limit is no less than six frames as long as FrameStretch has them: 600
 // ms at 10 frames a second, 800 ms at 7.5 and at any slower rate, since
-// FrameStretch stops at four. The same while an exposure is on its way, as
-// what the chip leaves out after one at 10 or 7.5 frames a second isn't
-// measured.
-constexpr float kChipViewPendingFrames = 6.0f;
+// FrameStretch stops at four. While a view is on its way the chip leaves
+// frames out by itself: the first one showing it had arrived up to 3.2 frames
+// after the change was written (73 ms to begin and a frame to arrive, at 30 a
+// second), and what it leaves out after an exposure at 10 or 7.5 frames a
+// second isn't measured. And at slow frames a few damaged ones in a row are
+// soon half a second, with the sensor sending all the while.
+constexpr float kChipSlowNoFrameFrames = 6.0f;
 // After color was started again, how long it has for its first whole frame
 // before it's started once more. The camera takes longer over its first frame
 // than over the next, and a start cut short by another would never get there.
@@ -1647,13 +1647,10 @@ class KinectCameraLinux : public KinectCamera {
     auto limit = std::max(kChipViewNoFrameLimit,
                           std::chrono::milliseconds(std::lround(
                               3.0f * std::max(exposure_now_.time_ms, 0.0f))));
-    // An exposure is on its way from when it's asked for until two frames
-    // after it was sent.
-    if (view_pending_ || exposure_frames_left_ > 0) {
-      limit = std::max(limit, std::chrono::milliseconds(std::lround(
-                                  kChipViewPendingFrames * FrameStretch() *
-                                  float(kChipFrameTicks) / 60000.0f)));
-    }
+    // And no less than kChipSlowNoFrameFrames frames as long as they are now.
+    limit = std::max(limit, std::chrono::milliseconds(std::lround(
+                                kChipSlowNoFrameFrames * FrameStretch() *
+                                float(kChipFrameTicks) / 60000.0f)));
     // No whole frame yet since color was started again. Not by
     // color_restarted_: a frame from before that ends while color is being
     // started clears it.
@@ -1918,6 +1915,7 @@ class KinectCameraLinux : public KinectCamera {
       // not up to a second later, and then goes on to the second's end.
       const auto quiet_end =
           std::chrono::steady_clock::now() + std::chrono::seconds(1);
+      const uint32_t restarts = color_restart_count_;
       bool woken;
       do {
         woken =
@@ -1937,9 +1935,11 @@ class KinectCameraLinux : public KinectCamera {
           return;
         }
         CheckColorAtView(lock);
-      } while (!woken && std::chrono::steady_clock::now() < quiet_end);
+      } while (!woken && color_restart_count_ == restarts &&
+               std::chrono::steady_clock::now() < quiet_end);
       if (!woken) {
-        // The light may have changed.
+        // The light may have changed. Not right after color was started
+        // again, when a view is on its way.
         if (!exposure_manual_ && !view_pending_) {
           exposure_busy_ = true;
           lock.unlock();

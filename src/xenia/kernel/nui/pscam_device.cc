@@ -718,9 +718,10 @@ void PsCamDevice::WorkerMain() {
   // many waits were long. A title's identity runtime gives a player up when
   // the color frames of a face picture take it more than a second
   // (docs/kinect-console.md), and says nothing. So a wait that has lasted
-  // this long gets a line, with what tells a camera that sends nothing from
-  // frames left out here, and another when it ends: the first twenty waits,
-  // then every hundredth. Numbers only, nothing of the picture.
+  // this long gets a line, with how many frames were left out here (frames
+  // the camera itself left out or got damaged are not in that count), and
+  // another when it ends: the first twenty waits, then every hundredth.
+  // Numbers only, nothing of the picture.
   constexpr auto kLongColorWait = std::chrono::milliseconds(500);
   auto color_handed_time = clock::now();
   auto color_waiting_since = color_handed_time;
