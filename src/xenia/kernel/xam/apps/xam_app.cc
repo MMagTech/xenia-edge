@@ -299,8 +299,8 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       switch (request->operation) {
         case 0:
         case 1: {
-          if (!request->out_size_ptr ||
-              (request->in_size && !request->in_ptr)) {
+          if (!request->out_size_ptr || !request->in_size ||
+              !request->in_ptr) {
             return X_E_INVALIDARG;
           }
           auto* out_size = memory_->TranslateVirtual<xe::be<uint32_t>*>(
@@ -672,6 +672,8 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       kernel_state_->nui()->SetNUIVersion(0, 1);
       kernel_state_->nui()->SetInitFlags(0);
       kernel_state_->nui()->SetTiltCallback(0);
+      // As xam 17559 does (0x8180DB68).
+      kernel_state_->nui_identity()->SetHandler(0);
 
       XELOGD("XNuiTitleShutdown stubbed");
       return X_E_SUCCESS;

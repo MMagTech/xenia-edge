@@ -162,6 +162,11 @@ bool LogsIdentityQuestion(std::atomic<uint32_t>& asked) {
 // with the profiles.
 dword_result_t XamUserNuiGetUserIndex_entry(dword_t slot,
                                             lpdword_t user_index_ptr) {
+  // As xam 17559 checks them (0x816DAE00).
+  constexpr uint32_t kSlots = 8;
+  if (slot >= kSlots || !user_index_ptr) {
+    return X_E_INVALIDARG;
+  }
   static std::atomic<uint32_t> asked = 0;
   uint32_t user_index;
   const bool bound =
@@ -175,9 +180,7 @@ dword_result_t XamUserNuiGetUserIndex_entry(dword_t slot,
   if (!bound) {
     return X_E_NO_SUCH_USER;
   }
-  if (user_index_ptr) {
-    *user_index_ptr = user_index;
-  }
+  *user_index_ptr = user_index;
   return X_E_SUCCESS;
 }
 DECLARE_XAM_EXPORT1(XamUserNuiGetUserIndex, kNone, kSketchy);
@@ -1318,7 +1321,8 @@ dword_result_t XamUserNuiEnableBiometric_entry(dword_t user_index,
   auto* xam = kernel_state()->xam_state();
   const auto* profile = xam->GetUserProfile(uint32_t(user_index));
   if (!profile) {
-    return X_E_NO_SUCH_USER;
+    // The console doesn't fail for a user nobody is signed in as.
+    return X_E_SUCCESS;
   }
   const UserSetting setting(UserSettingId::XPROFILE_NUI_BIOMETRIC_SIGNIN,
                             int32_t(enable ? 1 : 0));
