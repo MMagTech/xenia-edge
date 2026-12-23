@@ -60,9 +60,13 @@ class XamGamepadDialog : public xe::ui::ImGuiGamepadDialog {
 // over one for a moment choosing it, as on a console.
 class KinectCursor {
  public:
-  void Enable(uint32_t tracking_id) {
+  // With fresh_hover_only, the button the hand is over when the dialog opens
+  // can't be chosen until the hand has left it once: for a dialog that opens
+  // where the hand has just chosen something else.
+  void Enable(uint32_t tracking_id, bool fresh_hover_only = false) {
     enabled_ = true;
     tracking_id_ = tracking_id;
+    fresh_hover_only_ = fresh_hover_only;
   }
   bool enabled() const { return enabled_; }
 
@@ -82,6 +86,10 @@ class KinectCursor {
   float pos_y_ = 0.0f;
   int32_t hovered_ = -1;
   int32_t held_ = -1;
+  bool fresh_hover_only_ = false;
+  // The button under the hand when the dialog opened, while the hand stays
+  // on it; -2 before the hand's first frame.
+  int32_t stale_hover_ = -2;
   std::chrono::steady_clock::time_point hold_start_;
   std::chrono::steady_clock::time_point auto_start_;
   int32_t auto_button_ = -1;
@@ -110,8 +118,8 @@ class MessageBoxDialog : public XamGamepadDialog {
 
   // Lets the hand of the Kinect player with the tracking ID (or any) choose
   // a button by holding a cursor over it, as on a console.
-  void EnableKinectCursor(uint32_t tracking_id) {
-    kinect_cursor_.Enable(tracking_id);
+  void EnableKinectCursor(uint32_t tracking_id, bool fresh_hover_only = false) {
+    kinect_cursor_.Enable(tracking_id, fresh_hover_only);
   }
   // Closes on the next draw with the default button, as if chosen. UI thread.
   void RequestClose() { close_requested_ = true; }

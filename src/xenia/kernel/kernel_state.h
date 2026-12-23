@@ -321,6 +321,9 @@ class KernelState {
   // handler.
   // This DOES NOT RETURN.
   void PowerOff();
+  // ExitToDashboard asked for on a host thread, such as by a system screen
+  // the host draws. Returns once the host UI has the exit under way.
+  void ExitToDashboardFromHost();
 
   // Gracefully stops the dispatch thread. Call before force-terminating
   // threads to avoid corrupting the CV it's blocked on.

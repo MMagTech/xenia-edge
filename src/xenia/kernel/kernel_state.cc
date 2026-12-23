@@ -1264,6 +1264,16 @@ void KernelState::PowerOff() {
   TerminateTitle();
 }
 
+void KernelState::ExitToDashboardFromHost() {
+  XELOGI("KernelState::ExitToDashboardFromHost");
+  // As HandOffToHostUI, with no guest thread to park.
+  const auto handler = emulator_->on_exit_to_dashboard();
+  if (handler && !xe::IsUnattended() && handler()) {
+    return;
+  }
+  TerminateTitle();
+}
+
 uint32_t KernelState::RegisterThread(XThread* thread, uint32_t process) {
   auto global_lock = global_critical_region_.Acquire();
   // Host threads aren't console threads, so they take no title thread ID even

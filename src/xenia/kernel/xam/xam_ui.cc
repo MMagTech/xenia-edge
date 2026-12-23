@@ -403,6 +403,19 @@ int32_t KinectCursor::EndFrame() {
     held_ = -1;
     return -1;
   }
+  if (fresh_hover_only_) {
+    if (ImGui::IsWindowAppearing()) {
+      // The box has no size yet, so no button can be under the hand.
+      hovered_ = -1;
+    } else if (stale_hover_ == -2) {
+      stale_hover_ = hovered_;
+    } else if (hovered_ != stale_hover_) {
+      stale_hover_ = -1;
+    }
+    if (stale_hover_ >= 0) {
+      hovered_ = -1;
+    }
+  }
   constexpr float kHoldSeconds = 1.5f;
   if (hovered_ != held_) {
     held_ = hovered_;
@@ -1882,7 +1895,9 @@ DECLARE_XAM_EXPORT1(XamShowNuiHardwareRequiredUI, kNone, kImplemented);
 // The Kinect Guide is a system app (xam 17559 0x816C3590 loads app 4 and
 // returns at once; the title runs on behind it). We don't have it, so a box
 // stands in for it, which the player's hand, the Guide gesture again, or a
-// controller closes. Guest threads ask, the UI thread owns the box.
+// controller answers: back to the game, or leave it, which is asked once
+// more before the title is stopped. Guest threads ask, the UI thread owns
+// the box.
 static std::atomic<bool> nui_guide_open = false;
 static MessageBoxDialog* nui_guide_dialog = nullptr;
 
@@ -1900,6 +1915,48 @@ void xeXamNuiGuideClose() {
     if (nui_guide_dialog) {
       nui_guide_dialog->RequestClose();
     }
+  });
+}
+
+// The Guide has gone and the title plays on: it hears so as after any system
+// screen.
+static void NuiGuideBackToGame() {
+  if (kernel_state()->emulator()->is_relaunching()) {
+    // The box went because the title is being closed: nothing is left to
+    // tell, and the kernel may be gone before the wait below is over.
+    nui_guide_open.store(false);
+    return;
+  }
+  std::jthread([] {
+    xe::threading::Sleep(kUIDelayMillis);
+    nui_guide_open.store(false);
+    kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
+    kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
+  }).detach();
+}
+
+// "Leave game" was chosen: asks once more, as the emulator's own menu does
+// before it stops a title, then ends the title as its own exit to the
+// dashboard would. UI thread.
+static void NuiGuideAskToLeave(uint32_t player) {
+  const Emulator* emulator = kernel_state()->emulator();
+  nui_guide_dialog = new MessageBoxDialog(
+      emulator->imgui_drawer(), emulator->input_system(), "Leave game",
+      "Really stop title? Unsaved progress will be lost.", {"No", "Yes"}, 0);
+  // The hand that chose "Leave game" is still where a button now is.
+  nui_guide_dialog->EnableKinectCursor(player, true);
+  nui_guide_dialog->set_close_callback([dialog = nui_guide_dialog]() {
+    nui_guide_dialog = nullptr;
+    if (dialog->cancelled() || dialog->chosen_button() != 1) {
+      XELOGI("Kinect Guide: not leaving, back to the game");
+      NuiGuideBackToGame();
+      return;
+    }
+    XELOGI("Kinect Guide: leaving the title");
+    // Nothing of the Guide may outlast the title.
+    nui_guide_open.store(false);
+    kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
+    kernel_state()->ExitToDashboardFromHost();
   });
 }
 
@@ -1928,20 +1985,21 @@ dword_result_t XamShowNuiGuideUI_entry(dword_t tracking_id, dword_t unk2) {
       [&]() {
         nui_guide_dialog = new MessageBoxDialog(
             imgui_drawer, input_system, "Kinect Guide",
-            "The Kinect Guide is a system screen this emulator does not "
-            "have. Choose Back to game to go back.",
-            {"Back to game"}, 0);
+            "The console's own Kinect Guide is a system screen this emulator "
+            "does not have. Go back to the game, or leave it.",
+            {"Back to game", "Leave game"}, 0);
         nui_guide_dialog->EnableKinectCursor(player);
         return nui_guide_dialog;
       },
-      [](MessageBoxDialog*) {
+      [player](MessageBoxDialog* dialog) {
         nui_guide_dialog = nullptr;
-        std::jthread([] {
-          xe::threading::Sleep(kUIDelayMillis);
-          nui_guide_open.store(false);
-          kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
-          kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
-        }).detach();
+        if (!dialog->cancelled() && dialog->chosen_button() == 1) {
+          XELOGI("Kinect Guide: Leave game chosen");
+          NuiGuideAskToLeave(player);
+        } else {
+          XELOGI("Kinect Guide: back to the game");
+          NuiGuideBackToGame();
+        }
       });
   if (!shown) {
     nui_guide_open.store(false);
