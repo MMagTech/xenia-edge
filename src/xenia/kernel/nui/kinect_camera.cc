@@ -1378,6 +1378,10 @@ class KinectCameraLinux : public KinectCamera {
     for (int attempt = 0; attempt < 4; ++attempt) {
       if (SendCommand(kCommandSensorChip, payload, sizeof(payload), reply,
                       sizeof(reply)) >= 0) {
+        if (attempt) {
+          XELOGI("Kinect: color sensor register {:03X} written at try {}", reg,
+                 attempt + 1);
+        }
         return true;
       }
     }
@@ -2145,8 +2149,9 @@ class KinectCameraLinux : public KinectCamera {
             std::chrono::steady_clock::now().time_since_epoch().count();
       }
       const bool view_known =
+          // Also once the chip has refused its views: the change back to the
+          // whole picture is then still on its way.
           &stream != &stream.camera->color_ ||
-          !stream.camera->has_color_views_ ||
           stream.camera->UpdateColorFrameView(stream.frame_begin, timestamp);
       ++stream.frames_ended;
       if (!view_known) {
