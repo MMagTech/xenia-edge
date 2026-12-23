@@ -556,7 +556,9 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       // system screen other than a Kinect one is up; when the gesture is
       // held, it tells the title with 0x6001A, or closes the Kinect screen
       // that is up. While a system app is up the answer is 0x8301000B: the
-      // system has the players.
+      // system has the players. Every system screen is one, a message box too
+      // (0x816C5508 claims the place with 0x816CAC60); the dashboard hides its
+      // hand cursor on that answer.
       if (!cvars::allow_nui_initialization) {
         break;
       }
@@ -585,7 +587,9 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
           }
         }
       }
-      return guide_open ? X_HRESULT(0x8301000B) : X_E_SUCCESS;
+      return guide_open || kernel_state_->xam_state()->IsUIActive()
+                 ? X_HRESULT(0x8301000B)
+                 : X_E_SUCCESS;
     }
     case 0x0002B003: {
       // Games used in:
