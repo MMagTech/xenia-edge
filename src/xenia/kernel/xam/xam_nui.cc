@@ -1382,21 +1382,18 @@ constexpr uint32_t kNuiSkeletonTracked = 2;
 // (https://github.com/davicarlos/kixenia,
 // src/xenia/kernel/xam/xam_nui_hud.cc, BSD-3), checked against the console's
 // code. The Kinect ID setup's wave screen runs its wave detector for each
-// tracked player this counts.
-void XamNuiPlayerEngagementUpdate_entry(
-    lpvoid_t frame_ptr, dword_t engaged_tracking_id,
-    pointer_t<X_NUI_PLAYER_ENGAGEMENT_UPDATE> out) {
+// tracked player this counts. Returns how many are tracked.
+static uint32_t UpdatePlayerEngagement(uint8_t* frame, uint32_t engaged_id,
+                                       X_NUI_PLAYER_ENGAGEMENT_UPDATE* out) {
   if (out) {
     std::memset(out, 0, sizeof(X_NUI_PLAYER_ENGAGEMENT_UPDATE));
     out->engaged_index = 0xFFFFFFFF;
     out->engaged_user_index = 0xFE;
     out->engaged_enrollment_index = 0xFFFFFFFE;
   }
-  if (!frame_ptr) {
-    return;
+  if (!frame) {
+    return 0;
   }
-  uint8_t* frame = frame_ptr.as<uint8_t*>();
-  const uint32_t engaged_id = engaged_tracking_id;
   uint32_t chosen_ids[2] = {};
   float chosen_scores[2] = {FLT_MAX, FLT_MAX};
   uint32_t tracked_count = 0;
@@ -1454,6 +1451,21 @@ void XamNuiPlayerEngagementUpdate_entry(
     xe::store_and_swap<uint32_t>(frame + kNuiFrameChosenIds + 4,
                                  chosen_ids[1]);
   }
+  return tracked_count;
+}
+
+void xeXamNuiChoosePlayers(uint8_t* frame, uint32_t engaged_id) {
+  UpdatePlayerEngagement(frame, engaged_id, nullptr);
+}
+
+void XamNuiPlayerEngagementUpdate_entry(
+    lpvoid_t frame_ptr, dword_t engaged_tracking_id,
+    pointer_t<X_NUI_PLAYER_ENGAGEMENT_UPDATE> out) {
+  const uint32_t tracked_count = UpdatePlayerEngagement(
+      frame_ptr.as<uint8_t*>(), engaged_tracking_id, out);
+  if (!frame_ptr) {
+    return;
+  }
   // Which step a system app's Kinect screen reached: a change in how many
   // players it is told are tracked, the first times.
   static uint32_t last_count = 0;
@@ -1461,7 +1473,7 @@ void XamNuiPlayerEngagementUpdate_entry(
   if (tracked_count != last_count && changes_logged < 32) {
     ++changes_logged;
     XELOGI("XamNuiPlayerEngagementUpdate: {} tracked (was {}), engaged {:X}",
-           tracked_count, last_count, engaged_id);
+           tracked_count, last_count, uint32_t(engaged_tracking_id));
   }
   last_count = tracked_count;
 }

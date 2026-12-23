@@ -227,7 +227,7 @@ A game hands xam every tracked frame (message 0x2B002, 0x816ACC68). xam looks in
 - It is held for 3 seconds, with one lost frame forgiven. Then nothing counts for 1.5 seconds.
 - **Held**: notice 0x6001A goes to everyone. If a Kinect screen is up, it is asked to close instead. 58410B79 pauses on this notice, and opens the Guide if it was paused already.
 - **While anyone holds it**: notice 0x6001B, on every frame.
-- While one of the console's programs is up, the answer to 0x2B002 is 0x8301000B. A message box is one of them (0x816C5508, 0x816CAC60). The dashboard hides its hand on that answer.
+- While one of the console's programs is up, the answer to 0x2B002 is 0x8301000B. A message box is one of them (0x816C5508, 0x816CAC60). The title then gets no new frames, so the dashboard's own hand stands still, and its Kinect library follows the two players whose tracking IDs xam wrote into the frame at 0xACC and 0xAD0 (0x8198B1E8; in `dashnui.xex` 0x9E5F9850).
 - Message 0x2B001 starts every hold over, and holds the gesture back for the time it names (0x816AC460).
 
 ## Avatars

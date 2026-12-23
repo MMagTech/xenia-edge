@@ -54,6 +54,8 @@ namespace xam {
 // The stand-in for the Kinect Guide (xam_ui.cc).
 bool xeXamNuiGuideIsOpen();
 void xeXamNuiGuideClose();
+// Writes the two players the tracker is to follow into the frame (xam_nui.cc).
+void xeXamNuiChoosePlayers(uint8_t* frame, uint32_t engaged_id);
 
 namespace apps {
 
@@ -557,8 +559,9 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       // held, it tells the title with 0x6001A, or closes the Kinect screen
       // that is up. While a system app is up the answer is 0x8301000B: the
       // system has the players. Every system screen is one, a message box too
-      // (0x816C5508 claims the place with 0x816CAC60); the dashboard hides its
-      // hand cursor on that answer.
+      // (0x816C5508 claims the place with 0x816CAC60). On that answer the
+      // title gets no frames and stops choosing who is tracked: its library
+      // follows the two players xam writes into the frame (0x8198B1E8).
       if (!cvars::allow_nui_initialization) {
         break;
       }
@@ -570,6 +573,8 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
         const auto gesture = kernel_state_->nui_hud()->OnSkeletonFrame(
             buffer, buffer_length, detect,
             (kernel_state_->nui()->GetInitFlags() & 0x200) != 0);
+        xeXamNuiChoosePlayers(buffer,
+                              kernel_state_->nui_hud()->cursor_tracking_id());
         if (gesture.progress > 0.0f) {
           kernel_state_->BroadcastNotification(
               kXNotificationSystemNUIUIApproach, 0);

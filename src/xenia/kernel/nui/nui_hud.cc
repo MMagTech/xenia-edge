@@ -406,6 +406,11 @@ NuiHud::~NuiHud() {
   }
 }
 
+uint32_t NuiHud::cursor_tracking_id() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return cursor_tracking_id_;
+}
+
 bool NuiHud::GetHandCursor(uint32_t tracking_id, float& x_out, float& y_out) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (std::chrono::steady_clock::now() - frame_time_ > kFrameTimeout) {

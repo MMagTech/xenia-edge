@@ -62,6 +62,8 @@ class NuiHud {
   // 0 or an ID not in view) points, 0 to 1 across and down. False with no
   // tracked player, or none recently.
   bool GetHandCursor(uint32_t tracking_id, float& x_out, float& y_out);
+  // Whose hand GetHandCursor followed last, 0 for nobody yet.
+  uint32_t cursor_tracking_id();
 
  private:
   struct Joint {
