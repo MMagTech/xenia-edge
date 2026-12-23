@@ -1400,12 +1400,14 @@ void XamNuiPlayerEngagementUpdate_entry(
   uint32_t chosen_ids[2] = {};
   float chosen_scores[2] = {FLT_MAX, FLT_MAX};
   uint32_t tracked_count = 0;
+  bool anyone = false;
   for (uint32_t i = 0; i < kNuiSkeletonCount; ++i) {
     const uint8_t* skeleton = frame + kNuiFrameSkeletons + i * kNuiSkeletonSize;
     const uint32_t state = xe::load_and_swap<uint32_t>(skeleton);
     if (!state) {
       continue;
     }
+    anyone = true;
     const uint32_t id = xe::load_and_swap<uint32_t>(skeleton + 4);
     if (state == kNuiSkeletonTracked) {
       // The block has room for two; a frame never has more tracked.
@@ -1446,8 +1448,12 @@ void XamNuiPlayerEngagementUpdate_entry(
   if (out) {
     out->tracked_count = std::min(tracked_count, 2u);
   }
-  xe::store_and_swap<uint32_t>(frame + kNuiFrameChosenIds, chosen_ids[0]);
-  xe::store_and_swap<uint32_t>(frame + kNuiFrameChosenIds + 4, chosen_ids[1]);
+  // With nobody in view the frame keeps what it held (xam 17559 0x8198B26C).
+  if (anyone) {
+    xe::store_and_swap<uint32_t>(frame + kNuiFrameChosenIds, chosen_ids[0]);
+    xe::store_and_swap<uint32_t>(frame + kNuiFrameChosenIds + 4,
+                                 chosen_ids[1]);
+  }
   // Which step a system app's Kinect screen reached: a change in how many
   // players it is told are tracked, the first times.
   static uint32_t last_count = 0;
@@ -1512,7 +1518,7 @@ struct X_NUI_SKELETON_SCORE {
   xe::be<uint32_t> no_hand_seen;
   xe::be<uint32_t> tracking_id;
   xe::be<uint32_t> skeleton_index;
-  // Not in this place on the frame before.
+  // They came into this place in this frame.
   xe::be<uint32_t> is_new;
 };
 static_assert_size(X_NUI_SKELETON_SCORE, 0x3C);
@@ -1553,7 +1559,7 @@ static void ScoreSkeleton(const uint8_t* frame, uint32_t index,
   const float x = value(skeleton + 0x10), z = value(skeleton + 0x18);
   const int32_t column =
       z == 0.0f ? 0
-                : int32_t(std::clamp(x * 285.63f / z + 160.0f, -1e6f, 1e6f));
+                : int32_t(std::clamp(x * 285.62961f / z + 160.0f, -1e6f, 1e6f));
   const float side_position = float(160 - column) * (1.0f / 160.0f);
   score.side_position = side_position;
   score.near_side_edge = std::fabs(side_position) >= 0.7f;
@@ -1584,7 +1590,7 @@ static void ScoreSkeleton(const uint8_t* frame, uint32_t index,
   const float across =
       length_squared > 0.0f ? line[0] / std::sqrt(length_squared) : 0.0f;
   score.turn_degrees =
-      std::acos(std::clamp(across, -1.0f, 1.0f)) * 57.29578f;
+      std::acos(std::clamp(across, -1.0f, 1.0f)) * 57.295776f;
   score.turned_away = 0;
 
   if (!joint_missing(kHandLeft) || !joint_missing(kHandRight)) {
