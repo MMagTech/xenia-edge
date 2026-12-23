@@ -630,12 +630,12 @@ void LogPsCamRequest(const AskedWords& asked, const xe::be<uint32_t>* request,
         answer = manual ? Answer::kDropped : Answer::kHonoured;
       }
       // What the console's driver would also set, and isn't here.
-      auto near = [](uint32_t value, float fraction) {
+      auto is_near = [](uint32_t value, float fraction) {
         return std::abs(Fixed16(value) - fraction) < 0.005f;
       };
       const bool metering_default =
-          near(asked[15], 0.1f) && near(asked[16], 0.1f) &&
-          near(asked[17], 0.8f) && near(asked[18], 0.8f);
+          is_near(asked[15], 0.1f) && is_near(asked[16], 0.1f) &&
+          is_near(asked[17], 0.8f) && is_near(asked[18], 0.8f);
       if (on_chip) {
         answered += ", metering window set on the sensor";
       } else if (!metering_default) {
