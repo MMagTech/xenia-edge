@@ -83,6 +83,8 @@ The title runs off screen, without sound or network, and sees the recording as i
 
 With `--script FILE` a controller is played from a file too, to get a title past its menus ([example-input.txt](../tools/kinect/testkit/example-input.txt) explains the file). `--script` alone, without a Kinect, does for the Avatar Editor and other titles that need none. `--shots marks` takes a screenshot at each mark in the file.
 
+Sound is a separate file. Started with `--kinect_microphone_playback_path=FILE`, the emulator gives titles that recording in place of the Kinect's microphones, over and over: a WAV file of four channels, 32-bit, 16 kHz. Spoken commands can be tried this way with nobody in the room. A spoken word put in all four channels is enough for "Xbox" to be heard in the console's dashboard. A computer's voice over an even hiss is turned down more often than a person's.
+
 ### What a replay can show
 
 - whether the title starts, finds a player, signs them in and runs without a crash or a new kind of fault
@@ -95,7 +97,7 @@ With `--script FILE` a controller is played from a file too, to get a title past
 - **Tilting, really.** The pictures were taken already, so nothing moves when the title asks. A title that keeps on tilting because each move changes what it sees only shows with a real sensor. A replay shows which angle it picks first.
 - **More than who was there.** One recorded person says nothing about two.
 - **Whether it is better to play.** Nobody answers what the title shows, so it mostly sits in its menus. The player in the recording doesn't react.
-- **The sensor and USB.** Cameras starting, the microphones, the light and lost USB packets need the real thing.
+- **The sensor and USB.** Cameras starting, the real microphones, the light and lost USB packets need the real thing.
 
 A change to any of these needs a person in front of a Kinect.
 

@@ -203,6 +203,20 @@ There are eight saved player slots. The game compares the person with each and s
 - **"Use a controller"**: `XamShowNuiControllerRequiredUI` (0x816C21C8) waits until no other screen is up (0x816E0F60), then shows its box. The game waits until it is closed.
 - **The Kinect Guide**: `XamShowNuiGuideUI` (0x816C3590) loads a program of the console's (0x816CAC60) and hands it message 0x21030. The game runs on behind it.
 
+### The dashboard by hand and voice
+
+Read in the dashboard of system 17559: `dash.xex` (0x92......), its Kinect library `dashnui.xex` (0x9E......) and xam (0x81......).
+
+- **The hand starts with a wave.** The dashboard looks for one in each player `XamNuiSkeletonScoreUpdate` counts, and never lets a raised hand in without it (0x92184108). A wave is four strokes side to side, each within a second of the last, with the hand not below the elbow. A stroke is three frames above 1.5 m/s or four above 0.7 m/s (0x9E786438 to 0x9E786D08).
+- **After the wave** the dashboard names that player to the system with `XamNuiHudSetEngagedTrackingID` (0x92181830), and `XamNuiPlayerEngagementUpdate` gives them back with every frame.
+- **`XamNuiSkeletonScoreUpdate`** (0x8198B628) judges the players of a frame: where each stands in the picture, how far they are turned, whether their hands are seen. It keeps the count and the places the dashboard reads. The players have to be told apart from one frame to the next by their tracking IDs.
+- **Choosing** is holding the hand still: 1.5 seconds after the hand first shows, then 0.3 seconds on one item, then its ring fills (0x9E78BDC0). **Turning a page** is a swipe (0x927A4B58).
+- **What ends it:** any button on a controller, and that press does nothing else (0x92183F48), another player's wave, or the player leaving the picture. A lowered hand only hides the cursor.
+- **Speech** starts when `dashnui.xex` is loaded, the Kinect is ready, the language and country are one of 17 pairs (0x92100E80) and flag 0x4 in console setting 7/9 is clear. That flag is the dashboard's own "Speech Recognition" switch (0x9228A498). Nobody has to be signed in or in view.
+- **What can be said:** "Xbox" wakes it for 12 seconds, and then the words on the screen work by themselves. "Xbox" and a word in one breath works at any time. The words come from the tiles shown, and "go home", "go back", "next", "previous" and "cancel" are always known where they make sense (0x927B0D58, 0x92100798).
+- **How sure it has to be:** with "Xbox", 0.25 for the whole phrase and 0.10 for the word "Xbox"; a word by itself, 0.10 (0x92100F08, 0x927B1988).
+- While a system box is open, the dashboard ignores what it hears (0x927B5188).
+
 ### The Guide gesture
 
 A game hands xam every tracked frame (message 0x2B002, 0x816ACC68). xam looks in it for the gesture (0x816AC688, 0x8180A0B0). Its limits are set at 0x81809558.
