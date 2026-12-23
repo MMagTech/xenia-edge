@@ -61,6 +61,11 @@ DEFINE_bool(kinect_sensor_echo_cancellation, false,
             "loses power. A sensor already awake has to lose power first. "
             "Linux only, audio firmware 2.1.810 only.",
             "Kernel");
+DEFINE_path(kinect_microphone_playback_path, "",
+            "Play a recording of a Kinect's four microphones to titles, over "
+            "and over, instead of opening the Kinect's: a WAV file of 4 "
+            "channels, 32-bit, 16 kHz, as the sensor sends them.",
+            "Kernel");
 
 namespace xe {
 namespace kernel {
@@ -836,12 +841,84 @@ std::unique_ptr<KinectMicrophones> OpenKinectMicrophones(
 
 }  // namespace
 
+namespace {
+
+// kinect_microphone_playback_path. A window is read every 16 ms on the
+// title's clock, so the recording runs at its own speed.
+class KinectMicrophonesPlayback : public KinectMicrophones {
+ public:
+  bool Initialize(const std::filesystem::path& path) {
+    std::vector<uint8_t> file;
+    if (!ReadHostFile(path, file) || file.size() < 12 ||
+        std::memcmp(file.data(), "RIFF", 4) ||
+        std::memcmp(file.data() + 8, "WAVE", 4)) {
+      return false;
+    }
+    bool format_fits = false;
+    size_t offset = 12;
+    while (offset + 8 <= file.size()) {
+      const uint8_t* chunk = file.data() + offset;
+      const size_t left = file.size() - offset - 8;
+      const size_t size = std::min<size_t>(LoadLe32(chunk + 4), left);
+      if (!std::memcmp(chunk, "fmt ", 4) && size >= 16) {
+        const uint32_t channels = LoadLe32(chunk + 8) >> 16;
+        const uint32_t bits = LoadLe32(chunk + 20) >> 16;
+        format_fits = channels == MicrophoneWindow::kMicrophones &&
+                      bits == 32 && LoadLe32(chunk + 12) == kSampleRate;
+      } else if (!std::memcmp(chunk, "data", 4)) {
+        samples_.resize(size / 4);
+        for (size_t i = 0; i < samples_.size(); ++i) {
+          samples_[i] = int32_t(LoadLe32(chunk + 8 + i * 4));
+        }
+      }
+      offset += 8 + size + (size & 1);
+    }
+    windows_ = samples_.size() /
+               (MicrophoneWindow::kMicrophones * MicrophoneWindow::kSamples);
+    return format_fits && windows_;
+  }
+
+  std::string name() const override { return "microphone recording"; }
+
+  bool ReadWindow(MicrophoneWindow& window) override {
+    const int32_t* in = samples_.data() + next_window_ *
+                                              MicrophoneWindow::kMicrophones *
+                                              MicrophoneWindow::kSamples;
+    next_window_ = (next_window_ + 1) % windows_;
+    const int64_t gain = cvars::kinect_microphone_gain;
+    for (uint32_t i = 0; i < MicrophoneWindow::kSamples; ++i) {
+      int64_t sum = 0;
+      for (uint32_t m = 0; m < MicrophoneWindow::kMicrophones; ++m) {
+        const int32_t sample = int32_t(
+            std::clamp<int64_t>(*in++ * gain, INT32_MIN, INT32_MAX));
+        window.microphones[m][i] = sample;
+        sum += sample;
+      }
+      window.processed[i] =
+          int16_t((sum / MicrophoneWindow::kMicrophones) >> 16);
+    }
+    return true;
+  }
+
+ private:
+  std::vector<int32_t> samples_;
+  size_t windows_ = 0;
+  size_t next_window_ = 0;
+};
+
+}  // namespace
+
 std::unique_ptr<KinectMicrophones> KinectMicrophones::Open(
     apu::AudioSystem* audio_system, const std::filesystem::path& content_root,
     const std::vector<uint8_t>& calibration) {
   const std::string& mode = cvars::kinect_microphone;
   std::unique_ptr<KinectMicrophones> microphones;
-  if (mode == "auto" || mode == "kinect") {
+  if (mode != "off" && !cvars::kinect_microphone_playback_path.empty()) {
+    auto playback = std::make_unique<KinectMicrophonesPlayback>();
+    if (playback->Initialize(cvars::kinect_microphone_playback_path)) {
+      microphones = std::move(playback);
+    }
+  } else if (mode == "auto" || mode == "kinect") {
     microphones = OpenKinectMicrophones(content_root, calibration);
   }
   if (microphones) {
