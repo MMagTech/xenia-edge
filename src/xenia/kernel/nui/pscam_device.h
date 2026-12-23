@@ -65,6 +65,10 @@ class PsCamDevice {
   // simulated one. Without the lock: KernelState asks under its own.
   bool NeedsSimulatedMotor() const { return needs_simulated_motor_; }
 
+  // What the sensor knows of itself (0x0D, 0x0E), if titles get its color as
+  // it comes and match it to depth themselves (kinect_color_matching). False
+  // if color is handed over registered to depth.
+  bool GetColorMatching(KinectCalibration& calibration);
   // The millimeters each raw depth value stands for (0x18), and whether they
   // come from the sensor's calibration.
   bool GetDepthTable(uint16_t* table);
@@ -186,6 +190,8 @@ class PsCamDevice {
   KinectCamera::ColorView color_view_;
   KinectCamera::ColorView color_frame_view_;
   void UpdateColorView();
+  // Whether titles match color to depth, with the lock held.
+  bool IsColorUntouched() const;
   // Whether the color frame waiting can be handed over with color_settings_.
   bool ColorFrameHasSettings() const;
   // The generation of the color settings, which completing a 0x23 request

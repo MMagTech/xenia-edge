@@ -177,15 +177,20 @@ class KinectCameraPlayback : public KinectCamera {
     has_calibration_ =
         fread(&header, sizeof(header), 1, file_) == 1 &&
         header.stream == uint32_t(KinectRecorder::Stream::kCalibration) &&
-        header.size >= sizeof(calibration_) &&
-        fread(&calibration_, sizeof(calibration_), 1, file_) == 1;
+        header.size >= kKinectCalibrationOldSize &&
+        fread(&calibration_,
+              header.size >= sizeof(calibration_) ? sizeof(calibration_)
+                                                  : kKinectCalibrationOldSize,
+              1, file_) == 1;
     std::fseek(file_, 0, SEEK_SET);
     if (has_calibration_) {
       XELOGI(
           "Kinect: the recording's calibration: correction {:.4f} and {:.1f} "
-          "mm, calibration card {:.4f} and {:.1f} mm",
+          "mm, calibration card {:.4f} and {:.1f} mm{}",
           calibration_.depth_scale, calibration_.depth_offset,
-          calibration_.field_scale, calibration_.field_offset);
+          calibration_.field_scale, calibration_.field_offset,
+          calibration_.HasColorMatching() ? ""
+                                          : ", no matching of color to depth");
     } else {
       XELOGI(
           "Kinect: the recording holds no calibration, so depth goes by the "
@@ -631,10 +636,13 @@ void StoreLe16(uint8_t* p, uint16_t v) {
 // src/xenia/hid/kinect/usb_camera_libusb.cc), the first two being known from
 // libfreenect (src/cameras.c). The last is a file in its flash, with the
 // depth correction from the console's calibration card.
+constexpr uint16_t kCommandGetVersion = 0x00;
+constexpr int kVersionBytes = 18;
 constexpr uint16_t kCommandGetFixedParameters = 0x04;
 constexpr size_t kFixedParametersDistances = 94;
 constexpr uint16_t kCommandGetParameter = 0x16;
 constexpr uint16_t kParameterConstShift = 0x00;
+constexpr uint16_t kParameterColorMatching = 0x40;
 constexpr uint16_t kParameterDepthCorrection = 0xC0;
 constexpr uint16_t kCommandListFiles = 0x13;
 constexpr uint16_t kCommandReadFile = 0x10;
@@ -1258,6 +1266,22 @@ class KinectCameraLinux : public KinectCamera {
       c.depth_offset = LoadLeFloat(reply + 10);
     }
     ReadFieldCalibration(c);
+    uint8_t version[2 + kVersionBytes];
+    if (ReadReply(kCommandGetVersion, none, 0, version, sizeof(version))) {
+      const uint8_t* v = version + 2;
+      c.version_major = v[1];
+      c.version_minor = v[0];
+      c.version_build = LoadLe16(v + 2);
+      c.chip = LoadLe32(v + 4);
+      c.fpga = LoadLe16(v + 8);
+      std::memcpy(c.dates, v + 12, sizeof(c.dates));
+    }
+    uint8_t matching[2 + sizeof(c.color_matching)];
+    if (ReadParameter(kParameterColorMatching, matching, sizeof(matching))) {
+      for (uint32_t i = 0; i < KinectCalibration::kColorMatchingWords; ++i) {
+        c.color_matching[i] = LoadLe32(matching + 2 + i * 4);
+      }
+    }
     // A scale the console takes for a correction that isn't there.
     auto check = [](float& scale, float& offset) {
       if (!(scale >= 0.5f && scale <= 1.5f) || !std::isfinite(offset)) {
@@ -1278,10 +1302,12 @@ class KinectCameraLinux : public KinectCamera {
     XELOGI(
         "Kinect: calibration: projector {:.2f} cm, color {:.2f} cm, {:.4f} cm "
         "a pixel at {:.1f} cm, shift {}, correction {:.4f} and {:.1f} mm, "
-        "calibration card {:.4f} and {:.1f} mm",
+        "calibration card {:.4f} and {:.1f} mm; firmware {}.{}.{}{}",
         c.emitter_distance, c.color_distance, c.reference_pixel_size,
         c.reference_distance, c.const_shift, c.depth_scale, c.depth_offset,
-        c.field_scale, c.field_offset);
+        c.field_scale, c.field_offset, c.version_major, c.version_minor,
+        c.version_build,
+        c.HasColorMatching() ? "" : ", no matching of color to depth");
   }
 
   void ReadFieldCalibration(KinectCalibration& c) {

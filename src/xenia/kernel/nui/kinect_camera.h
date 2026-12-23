@@ -50,7 +50,26 @@ struct KinectCalibration {
   // with the sensor, which keeps it.
   float field_scale = 1.0f;
   float field_offset = 0.0f;
+  // The sensor's firmware, of which a title asks, and what else it says with
+  // it.
+  uint8_t version_major = 0;
+  uint8_t version_minor = 0;
+  uint16_t version_build = 0;
+  uint32_t chip = 0;
+  uint16_t fpga = 0;
+  uint8_t dates[6] = {};
+  // Where the color camera sees what each depth pixel does, less what depends
+  // on its distance: the factors of two curves. Without them
+  // (HasColorMatching), all 0.
+  static constexpr uint32_t kColorMatchingWords = 29;
+  uint32_t color_matching[kColorMatchingWords] = {};
+  bool HasColorMatching() const { return color_matching[0] != 0; }
 };
+// Recordings hold it as it is, those of older builds only up to the version.
+constexpr size_t kKinectCalibrationOldSize = 36;
+static_assert(offsetof(KinectCalibration, version_major) ==
+              kKinectCalibrationOldSize);
+static_assert(sizeof(KinectCalibration) == 168);
 
 // The millimeters each raw depth value stands for, as the console's camera
 // driver works them out from the sensor's calibration, or, without one, as

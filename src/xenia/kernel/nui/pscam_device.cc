@@ -34,6 +34,15 @@
 
 DECLARE_bool(log_kinect);
 DECLARE_bool(kinect_color_exposure);
+DECLARE_bool(kinect_mirror);
+
+DEFINE_bool(kinect_color_matching, true,
+            "Hand Kinect titles the color picture as the sensor sends it, with "
+            "the sensor's own numbers for matching it to depth, as on the "
+            "console. Off, or if the sensor doesn't give them, or with "
+            "kinect_mirror, the picture is moved and enlarged by a fixed "
+            "amount that fits people about 2 m away.",
+            "Kernel");
 
 DEFINE_bool(kinect_packed_depth, false,
             "Hand Kinect titles depth as the sensor sends it, 11 bits a pixel "
@@ -114,8 +123,9 @@ constexpr X_STATUS kStatusDeviceNotConnected = X_STATUS(0xC000009D);
 
 // The Kinect's color camera sits beside its depth camera and sees a wider
 // field. A title finds the color pixel showing what a depth pixel does with
-// the depth-to-color registration in its sensor's calibration, which the
-// calibration answered here (see xboxkrnl_usbcam.cc) makes the identity. So
+// what the sensor's calibration says of it, and gets color as the sensor sees
+// it, as on the console (see xboxkrnl_usbcam.cc). Where that isn't known, such
+// as with older recordings, a title takes the two to match pixel for pixel. So
 // color is handed over registered to depth, each pixel what the color camera
 // saw at the depth pixel in its place: color = kColorScale * (depth - center)
 // + center + kColorOffset, as measured on a Kinect for Xbox 360 by matching
@@ -159,18 +169,32 @@ float ColorFrameSource(const PsCamDevice::ColorSettings& settings,
              : color;
 }
 
+// Where the settings' window starts in the camera's picture at full detail, of
+// color handed over as the sensor sees it.
+int32_t UntouchedWindowStart(const PsCamDevice::ColorSettings& settings,
+                             bool row) {
+  return int32_t(
+      std::lround(ColorFrameSource(settings, true, true, row, 0.0f)));
+}
+
 // The part of the camera's picture at full detail with the settings' window
-// in its middle.
+// in its middle, or, untouched, that is the window.
 KinectCamera::ColorView FullDetailView(
-    const PsCamDevice::ColorSettings& settings, bool registered) {
+    const PsCamDevice::ColorSettings& settings, bool registered,
+    bool untouched) {
   KinectCamera::ColorView view;
   view.full_detail = true;
-  view.x = int32_t(ColorFrameSource(settings, registered, true, false,
-                                    (kColorWidth - 1) * 0.5f)) -
-           kColorWidth / 2;
-  view.y = int32_t(ColorFrameSource(settings, registered, true, true,
-                                    (kColorHeight - 1) * 0.5f)) -
-           kColorHeight / 2;
+  if (untouched) {
+    view.x = UntouchedWindowStart(settings, false);
+    view.y = UntouchedWindowStart(settings, true);
+  } else {
+    view.x = int32_t(ColorFrameSource(settings, registered, true, false,
+                                      (kColorWidth - 1) * 0.5f)) -
+             kColorWidth / 2;
+    view.y = int32_t(ColorFrameSource(settings, registered, true, true,
+                                      (kColorHeight - 1) * 0.5f)) -
+             kColorHeight / 2;
+  }
   view.x = std::clamp(view.x, 0, KinectCamera::kMaxColorViewX) & ~1;
   view.y = std::clamp(view.y, 0, KinectCamera::kMaxColorViewY) & ~1;
   return view;
@@ -178,9 +202,18 @@ KinectCamera::ColorView FullDetailView(
 
 // Whether a full detail view has all of the settings' window. Unregistered,
 // it's a little larger than the window, so the window can move some with the
-// view staying where it is.
+// view staying where it is. Untouched, the view is the window, to within the
+// two pixels the mosaic lets it move by.
 bool HasWindow(const KinectCamera::ColorView& view,
-               const PsCamDevice::ColorSettings& settings, bool registered) {
+               const PsCamDevice::ColorSettings& settings, bool registered,
+               bool untouched) {
+  if (untouched) {
+    constexpr int32_t kNearest = 2;
+    return view.full_detail && settings.window &&
+           std::abs(view.x - UntouchedWindowStart(settings, false)) <=
+               kNearest &&
+           std::abs(view.y - UntouchedWindowStart(settings, true)) <= kNearest;
+  }
   // The pixels of the same color either side are needed too.
   constexpr float kMargin = 2.0f;
   auto has = [&](bool row, int size, int32_t start) {
@@ -203,12 +236,33 @@ constexpr float kNominalGain = 8.0f;
 // Makes the sensor's 8-bit Bayer (GRBG) color frame, showing view, the one a
 // title is handed, the same format: registered to depth (unless it is
 // already), with the window on the part of it around the window's center,
-// and multiplied by the gains.
+// and multiplied by the gains. Untouched, only the gains, unless the window is
+// to be made from the whole picture.
 void ViewColorFrame(const uint8_t* in, const KinectCamera::ColorView& view,
                     const PsCamDevice::ColorSettings& settings,
-                    const float gains[3], bool registered, uint8_t* out) {
+                    const float gains[3], bool registered, bool untouched,
+                    uint8_t* out) {
   constexpr int kWidth = int(KinectCamera::kColorWidth);
   constexpr int kHeight = int(KinectCamera::kColorHeight);
+  if (untouched && (view.full_detail || !settings.window)) {
+    uint8_t levels[3][256];
+    for (int color = 0; color < 3; ++color) {
+      for (int i = 0; i < 256; ++i) {
+        levels[color][i] =
+            uint8_t(std::min(float(i) * gains[color] + 0.5f, 255.0f));
+      }
+    }
+    for (int y = 0; y < kHeight; ++y) {
+      // Red on even rows, blue on odd ones, and green.
+      const uint8_t* even = levels[y & 1 ? 2 : 1];
+      const uint8_t* odd = levels[y & 1 ? 1 : 0];
+      for (int x = 0; x < kWidth; x += 2, in += 2, out += 2) {
+        out[0] = even[in[0]];
+        out[1] = odd[in[1]];
+      }
+    }
+    return;
+  }
   // The two pixels either side of where an output column or row comes from,
   // in one of the mosaic's two phases (a color's pixels are every other
   // one), and how far it is between them.
@@ -348,6 +402,24 @@ bool PsCamDevice::StoreCardCalibration(float scale, float offset) {
   return true;
 }
 
+bool PsCamDevice::IsColorUntouched() const {
+  const KinectCalibration* calibration =
+      camera_ ? camera_->GetCalibration() : nullptr;
+  return cvars::kinect_color_matching && !cvars::kinect_mirror &&
+         calibration && calibration->HasColorMatching() &&
+         !camera_->IsColorRegistered();
+}
+
+bool PsCamDevice::GetColorMatching(KinectCalibration& calibration) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  OpenCamera();
+  if (!IsColorUntouched()) {
+    return false;
+  }
+  calibration = *camera_->GetCalibration();
+  return true;
+}
+
 bool PsCamDevice::GetDepthTable(uint16_t* table) {
   std::lock_guard<std::mutex> lock(mutex_);
   OpenCamera();
@@ -418,13 +490,13 @@ bool PsCamDevice::GetLensNumbers(float numbers[4]) {
   // with them, and it measures with the color window on (0x23): the middle
   // 640x480 of the sensor's full 1280x960 picture, not all of it at half the
   // resolution. So the color camera's own would be its published nominal focal
-  // length, 531.15 pixels at 640x480, doubled. But titles aren't handed the
-  // color camera's picture: it's enlarged to lie on depth's (kColorScale), and
+  // length, 531.15 pixels at 640x480, doubled. Where titles aren't handed the
+  // color camera's picture, it's enlarged to lie on depth's (kColorScale), and
   // the focal length grows with it. Without that the card seems 9% nearer than
   // it is, and the program saves a correction that pulls all of depth nearer.
-  constexpr float kFocalLength = 531.15f * 2.0f / kColorScale;
-  numbers[0] = kFocalLength;
-  numbers[1] = kFocalLength;
+  constexpr float kFocalLength = 531.15f * 2.0f;
+  numbers[0] = numbers[1] =
+      IsColorUntouched() ? kFocalLength : kFocalLength / kColorScale;
   numbers[2] = 320.0f;
   numbers[3] = 240.0f;
   return true;
@@ -505,14 +577,15 @@ void PsCamDevice::UpdateColorView() {
   }
   const ColorSettings& settings = next_color_settings_;
   const bool registered = camera_->IsColorRegistered();
+  const bool untouched = IsColorUntouched();
   KinectCamera::ColorView view;
   // A recording is of the whole picture.
   if (settings.window && cvars::kinect_full_detail_window && !recorder_) {
     // Each move costs a frame, so only when the window leaves the view.
-    view = HasWindow(color_view_, settings, registered)
+    view = HasWindow(color_view_, settings, registered, untouched)
                ? color_view_
-               : FullDetailView(settings, registered);
-    if (!HasWindow(view, settings, registered)) {
+               : FullDetailView(settings, registered, untouched);
+    if (!HasWindow(view, settings, registered, untouched)) {
       // Further out than the camera sees at full detail.
       view = {};
     }
@@ -526,7 +599,7 @@ void PsCamDevice::UpdateColorView() {
 bool PsCamDevice::ColorFrameHasSettings() const {
   if (color_frame_view_.full_detail) {
     return HasWindow(color_frame_view_, color_settings_,
-                     camera_->IsColorRegistered());
+                     camera_->IsColorRegistered(), IsColorUntouched());
   }
   // The window can be made from the whole picture, but not while the sharper
   // one is on its way.
@@ -743,6 +816,7 @@ void PsCamDevice::WorkerMain() {
     uint64_t color_time_ms = 0;
     bool view_color = false;
     bool color_registered = false;
+    bool color_untouched = false;
     KinectCamera::ColorView color_view;
     ColorSettings color_settings;
     float color_gains[3] = {1.0f, 1.0f, 1.0f};
@@ -828,7 +902,9 @@ void PsCamDevice::WorkerMain() {
           if (!view_color) {
             color = sensor_color;
           }
-          color_registered = camera_ && camera_->IsColorRegistered();
+          color_untouched = IsColorUntouched();
+          color_registered =
+              color_untouched || (camera_ && camera_->IsColorRegistered());
           color_view = color_frame_view_;
           color_settings = color_settings_;
           KinectCamera::ColorExposure exposure;
@@ -943,7 +1019,8 @@ void PsCamDevice::WorkerMain() {
       if (view_color) {
         color.resize(sensor_color.size());
         ViewColorFrame(sensor_color.data(), color_view, color_settings,
-                       color_gains, color_registered, color.data());
+                       color_gains, color_registered, color_untouched,
+                       color.data());
         // A frame as handed over every 10 seconds, beside the sensor's.
         if (cvars::log_kinect && !(color_number % 300)) {
           const std::filesystem::path path =

@@ -13,6 +13,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -133,6 +134,43 @@ enum class PsCamRequest : uint32_t {
   // tables, XamNuiGetTrueColorInfo) isn't answered here.
   kGetCameraInfo = 0x2E,
 };
+// What these hold was found by davicarlos for Kixenia (https://github.com/
+// davicarlos/kixenia, src/xenia/kernel/xboxkrnl/xboxkrnl_pscam.cc).
+struct X_PSCAM_VERSION_REQUEST {
+  xe::be<uint32_t> code;
+  uint8_t major;                // 0x04
+  uint8_t minor;                // 0x05
+  xe::be<uint16_t> build;       // 0x06
+  xe::be<uint32_t> chip;        // 0x08
+  xe::be<uint16_t> fpga;        // 0x0C
+  xe::be<uint16_t> unknown_0e;  // 0
+  uint8_t unknown_10[2];
+  xe::be<uint16_t> unknown_12[2];
+};
+static_assert_size(X_PSCAM_VERSION_REQUEST, 0x18);
+struct X_PSCAM_MATCHING_REQUEST {
+  xe::be<uint32_t> code;
+  xe::be<uint32_t> unknown_04;
+  // Two curves' factors, as the sensor has them.
+  xe::be<uint32_t> curves[nui::KinectCalibration::kColorMatchingWords];  // 0x08
+  uint8_t unknown_7c[0x100C];
+  // With these, a title works out how much further over nearer things are: the
+  // cameras' distance over the size of a pixel, taking the width of the frame
+  // that size is of over 640 as how many of them a pixel of its own is. 1280,
+  // by what is seen on a Kinect for Xbox 360 (model 1414): half as far over as
+  // with 640.
+  xe::be<double> reference_distance;    // 0x1088
+  xe::be<double> reference_pixel_size;  // 0x1090
+  xe::be<uint16_t> frame_width;         // 0x1098
+  xe::be<uint16_t> unknown_109a;        // 10
+  xe::be<uint32_t> unknown_109c;
+  xe::be<double> offset;          // 0x10A0, pixels, as libfreenect has it
+  xe::be<double> color_distance;  // 0x10A8
+};
+static_assert_size(X_PSCAM_MATCHING_REQUEST, 0x10B0);
+// From this version on a title asks kGetColorMatching.
+constexpr uint8_t kPsCamMatchingMajor = 5;
+constexpr uint8_t kPsCamMatchingMinor = 1;
 constexpr uint32_t kPsCamStateStreaming = 2;
 constexpr uint32_t kPsCamStateReady = 4;
 // Of the timing values, only the frame period (+36) is ever tested: zero
@@ -437,19 +475,30 @@ void LogPsCamRequest(const AskedWords& asked, const xe::be<uint32_t>* request,
           });
       return;
     case PsCamRequest::kGetVersion:
+    case PsCamRequest::kGetColorMatching: {
+      nui::KinectCalibration calibration;
+      const bool known = device->GetColorMatching(calibration);
+      const bool version = PsCamRequest(code) == PsCamRequest::kGetVersion;
       LogRequest(
-          code, Answer::kDropped, 0, [&] { return "the sensor's version"; },
+          code, known ? Answer::kHonoured : Answer::kDropped, known,
           [&] {
-            return "success, nothing written (reads as 0.0, so titles take the "
-                   "older matching)";
+            return version ? "the sensor's version"
+                           : "the depth to color matching (newer form)";
+          },
+          [&] {
+            return !known    ? std::string(
+                                "success, nothing written; color is shifted by "
+                                "a fixed amount instead")
+                   : version ? fmt::format("{}.{}.{}, the sensor's own",
+                                           calibration.version_major,
+                                           calibration.version_minor,
+                                           calibration.version_build)
+                             : std::string(
+                                   "the sensor's own; color is handed over as "
+                                   "the sensor sends it");
           });
       return;
-    case PsCamRequest::kGetColorMatching:
-      LogRequest(
-          code, Answer::kDropped, 0,
-          [&] { return "the depth to color matching (newer form)"; },
-          [&] { return "success, nothing written"; });
-      return;
+    }
     case PsCamRequest::kSetTiming: {
       const bool zero = !(asked[7] | asked[8] | asked[9] | asked[10]);
       LogRequest(
@@ -892,6 +941,43 @@ X_STATUS AnswerPsCamRequest(lpvoid_t request_ptr, nui::PsCamDevice* device) {
       return X_STATUS_SUCCESS;
     case PsCamRequest::kQueueFrameBuffer:
       return device->QueueFrameBuffer(request_ptr.guest_address());
+    case PsCamRequest::kGetVersion: {
+      nui::KinectCalibration calibration;
+      if (!device->GetColorMatching(calibration)) {
+        // Reads as 0.0, for which a title asks the older matching.
+        return X_STATUS_SUCCESS;
+      }
+      auto* version = request_ptr.as<X_PSCAM_VERSION_REQUEST*>();
+      std::memset(&version->major, 0,
+                  sizeof(*version) - offsetof(X_PSCAM_VERSION_REQUEST, major));
+      version->major = std::max(calibration.version_major, kPsCamMatchingMajor);
+      version->minor = std::max(calibration.version_minor, kPsCamMatchingMinor);
+      version->build = calibration.version_build;
+      version->chip = calibration.chip;
+      version->fpga = calibration.fpga;
+      return X_STATUS_SUCCESS;
+    }
+    case PsCamRequest::kGetColorMatching: {
+      nui::KinectCalibration calibration;
+      if (!device->GetColorMatching(calibration)) {
+        return X_STATUS_SUCCESS;
+      }
+      auto matching = request_ptr.as<X_PSCAM_MATCHING_REQUEST*>();
+      std::memset(
+          matching->curves, 0,
+          sizeof(*matching) - offsetof(X_PSCAM_MATCHING_REQUEST, curves));
+      for (uint32_t i = 0; i < xe::countof(matching->curves); ++i) {
+        matching->curves[i] = calibration.color_matching[i];
+      }
+      matching->reference_distance = double(calibration.reference_distance);
+      matching->reference_pixel_size =
+          double(calibration.reference_pixel_size);
+      matching->frame_width = 1280;
+      matching->unknown_109a = 10;
+      matching->offset = 0.375;
+      matching->color_distance = double(calibration.color_distance);
+      return X_STATUS_SUCCESS;
+    }
     case PsCamRequest::kGetDepthTable: {
       // +8 the table, +0xC its entry count, of which those past the raw values
       // there are stay 0.
