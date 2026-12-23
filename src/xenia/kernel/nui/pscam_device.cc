@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <string>
 #include <thread>
 
 #include "xenia/base/clock.h"
@@ -711,6 +712,27 @@ void PsCamDevice::WorkerMain() {
   std::deque<uint32_t> settings_requests;
   auto settings_since = clock::now();
   constexpr auto kLongestSettingsWait = std::chrono::milliseconds(200);
+  // For the log, with the sensor's color: when color was last handed over,
+  // since when a buffer has waited for the next frame, how many frames from
+  // the sensor were left out meanwhile for not fitting the settings, and how
+  // many waits were long. A title's identity runtime gives a player up when
+  // the color frames of a face picture take it more than a second
+  // (docs/kinect-console.md), and says nothing. So a wait that has lasted
+  // this long gets a line, with what tells a camera that sends nothing from
+  // frames left out here, and another when it ends: the first twenty waits,
+  // then every hundredth. Numbers only, nothing of the picture.
+  constexpr auto kLongColorWait = std::chrono::milliseconds(500);
+  auto color_handed_time = clock::now();
+  auto color_waiting_since = color_handed_time;
+  bool color_waiting = false;
+  bool color_wait_long = false;
+  uint32_t color_long_waits = 0;
+  uint32_t color_frames_unfit = 0;
+  auto view_text = [](const KinectCamera::ColorView& view) {
+    return view.full_detail
+               ? fmt::format("{}, {} at full detail", view.x, view.y)
+               : std::string("whole");
+  };
   while (true) {
     uint32_t depth_request = 0;
     uint32_t depth_number = 0;
@@ -787,6 +809,7 @@ void PsCamDevice::WorkerMain() {
       }
       if (real_color_ && color_frame_ready_ && !ColorFrameHasSettings()) {
         color_frame_ready_ = false;
+        ++color_frames_unfit;
       }
       if (!color_buffers_.empty() &&
           (real_color_ ? color_frame_ready_ : now >= next_color)) {
@@ -832,6 +855,66 @@ void PsCamDevice::WorkerMain() {
               std::max(next_color + kFrameInterval, now - kFrameInterval);
           color.assign(request->buffer_size, 0x80);
           color_time_ms = FrameTimeMs();
+        }
+      }
+      if (real_color_) {
+        const auto ms = [](clock::duration time) {
+          return std::chrono::duration_cast<std::chrono::milliseconds>(time)
+              .count();
+        };
+        // Whether the long wait under way gets its lines.
+        const auto logged = [&]() {
+          return color_long_waits <= 20 || !(color_long_waits % 100);
+        };
+        if (color_request) {
+          if (color_wait_long && logged()) {
+            XELOGI(
+                "Kinect: color handed to the title after a wait of {} ms (long "
+                "wait {} this session, {} ms since the frame before). Color "
+                "window {}, view {}; {} sensor frames left out meanwhile",
+                ms(now - color_waiting_since), color_long_waits,
+                ms(now - color_handed_time),
+                color_settings_.window ? "on" : "off",
+                view_text(color_frame_view_), color_frames_unfit);
+          }
+          color_handed_time = now;
+          color_waiting = color_wait_long = false;
+          color_frames_unfit = 0;
+        }
+        if (color_buffers_.empty()) {
+          color_waiting = color_wait_long = false;
+        } else if (!color_waiting) {
+          color_waiting = true;
+          color_waiting_since = now;
+        } else if (!color_wait_long &&
+                   now - color_waiting_since > kLongColorWait) {
+          color_wait_long = true;
+          ++color_long_waits;
+          // With the window on or asked for, where frames can be left out.
+          if (logged() &&
+              (color_settings_.window || next_color_settings_.window)) {
+            KinectCamera::ColorExposure exposure;
+            const bool has_exposure =
+                camera_ && camera_->GetColorExposure(exposure);
+            XELOGI(
+                "Kinect: a color buffer has waited {} ms for a frame (long "
+                "wait {} this session; {} waiting, {} ms since the last frame "
+                "handed over, {} sensor frames left out since). Color window "
+                "{} in force and {} asked; view asked {}, the last frame's {}; "
+                "the camera's view {} and exposure {}, {:.1f} ms; {} settings "
+                "requests held",
+                ms(now - color_waiting_since), color_long_waits,
+                color_buffers_.size(), ms(now - color_handed_time),
+                color_frames_unfit, color_settings_.window ? "on" : "off",
+                next_color_settings_.window ? "on" : "off",
+                view_text(color_view_), view_text(color_frame_view_),
+                camera_ && camera_->IsColorViewPending() ? "on its way"
+                                                         : "shown",
+                camera_ && camera_->IsColorExposurePending() ? "on its way"
+                                                             : "in",
+                has_exposure ? exposure.time_ms : 0.0f,
+                settings_requests.size());
+          }
         }
       }
     }

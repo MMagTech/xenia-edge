@@ -270,6 +270,18 @@ class PsCamRequestLog {
     ++run_[code][size_t(answer)];
   }
 
+  // For a 0x23 from another block of the title's color settings (the top two
+  // bits of its flags) than the one before: the number of that change, from
+  // 1. Else 0.
+  uint32_t ColorBlockChange(uint32_t block) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (block == color_block_) {
+      return 0;
+    }
+    color_block_ = block;
+    return ++color_block_changes_;
+  }
+
   void Summary() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!run_.empty()) {
@@ -316,6 +328,9 @@ class PsCamRequestLog {
   Counts minute_;
   Counts run_;
   std::chrono::steady_clock::time_point minute_start_;
+  // No block is all ones.
+  uint32_t color_block_ = 0xFFFFFFFF;
+  uint32_t color_block_changes_ = 0;
 };
 
 // FNV-1a, over the words that make a request or its answer what it is.
@@ -558,6 +573,27 @@ void LogPsCamRequest(const AskedWords& asked, const xe::be<uint32_t>* request,
       // mode, +56 the auto exposure's frames, +60 to +72 the metering window,
       // +76 to +84 the gains, +88 the time, +92 to +100 three more.
       const uint32_t flags = asked[7];
+      // A title's Kinect runtime keeps two blocks of color settings, and the
+      // flags' top two bits say which one a request sends: 0x80000000 the one
+      // its identity runtime takes pictures of a face with, the window on the
+      // head, and 0x40000000 the one for all other times (read in the
+      // console's Kinect ID setup, 17559). It sends the first from the start
+      // of such a job and the second once none is left, so a line each time
+      // the bits change shows when a job began and ended: the first two
+      // hundred changes, then every fiftieth. With the window's words, +36 to
+      // +44, as the request has them.
+      const uint32_t block = flags & 0xC0000000;
+      if (const uint32_t change =
+              PsCamRequestLog::Get().ColorBlockChange(block);
+          change && (change <= 200 || !(change % 50))) {
+        XELOGI(
+            "Kinect: title sends its {} color settings now (change {}): flags "
+            "{:08X}, window {} at {}, {}",
+            block == 0x80000000   ? "face"
+            : block == 0x40000000 ? "normal"
+                                  : "other",
+            change, flags, asked[9], int32_t(asked[10]), int32_t(asked[11]));
+      }
       const bool automatic = asked[13] == kColorExposureAutomatic;
       const bool manual = !automatic && (flags & 0xF);
       const float time = Fixed16(asked[22]);
