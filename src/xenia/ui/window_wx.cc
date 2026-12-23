@@ -386,9 +386,18 @@ bool WxWindow::OpenImpl() {
   if (!cvars::disable_ui) {
     RestoreGeometryFromConfig();
 
+#if XE_PLATFORM_LINUX
+    frame_->Show(true);
+    if (IsFullscreen()) {
+      frame_->ShowFullScreen(true,
+                             wxFULLSCREEN_ALL & ~long(wxFULLSCREEN_NOMENUBAR));
+      ApplyMenuBarVisibility();
+    }
+#else
     if (IsFullscreen()) {
       frame_->ShowFullScreen(true);
     }
+#endif
   }
 
 #if XE_PLATFORM_MAC
@@ -398,7 +407,9 @@ bool WxWindow::OpenImpl() {
 #endif
 
   if (!cvars::disable_ui) {
+#if !XE_PLATFORM_LINUX
     frame_->Show(true);
+#endif
     render_target()->SetFocus();
   }
 
@@ -433,11 +444,37 @@ void WxWindow::ApplyNewFullscreen() {
   if (fullscreen && !frame_->IsFullScreen()) {
     SaveGeometryToConfig();
   }
+#if XE_PLATFORM_LINUX
+  frame_->ShowFullScreen(fullscreen,
+                         wxFULLSCREEN_ALL & ~long(wxFULLSCREEN_NOMENUBAR));
+  ApplyMenuBarVisibility();
+#else
   frame_->ShowFullScreen(fullscreen);
+#endif
   if (content_visibility_callback_) {
     content_visibility_callback_();
   }
 }
+
+#if XE_PLATFORM_LINUX
+void WxWindow::ApplyMenuBarVisibility() {
+  wxMenuBar* menu_bar = frame_ ? frame_->GetMenuBar() : nullptr;
+  if (!menu_bar) {
+    return;
+  }
+  // wxGTK's ShowFullScreen hides the menu bar only if wxMenuBar::IsShown,
+  // which is false for one attached before the frame was shown even though GTK
+  // draws it - so it stayed across the top of a title started in fullscreen
+  // until fullscreen was toggled off and on. Showing it first brings that
+  // state in line with GTK's, so hiding it then takes effect.
+  const bool visible = !IsFullscreen();
+  if (!visible) {
+    menu_bar->Show(true);
+  }
+  menu_bar->Show(visible);
+  frame_->SendSizeEvent();
+}
+#endif
 
 void WxWindow::SetContentVisibilityCallback(std::function<void()> cb) {
   content_visibility_callback_ = std::move(cb);

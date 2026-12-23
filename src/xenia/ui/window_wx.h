@@ -13,6 +13,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_set>
 
@@ -69,6 +70,11 @@ class WxWindow : public Window {
   void RequestCloseImpl() override;
   uint32_t GetLatestDpiImpl() const override;
   void ApplyNewFullscreen() override;
+#if XE_PLATFORM_LINUX
+  // Hides the menu bar in fullscreen and shows it otherwise, as wxGTK's own
+  // fullscreen handling can't for a menu bar attached before the frame showed.
+  void ApplyMenuBarVisibility();
+#endif
   void ApplyNewTitle() override;
   void LoadAndApplyIcon(const void* buffer, size_t size,
                         bool can_apply_state_in_current_phase) override;
