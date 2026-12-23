@@ -1204,10 +1204,11 @@ qword_result_t XamNuiIdentityGetSessionId_entry() {
     return made;
   }();
   kernel_state()->nui()->SetSessionId(session_id);
-  // The runtime asks from a few places of its own: as it starts, as it loads
-  // and saves what it knows of the players, and each time a job of enrolling
-  // or identifying a player has ended (read in the console's Kinect ID setup,
-  // 17559). So the caller's return address tells what it has just done.
+  // The runtime asks from a few places of its own, among them as it starts,
+  // as it loads and saves what it knows of the players, and most times a job
+  // of enrolling or identifying a player has ended (read in the console's
+  // Kinect ID setup, 17559). So the caller's return address tells what it has
+  // just done.
   static std::atomic<uint32_t> asked = 0;
   if (LogsIdentityQuestion(asked)) {
     const XThread* thread = XThread::GetCurrentThread();

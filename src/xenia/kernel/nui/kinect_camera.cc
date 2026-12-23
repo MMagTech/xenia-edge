@@ -788,8 +788,11 @@ constexpr auto kChipViewNoFrameLimit = std::chrono::milliseconds(500);
 // While a view is on its way the chip leaves frames out by itself: the first
 // one showing it had arrived up to 3.2 frames after the change was written
 // (73 ms to begin and a frame to arrive, at 30 a second). So then no less
-// than twice that, in frames as long as they are now (FrameStretch): 600 ms
-// at 10 frames a second, 800 ms at 7.5.
+// than six frames, nearly twice that, as long as FrameStretch has them: 600
+// ms at 10 frames a second, 800 ms at 7.5 and at any slower rate, since
+// FrameStretch stops at four. The same while an exposure is on its way, as
+// what the chip leaves out after one at 10 or 7.5 frames a second isn't
+// measured.
 constexpr float kChipViewPendingFrames = 6.0f;
 // After color was started again, how long it has for its first whole frame
 // before it's started once more. The camera takes longer over its first frame
@@ -1626,25 +1629,35 @@ class KinectCameraLinux : public KinectCamera {
            color_streaming_ && color_.frames_delivered;
   }
 
+  // When the last whole color frame came from the sensor (Stream::last_whole).
+  std::chrono::steady_clock::time_point LastWholeColorFrame() const {
+    return std::chrono::steady_clock::time_point(
+        std::chrono::steady_clock::duration(color_.last_whole.load()));
+  }
+
   // With the exposure's lock held: when CheckColorAtView starts color again,
-  // if no whole frame has come by then. Counted from the last whole frame the
-  // sensor sent, handed to the title or left out here for its view: a sensor
-  // whose frames are only being left out is sending.
-  std::chrono::steady_clock::time_point ColorRestartDue() const {
-    auto since = std::max(
-        view_change_time_,
-        std::chrono::steady_clock::time_point(
-            std::chrono::steady_clock::duration(color_.last_whole.load())));
+  // if no whole frame has come by then. Counted from last_frame, the last
+  // whole frame the sensor sent (LastWholeColorFrame), handed to the title or
+  // left out here for its view: a sensor whose frames are only being left out
+  // is sending.
+  std::chrono::steady_clock::time_point ColorRestartDue(
+      std::chrono::steady_clock::time_point last_frame) const {
+    auto since = std::max(view_change_time_, last_frame);
     // A long exposure slows the stream by itself.
     auto limit = std::max(kChipViewNoFrameLimit,
                           std::chrono::milliseconds(std::lround(
                               3.0f * std::max(exposure_now_.time_ms, 0.0f))));
-    if (view_pending_) {
+    // An exposure is on its way from when it's asked for until two frames
+    // after it was sent.
+    if (view_pending_ || exposure_frames_left_ > 0) {
       limit = std::max(limit, std::chrono::milliseconds(std::lround(
                                   kChipViewPendingFrames * FrameStretch() *
                                   float(kChipFrameTicks) / 60000.0f)));
     }
-    if (color_restarted_) {
+    // No whole frame yet since color was started again. Not by
+    // color_restarted_: a frame from before that ends while color is being
+    // started clears it.
+    if (last_frame < color_restart_time_) {
       since = std::max(since, color_restart_time_);
       limit = std::max(limit, kChipRestartNoFrameLimit);
     }
@@ -1660,13 +1673,21 @@ class KinectCameraLinux : public KinectCamera {
   // next full second is found too late.
   std::chrono::steady_clock::duration ExposureWait(
       std::chrono::steady_clock::time_point quiet_end) const {
+    const auto now = std::chrono::steady_clock::now();
     auto end = quiet_end;
     if (IsColorWatched()) {
-      end = std::min(end, ColorRestartDue());
+      // And no longer than the shortest limit. A frame that comes during the
+      // wait doesn't end it, and may put a longer limit back to that one (it
+      // shows the view, brings the exposure in, or is the first since color
+      // was started again): a stop right after it is due sooner than was
+      // reckoned here.
+      const std::chrono::steady_clock::time_point next_look =
+          now + kChipViewNoFrameLimit;
+      end = std::min({end, ColorRestartDue(LastWholeColorFrame()), next_look});
     }
     // No shorter, so that an end a moment too soon can't make a busy loop.
     return std::max<std::chrono::steady_clock::duration>(
-        end - std::chrono::steady_clock::now(), std::chrono::milliseconds(10));
+        end - now, std::chrono::milliseconds(10));
   }
 
   // On the exposure's thread, with its lock held. A sensor that stops sending
@@ -1682,11 +1703,11 @@ class KinectCameraLinux : public KinectCamera {
       return;
     }
     const auto now = std::chrono::steady_clock::now();
-    if (now < ColorRestartDue()) {
+    // Read once, so that the log gives the gap this was decided on.
+    const auto last_frame = LastWholeColorFrame();
+    if (now < ColorRestartDue(last_frame)) {
       return;
     }
-    const auto last_frame = std::chrono::steady_clock::time_point(
-        std::chrono::steady_clock::duration(color_.last_whole.load()));
     const uint32_t count = ++color_restart_count_;
     if (count <= 20 || !(count % 100)) {
       XELOGW(
