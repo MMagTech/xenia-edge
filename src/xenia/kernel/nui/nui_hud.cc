@@ -29,10 +29,7 @@ DEFINE_path(kinect_skeleton_log, "",
             "joints with their tracking states.",
             "Kernel");
 
-// Off by default until it is understood why, with it on, some replays of
-// 4D5309DF drop more skeleton frames from the time a hold first
-// starts: the notices it sends are the console's own (xam 17559 0x816AC688).
-DEFINE_bool(kinect_guide_gesture, false,
+DEFINE_bool(kinect_guide_gesture, true,
             "Look for the Kinect Guide gesture (left arm held straight out "
             "and down at 45 degrees for 3 seconds) in the skeletons a Kinect "
             "title hands the system, and tell the title as a console does: "
