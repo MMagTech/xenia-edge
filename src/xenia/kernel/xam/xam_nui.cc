@@ -1115,6 +1115,9 @@ dword_result_t XamNuiHudSetEngagedTrackingID_entry(dword_t id) {
     if (!nui_->GetNUIDataPtr()) {
       return X_E_FAIL;
     }
+    if (nui_->GetEngagedTrackingId() != id) {
+      XELOGI("Kinect: player {} now has the title's hand cursor", uint32_t(id));
+    }
     nui_->SetEngagedTrackingId(id);
   }
 
