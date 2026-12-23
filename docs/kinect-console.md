@@ -228,6 +228,8 @@ A game hands xam every tracked frame (message 0x2B002, 0x816ACC68). xam looks in
 - **Held**: notice 0x6001A goes to everyone. If a Kinect screen is up, it is asked to close instead. 58410B79 pauses on this notice, and opens the Guide if it was paused already.
 - **While anyone holds it**: notice 0x6001B, on every frame.
 - While one of the console's programs is up, the answer to 0x2B002 is 0x8301000B. A message box is one of them (0x816C5508, 0x816CAC60). The title then gets no new frames, so the dashboard's own hand stands still, and its Kinect library follows the two players whose tracking IDs xam wrote into the frame at 0xACC and 0xAD0 (0x8198B1E8; in `dashnui.xex` 0x9E5F9850).
+- That answer starts once the program is loaded (0x816CD988), a moment after the title was told of the screen (0x816CDD58). 58410B79 asks for the sign-in screen in the same frame in which it starts learning the player's face. Ours loads nothing, so it keeps the frames coming for the whole of the sign-in screen.
+- If 58410B79 is still learning that face when the player has picked a profile, it answers the console's own enrollment with 0x83010008 (0x821BAF18) and asks for the sign-in a second time. Whether that happens on a console too is not known.
 - Message 0x2B001 starts every hold over, and holds the gesture back for the time it names (0x816AC460).
 
 ## Avatars

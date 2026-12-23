@@ -246,6 +246,7 @@ X_RESULT xeXamDispatchDialogAsync(std::function<T*()> create_dialog,
       }
       xe::threading::Sleep(kUIDelayMillis);
       kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
+      kernel_state()->xam_state()->is_kinect_signin_present_.store(false);
       kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
     };
 
@@ -254,6 +255,7 @@ X_RESULT xeXamDispatchDialogAsync(std::function<T*()> create_dialog,
   };
   if (!xeXamShowDialog<T>(create_dialog, on_close)) {
     kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
+    kernel_state()->xam_state()->is_kinect_signin_present_.store(false);
     kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
     return X_ERROR_FUNCTION_FAILED;
   }
@@ -1473,6 +1475,7 @@ X_RESULT xeXamShowSigninUI(uint32_t user_index, uint32_t users_needed,
     return X_ERROR_SUCCESS;
   }
 
+  kernel_state()->xam_state()->is_kinect_signin_present_.store(kinect);
   kernel_state()->xam_state()->is_xam_dialog_present_.store(true);
 
   auto close = [kinect, kinect_tracking_id](ui::SigninUI* dialog) -> void {

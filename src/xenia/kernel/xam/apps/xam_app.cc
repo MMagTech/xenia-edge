@@ -592,7 +592,13 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
           }
         }
       }
-      return guide_open || kernel_state_->xam_state()->IsUIActive()
+      // Not for the sign-in screen: a title can ask for that one while it is
+      // still learning the player's face. On a console it keeps its frames
+      // until the screen's program is loaded (0x816CD988 sets the flag,
+      // 0x816CDD58 only asks for it), a time ours doesn't take.
+      const XamState* xam_state = kernel_state_->xam_state();
+      return guide_open || (xam_state->IsUIActive() &&
+                            !xam_state->is_kinect_signin_present_.load())
                  ? X_HRESULT(0x8301000B)
                  : X_E_SUCCESS;
     }
