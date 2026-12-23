@@ -406,6 +406,31 @@ TEST_CASE("Reset Event", "[event]") {
   REQUIRE(result == WaitResult::kSuccess);
 }
 
+TEST_CASE("Query Event", "[event]") {
+  // NtQueryEvent's type: 0 for a notification (manual-reset) event, 1 for a
+  // synchronization (auto-reset) one.
+  auto manual = Event::CreateManualResetEvent(false);
+  REQUIRE(manual);
+  REQUIRE(manual->Query().type == 0);
+  REQUIRE(manual->Query().state == 0);
+  manual->Set();
+  REQUIRE(manual->Query().state == 1);
+  // A wait doesn't take a manual-reset event's signal.
+  REQUIRE(Wait(manual.get(), 0ms) == WaitResult::kSuccess);
+  REQUIRE(manual->Query().state == 1);
+  manual->Reset();
+  REQUIRE(manual->Query().state == 0);
+
+  auto automatic = Event::CreateAutoResetEvent(true);
+  REQUIRE(automatic);
+  REQUIRE(automatic->Query().type == 1);
+  REQUIRE(automatic->Query().state == 1);
+  // Querying doesn't take the signal either, but a wait does.
+  REQUIRE(automatic->Query().state == 1);
+  REQUIRE(Wait(automatic.get(), 0ms) == WaitResult::kSuccess);
+  REQUIRE(automatic->Query().state == 0);
+}
+
 TEST_CASE("Pulse Event", "[event]") {
   for (bool manual_reset : {false, true}) {
     INFO("manual_reset: " << manual_reset);
