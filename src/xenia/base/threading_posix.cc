@@ -62,6 +62,18 @@ DEFINE_bool(wfe_precise_sleep, false,
             "CPU");
 #endif
 
+#if XE_PLATFORM_LINUX
+#include "xenia/base/cvar.h"
+
+DEFINE_bool(
+    linux_realtime_thread_priority, false,
+    "Map host thread priorities onto SCHED_FIFO real-time scheduling where the "
+    "user is allowed it (RLIMIT_RTPRIO or CAP_SYS_NICE). Off by default: a "
+    "real-time thread that spins can starve the desktop, compositor and audio "
+    "server. Off, priorities map to nice values under normal scheduling.",
+    "CPU");
+#endif
+
 namespace xe {
 namespace threading {
 
@@ -952,7 +964,7 @@ class PosixCondition<Thread> final : public PosixConditionBase {
   void set_priority(int new_priority) const {
     WaitStarted();
 #if XE_PLATFORM_LINUX
-    if (!fifo_failed_) {
+    if (UseFifoPriority()) {
 #endif
       sched_param param{};
 #if XE_PLATFORM_MAC
@@ -1052,6 +1064,10 @@ class PosixCondition<Thread> final : public PosixConditionBase {
 #if XE_PLATFORM_LINUX
   pid_t tid_ = 0;                     // Kernel TID for setpriority() fallback.
   mutable bool fifo_failed_ = false;  // True after SCHED_FIFO was rejected.
+  // SCHED_FIFO only on request, nice values otherwise.
+  bool UseFifoPriority() const {
+    return cvars::linux_realtime_thread_priority && !fifo_failed_;
+  }
 #endif
   bool signaled_;
   int exit_code_;
