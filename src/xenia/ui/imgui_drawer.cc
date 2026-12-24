@@ -783,6 +783,8 @@ void ImGuiDrawer::Draw(UIDrawContext& ui_draw_context) {
     if (presenter_->IsGuestOutputDrivingPaints()) {
       // Ride the guest's paints, but look again in case it stops presenting
       window_->RequestPaintAfter(Presenter::kGuestOutputStallTimeoutMillis);
+    } else if (dialog_paint_delay_ms_) {
+      window_->RequestPaintAfter(dialog_paint_delay_ms_);
     } else {
       presenter_->RequestUIPaintFromUIThread();
     }

@@ -42,6 +42,9 @@ class NuiPanelUI : public XamGamepadDialog {
     kDown,
     kEye,
     kMore,
+    kDownload,
+    kClose,
+    kRetry,
   };
 
   void EnableKinectCursor(

@@ -92,6 +92,12 @@ class ImGuiDrawer : public WindowInputListener, public UIDrawer {
   float GetTitleFontSize() const { return font_size_ + kTitleFontSizeIncrease; }
 
   bool HasOpenDialogs() const { return !dialogs_.empty(); }
+  // Waits this long between two paints for dialogs, 0 for none. For work on the
+  // UI thread that runs events until none are left, which back-to-back paints
+  // would keep going forever.
+  void SetDialogPaintDelay(uint32_t milliseconds) {
+    dialog_paint_delay_ms_ = milliseconds;
+  }
   void LoadInputSystem(hid::InputSystem* input_system);
 
   // Post a callback to be executed after the current frame completes
@@ -195,6 +201,7 @@ class ImGuiDrawer : public WindowInputListener, public UIDrawer {
   uint64_t last_frame_time_ticks_;
 
   bool are_notifications_enabled_ = true;
+  uint32_t dialog_paint_delay_ms_ = 0;
 
   float font_size_ = 0.0f;
 

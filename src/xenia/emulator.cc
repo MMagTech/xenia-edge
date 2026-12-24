@@ -2462,9 +2462,57 @@ static std::string format_version(xex2_version version) {
                      +version.build, +version.qfe);
 }
 
+bool Emulator::HasKinectSystemFiles() const {
+  const auto packages = system_files_path() / "sysext" / "Content" /
+                        "0000000000000000" / "FFFE07DF" / "00008000";
+  std::error_code ec;
+  return std::filesystem::is_regular_file(packages / "FFFE07DF00000001", ec) &&
+         std::filesystem::is_regular_file(packages / "FFFE07DF00000002", ec);
+}
+
+bool Emulator::RequiresKinect(std::string_view module_path) {
+  auto* entry = file_system_->ResolvePath(module_path);
+  vfs::File* file = nullptr;
+  if (!entry || XFAILED(entry->Open(vfs::FileAccess::kFileReadData, &file))) {
+    return false;
+  }
+  // The header isn't encrypted, and its list of values is at its start.
+  constexpr size_t kReadSize = 4096;
+  std::vector<uint8_t> data(kReadSize);
+  size_t read = 0;
+  const X_STATUS status = file->ReadSync(std::span<uint8_t>(data), 0, &read);
+  file->Destroy();
+  constexpr size_t kListOffset = offsetof(xex2_header, headers);
+  if (XFAILED(status) || read < kListOffset) {
+    return false;
+  }
+  const auto* header = reinterpret_cast<const xex2_header*>(data.data());
+  if (header->magic != xe::cpu::kXEX2Signature) {
+    return false;
+  }
+  const size_t count = std::min(size_t(header->header_count),
+                                (read - kListOffset) / sizeof(xex2_opt_header));
+  for (size_t i = 0; i < count; ++i) {
+    if (header->headers[i].key == XEX_HEADER_SYSTEM_FLAGS_32) {
+      // The next bit, 0x80, is for titles that can also use one.
+      constexpr uint32_t kKinectRequired = 0x40;
+      return (header->headers[i].value & kKinectRequired) != 0;
+    }
+  }
+  return false;
+}
+
 X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
                                   const std::string_view module_path) {
   const bool boot_animation = std::exchange(boot_animation_requested_, false);
+  launch_declined_ = false;
+  // Before PrepareLaunch mounts the system files.
+  if (on_kinect_system_files_missing_ && !HasKinectSystemFiles() &&
+      RequiresKinect(module_path) && !on_kinect_system_files_missing_()) {
+    XELOGI("The title needs the system files, not starting it without them");
+    launch_declined_ = true;
+    return X_STATUS_CANCELLED;
+  }
   // Before any of the launch's modules load.
   processor_->BeginVscrSatCensus();
   // The window icon and on_launch listeners need the UI thread.

@@ -327,6 +327,31 @@ void NuiPanelUI::DrawIcon(Icon icon, float center_x, float center_y, float size,
       pen.Disc(12.0f, 12.0f, 2.0f);
       pen.Disc(19.0f, 12.0f, 2.0f);
       break;
+    case Icon::kDownload:
+      pen.Line(12.0f, 4.0f, 12.0f, 16.0f);
+      pen.To(7.0f, 11.0f).To(12.0f, 16.0f).To(17.0f, 11.0f).Stroke();
+      pen.Dot(7.0f, 11.0f);
+      pen.Dot(17.0f, 11.0f);
+      pen.To(4.0f, 17.0f)
+          .To(4.0f, 20.0f)
+          .To(20.0f, 20.0f)
+          .To(20.0f, 17.0f)
+          .Stroke();
+      pen.Dot(4.0f, 17.0f);
+      pen.Dot(20.0f, 17.0f);
+      break;
+    case Icon::kClose:
+      pen.Line(6.0f, 6.0f, 18.0f, 18.0f);
+      pen.Line(18.0f, 6.0f, 6.0f, 18.0f);
+      break;
+    case Icon::kRetry:
+      // Most of a circle, with an arrow head at its end.
+      pen.Arc(12.0f, 12.0f, 8.0f, -0.25f * kPi, 1.4f * kPi).Stroke();
+      pen.Dot(17.66f, 6.34f);
+      pen.To(9.0f, 0.8f).To(9.53f, 4.39f).To(6.1f, 6.4f).Stroke();
+      pen.Dot(9.0f, 0.8f);
+      pen.Dot(6.1f, 6.4f);
+      break;
   }
 }
 

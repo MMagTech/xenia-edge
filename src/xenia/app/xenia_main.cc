@@ -743,6 +743,10 @@ void EmulatorApp::EmulatorThread() {
       app_context().RequestDeferredQuit();
       return;
     }
+    if (emulator_->TakeLaunchDeclined()) {
+      app_context().RequestDeferredQuit();
+      return;
+    }
     if (XFAILED(result)) {
       xe::FatalError(fmt::format("Failed to launch target: {:08X}", result));
       app_context().RequestDeferredQuit();

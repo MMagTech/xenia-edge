@@ -105,6 +105,10 @@ class Emulator {
     return storage_root_ / "system";
   }
 
+  // Whether the system files hold what Kinect titles need of them: the avatars
+  // and the firmware of the Kinect's microphones.
+  bool HasKinectSystemFiles() const;
+
   // Folder of the user's .patch.toml files, including saved copies of bundled
   // ones.
   std::filesystem::path patches_path() const {
@@ -637,6 +641,16 @@ class Emulator {
     on_power_off_ = std::move(callback);
   }
 
+  // Called off the UI thread before a title that can't be played without Kinect
+  // starts, when HasKinectSystemFiles is false. Returns whether to start it.
+  using KinectSystemFilesCallback = std::function<bool()>;
+  void set_on_kinect_system_files_missing(KinectSystemFilesCallback callback) {
+    on_kinect_system_files_missing_ = std::move(callback);
+  }
+  // Whether the last launch ended because the player chose not to go on with
+  // it, which is no failure to report.
+  bool TakeLaunchDeclined() { return launch_declined_.exchange(false); }
+
   // Called when XamSwapDisc successfully swaps to a new disc.
   // Parameters: new_disc_number
   using DiscSwapCallback = std::function<void(uint8_t)>;
@@ -658,6 +672,8 @@ class Emulator {
                         std::string_view host_state);
 
   std::string RemountAndResolveLaunchPath(const std::string& launch_path);
+  // Whether the executable at a guest path says it needs a Kinect.
+  bool RequiresKinect(std::string_view module_path);
   std::string FindLaunchModule();
 
   // Applies the media_type cvar override, if any.
@@ -770,6 +786,8 @@ class Emulator {
   LaunchNewTitleCallback on_launch_new_title_;
   ExitToDashboardCallback on_exit_to_dashboard_;
   ExitToDashboardCallback on_power_off_;
+  KinectSystemFilesCallback on_kinect_system_files_missing_;
+  std::atomic<bool> launch_declined_{false};
   DiscSwapCallback on_disc_swap_;
 };
 

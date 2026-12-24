@@ -148,6 +148,7 @@
 #include "xenia/kernel/xam/live_friends.h"
 #include "xenia/kernel/xam/profile_manager.h"
 #include "xenia/kernel/xam/ui/friends_ui.h"
+#include "xenia/kernel/xam/ui/system_update_ui.h"
 #include "xenia/kernel/xam/xam_live.h"
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/kernel/xam/xam_state.h"
@@ -172,6 +173,7 @@
 #include <wx/aui/framemanager.h>
 #include <wx/config.h>
 #include <wx/dcmemory.h>
+#include <wx/evtloop.h>
 #include <wx/generic/aboutdlgg.h>
 #include <wx/graphics.h>
 #include <wx/hyperlink.h>
@@ -965,6 +967,11 @@ std::optional<LibraryKey> EmulatorWindow::RecordLaunchedDisc(
 }
 
 void EmulatorWindow::OnEmulatorInitialized() {
+  // Ahead of the no-profile prompt as well, which a title given on the command
+  // line starts behind.
+  emulator_->set_on_kinect_system_files_missing(
+      [this]() { return OfferKinectSystemFiles(); });
+
   // Ahead of the no-profile prompt, which is modal and offers to import games
   // right there. The import needs the library.
   InitializeGameLibrary();
@@ -2464,6 +2471,9 @@ void EmulatorWindow::OnLaunchFailed() {
     discord::DiscordPresence::NotPlaying();
   }
   RestoreListWindow();
+  if (emulator_->TakeLaunchDeclined()) {
+    return;
+  }
   if (const std::string missing_xefu_file = emulator_->TakeMissingXeFuFile();
       !missing_xefu_file.empty()) {
     ShowMissingXeFuFile(missing_xefu_file);
@@ -2832,6 +2842,10 @@ void EmulatorWindow::DownloadCoverArt() {
 }
 
 bool EmulatorWindow::ConfirmReplaceSystemFiles() {
+  // The offer may be installing them.
+  if (offering_system_files_) {
+    return false;
+  }
   if (!ui::HasSystemFiles(emulator_->system_files_path())) {
     return true;
   }
@@ -2841,6 +2855,124 @@ bool EmulatorWindow::ConfirmReplaceSystemFiles() {
       _("System files are already installed. Do you want to replace them?"),
       _("Install System Files"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
   return prompt.ShowModal() == wxID_YES;
+}
+
+bool EmulatorWindow::OfferKinectSystemFiles() {
+  if (xe::IsUnattended()) {
+    XELOGW("The title needs system files that aren't installed");
+    return true;
+  }
+  using Job = kernel::xam::ui::SystemUpdateUI::Job;
+  const auto system_path = emulator_->system_files_path();
+
+  // On a thread of its own, so the screen goes on being drawn.
+  auto install = [this, system_path](std::shared_ptr<Job> job) {
+    const auto zip_path = ui::GetSystemUpdateDownloadPath(system_path);
+    job->Report(Job::Stage::kInstalling, 0, 0);
+    const auto result = ui::InstallSystemFiles(
+        zip_path, system_path, [&job](size_t done, size_t total) {
+          job->Report(Job::Stage::kInstalling, done, total);
+          return true;
+        });
+    XELOGI("Kinect system files: install result {}", int(result));
+    std::error_code ec;
+    switch (result) {
+      case ui::SystemFilesResult::kSuccess:
+        std::filesystem::remove(zip_path, ec);
+        if (emulator_->HasKinectSystemFiles()) {
+          job->Report(Job::Stage::kInstalled, 1, 1);
+        } else {
+          job->Fail("The update was installed, but files are missing from it.");
+        }
+        break;
+      case ui::SystemFilesResult::kNotSystemUpdate:
+      case ui::SystemFilesResult::kReadFailed:
+        // So that the next try downloads it again.
+        std::filesystem::remove(zip_path, ec);
+        job->Fail("The downloaded update couldn't be read. Try again.");
+        break;
+      case ui::SystemFilesResult::kRestoreFailed:
+        job->Fail(
+            "The old system files couldn't be put back. They are in the "
+            "folder \"unrestored\" with the system files. Move them back or "
+            "delete them, then try again.");
+        break;
+      case ui::SystemFilesResult::kCancelled:
+      case ui::SystemFilesResult::kWriteFailed:
+        job->Fail(
+            "The update couldn't be written. Check that there is room on the "
+            "disk, then try again.");
+        break;
+    }
+  };
+
+  // On the UI thread, which handles events between two progress reports.
+  auto download = [this, system_path, install](std::shared_ptr<Job> job) {
+    // The download runs events until there are none, so the paints can't come
+    // back to back.
+    constexpr uint32_t kPaintDelay = 33;
+    imgui_drawer()->SetDialogPaintDelay(kPaintDelay);
+    const auto result = ui::DownloadSystemUpdate(
+        system_path, [this, &job](uint64_t received, uint64_t size) {
+          job->Report(Job::Stage::kDownloading, received, size);
+          // The download itself leaves the mouse and the keyboard waiting.
+          if (auto* loop = wxEventLoopBase::GetActive()) {
+            loop->YieldFor(wxEVT_CATEGORY_UI | wxEVT_CATEGORY_USER_INPUT);
+          }
+          return !job->is_cancel_requested() &&
+                 !app_context_.HasQuitFromUIThread();
+        });
+    imgui_drawer()->SetDialogPaintDelay(0);
+    XELOGI("Kinect system files: download result {}", int(result));
+    switch (result) {
+      case ui::SystemUpdateDownload::kDownloaded:
+        std::thread(install, std::move(job)).detach();
+        break;
+      case ui::SystemUpdateDownload::kCancelled:
+        job->Report(Job::Stage::kCancelled, 0, 0);
+        break;
+      case ui::SystemUpdateDownload::kFailed:
+        job->Fail(
+            "The download didn't finish. Check the internet connection and "
+            "try again. Nothing was changed.");
+        break;
+      case ui::SystemUpdateDownload::kNotVerified:
+        job->Fail(
+            "The downloaded file was damaged and has been removed. Try "
+            "again. Nothing was changed.");
+        break;
+      case ui::SystemUpdateDownload::kWriteFailed:
+        job->Fail(
+            "The update couldn't be saved. Check that there is room on the "
+            "disk, then try again.");
+        break;
+    }
+  };
+
+  offering_system_files_ = true;
+  bool installed = false;
+  xe::threading::Fence fence;
+  const bool shown = app_context_.CallInUIThreadSynchronous([&]() {
+    // A relaunch attaches the new presenter only once the title has started.
+    SetupGraphicsSystemPresenterPainting();
+    auto* dialog = new kernel::xam::ui::SystemUpdateUI(
+        imgui_drawer(), emulator_->input_system(),
+        ui::HasSystemFiles(system_path),
+        [this, download](std::shared_ptr<Job> job) {
+          // Not from inside a draw.
+          app_context_.CallInUIThreadDeferred(
+              [download, job = std::move(job)]() { download(job); });
+        });
+    dialog->set_close_callback(
+        [&installed, dialog]() { installed = dialog->installed(); });
+    dialog->Then(&fence);
+  });
+  if (shown) {
+    fence.Wait();
+  }
+  offering_system_files_ = false;
+  app_context_.CallInUIThread([this]() { UpdateStartDashboardMenuState(); });
+  return installed;
 }
 
 void EmulatorWindow::DownloadSystemFiles() {
@@ -4660,7 +4792,7 @@ xe::X_STATUS EmulatorWindow::RunTitle(const std::filesystem::path& path_to_file,
   }
 
   // Launching now would race the relaunch or reset under way.
-  if (emulator_->is_relaunching()) {
+  if (emulator_->is_relaunching() || offering_system_files_) {
     XELOGW("RunTitle: relaunch or reset in progress, ignoring");
     return X_STATUS_UNSUCCESSFUL;
   }

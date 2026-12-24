@@ -268,6 +268,9 @@ class EmulatorWindow {
   void SelectSystemFiles();
   // Whether there are no system files to replace or the user chose to.
   bool ConfirmReplaceSystemFiles();
+  // For a title that can't be played without Kinect, when files it needs are
+  // missing. Returns whether they are there now. Not on the UI thread.
+  bool OfferKinectSystemFiles();
   // Whether the system files were installed.
   bool InstallSystemFiles(const std::filesystem::path& zip_path);
   void DownloadCoverArt();
@@ -354,6 +357,8 @@ class EmulatorWindow {
   // explicitly stopped yet — keeps the render pane visible during the gap
   // between the window appearing and on_launch firing.
   bool target_pending_launch_ = false;
+  // While OfferKinectSystemFiles waits for the player.
+  std::atomic<bool> offering_system_files_{false};
   // Render dimensions captured at app start, restored after Stop.
   uint32_t default_logical_width_ = 0;
   uint32_t default_logical_height_ = 0;
