@@ -19,7 +19,6 @@
 #include <map>
 #include <memory>
 #include <random>
-#include <unordered_map>
 
 #include "xenia/base/cvar.h"
 #include "xenia/base/filesystem.h"
@@ -38,7 +37,9 @@ DEFINE_path(avatar_asset_pack_path, "",
             "The system avatar asset package (FFFE07DF00000002 from a disc's "
             "$SystemUpdate folder, or the AvatarAssetPack on Kinect Sports' "
             "disc), or the AvatarAssetPack.toc from one. Without it, avatars "
-            "come from the running title's disc when it has a package.",
+            "come from the installed system files (Tools > Install System "
+            "Files), else from the running title's disc when it has a "
+            "package.",
             "Kernel");
 
 namespace xe {
@@ -229,7 +230,8 @@ bool ReadGuestFile(std::string_view path, std::vector<uint8_t>* out) {
 // The TOC itself, or the one in an avatar asset package.
 bool ExtractToc(std::vector<uint8_t> data, std::vector<uint8_t>* toc) {
   if (data.size() >= sizeof(kTocMagic) &&
-      !std::memcmp(data.data(), kTocMagic, sizeof(kTocMagic))) {
+      (!std::memcmp(data.data(), kTocMagic, sizeof(kTocMagic)) ||
+       !std::memcmp(data.data(), kLaterTocMagic, sizeof(kLaterTocMagic)))) {
     *toc = std::move(data);
     return true;
   }
@@ -796,13 +798,17 @@ void ApplyShapeOverride(std::span<const uint8_t> block,
 }
 
 std::mutex model_cache_mutex;
-std::unordered_map<uint32_t, std::shared_ptr<const DecodedModel>> model_cache;
+// By pack as well: the system files can be installed after a disc's pack was
+// used.
+std::map<std::pair<const AvatarAssetPack*, uint32_t>,
+         std::shared_ptr<const DecodedModel>>
+    model_cache;
 
 std::shared_ptr<const DecodedModel> GetModel(const AvatarAssetPack& pack,
                                              uint32_t index) {
   {
     std::lock_guard<std::mutex> lock(model_cache_mutex);
-    auto it = model_cache.find(index);
+    auto it = model_cache.find({&pack, index});
     if (it != model_cache.end()) {
       return it->second;
     }
@@ -819,7 +825,7 @@ std::shared_ptr<const DecodedModel> GetModel(const AvatarAssetPack& pack,
   if (model_cache.size() >= 96) {
     model_cache.clear();
   }
-  model_cache[index] = model;
+  model_cache[{&pack, index}] = model;
   return model;
 }
 
@@ -1099,6 +1105,14 @@ int32_t HeadTextureSlot(uint32_t texture_details) {
 }  // namespace
 
 const AvatarAssetPack* AvatarAssetPack::Get() {
+  // The console's own. Its assets are those of the discs' packs, exported
+  // again: the same IDs, and the same models but for six, one item's colors
+  // and four animations. It alone has the dashboard's animations.
+  if (cvars::avatar_asset_pack_path.empty()) {
+    if (const AvatarAssetPack* pack = GetFromSystemFiles()) {
+      return pack;
+    }
+  }
   // Packs stay loaded once found (callers keep pointers into them). The
   // installed ones and avatar_asset_pack_path are checked once, each title's
   // disc once, for a more complete pack.
@@ -1133,10 +1147,7 @@ const AvatarAssetPack* AvatarAssetPack::Get() {
                            std::vector<uint8_t> data) {
     std::vector<uint8_t> toc;
     auto loaded = std::make_unique<AvatarAssetPack>();
-    // The later layout is left to GetFromSystemFiles: avatars were only
-    // checked with the assets of the earlier one.
-    if (!ExtractToc(std::move(data), &toc) || !loaded->Load(std::move(toc)) ||
-        loaded->header_size_ != kTocHeaderSize) {
+    if (!ExtractToc(std::move(data), &toc) || !loaded->Load(std::move(toc))) {
       return false;
     }
     size_t present = 0;
@@ -1238,20 +1249,31 @@ const AvatarAssetPack* AvatarAssetPack::Get() {
 }
 
 const AvatarAssetPack* AvatarAssetPack::GetFromSystemFiles() {
-  static const std::unique_ptr<AvatarAssetPack> pack = [] {
-    std::vector<uint8_t> data;
-    std::vector<uint8_t> toc;
-    auto loaded = std::make_unique<AvatarAssetPack>();
-    if (!ReadGuestFile("\\Device\\Harddisk0\\SystemExtPartition\\Content\\"
-                       "0000000000000000\\FFFE07DF\\00008000\\"
-                       "FFFE07DF00000002",
-                       &data) ||
-        !ReadStfsFile(data, "AvatarAssetPack.toc", &toc) ||
-        !loaded->Load(std::move(toc))) {
-      loaded.reset();
-    }
-    return loaded;
-  }();
+  // Stays loaded once found, as callers keep pointers into it. Until then it's
+  // looked for each time, since the files can be installed between titles.
+  static std::mutex mutex;
+  static std::unique_ptr<AvatarAssetPack> pack;
+  static bool unreadable = false;
+  std::lock_guard<std::mutex> lock(mutex);
+  if (pack || unreadable) {
+    return pack.get();
+  }
+  std::vector<uint8_t> data;
+  std::vector<uint8_t> toc;
+  if (!ReadHostFile(kernel_state()->emulator()->system_files_path() / "sysext" /
+                        "Content" / "0000000000000000" / "FFFE07DF" /
+                        "00008000" / "FFFE07DF00000002",
+                    &data)) {
+    return nullptr;
+  }
+  auto loaded = std::make_unique<AvatarAssetPack>();
+  if (!ExtractToc(std::move(data), &toc) || !loaded->Load(std::move(toc))) {
+    XELOGE("Avatars: the installed system files' avatar package doesn't read");
+    unreadable = true;
+    return nullptr;
+  }
+  pack = std::move(loaded);
+  XELOGI("Avatars: asset pack from the installed system files");
   return pack.get();
 }
 
@@ -1978,8 +2000,8 @@ bool LoadAvatarAnimation(const uint8_t* id, uint8_t* animation,
   const AvatarAssetPack::Record* record = pack->GetRecord(index);
   if (!record) {
     // The dashboard's own animations (its idles and the sleeping avatar) are
-    // only in the later package that comes with the system files; discs'
-    // packages leave their places empty.
+    // only in the system files' package; discs' packages, which
+    // avatar_asset_pack_path can name, leave their places empty.
     pack = AvatarAssetPack::GetFromSystemFiles();
     if (!pack || !IsPackAssetId(*pack, id + 4)) {
       return false;

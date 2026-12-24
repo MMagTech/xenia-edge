@@ -56,11 +56,11 @@ class AvatarAssetPack {
     uint32_t details = 0;
   };
 
-  // The pack, loaded on first use from avatar_asset_pack_path or the running
-  // title's disc. Null if there's none.
+  // The pack, loaded on first use from avatar_asset_pack_path, else the
+  // installed system files, else the running title's disc. Null if there's
+  // none.
   static const AvatarAssetPack* Get();
-  // The package among the installed system files, read on first use; null if
-  // there's none. Only for assets the pack in use has no data for.
+  // The package among the installed system files; null if there's none.
   static const AvatarAssetPack* GetFromSystemFiles();
 
   const std::vector<Record>& records() const { return records_; }
