@@ -202,12 +202,14 @@ void SigninUI::OnDraw(ImGuiIO& io) {
 
     ImGui::Spacing();
 
-    if (ImGui::Button("Create Profile")) {
-      creating_profile_ = true;
-      ImGui::OpenPopup("Create Profile");
-      first_draw = true;
+    if (show_create_profile_) {
+      if (ImGui::Button("Create Profile")) {
+        creating_profile_ = true;
+        ImGui::OpenPopup("Create Profile");
+        first_draw = true;
+      }
+      ImGui::Spacing();
     }
-    ImGui::Spacing();
 
     if (creating_profile_) {
       if (ImGui::BeginPopupModal("Create Profile", nullptr,

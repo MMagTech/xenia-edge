@@ -339,7 +339,7 @@ void GameAchievementsUI::OnDraw(ImGuiIO& io) {
     const ImGuiStyle& style = ImGui::GetStyle();
     const ImVec2 button_size(
         (ImGui::GetContentRegionAvail().x - style.ItemSpacing.x * 3.0f) * 0.25f,
-        ImGui::GetFontSize() * 3.0f);
+        ImGui::GetFontSize() * 4.5f);
     ImGui::BeginChild(
         "##Achievements",
         ImVec2(0.0f, -(button_size.y + style.ItemSpacing.y * 2.0f)));

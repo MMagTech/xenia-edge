@@ -373,9 +373,19 @@ void KinectCursor::TrackItem(int32_t id) {
   if (!active_) {
     return;
   }
+  if (held_ >= 0 && hovered_ == held_) {
+    return;
+  }
   const ImVec2 min = ImGui::GetItemRectMin();
   const ImVec2 max = ImGui::GetItemRectMax();
-  if (pos_x_ >= min.x && pos_x_ < max.x && pos_y_ >= min.y && pos_y_ < max.y) {
+  // No hand is still: the item it is on keeps it a little past its edges, even
+  // over the next one, so that a tremble doesn't start the hold over, or count
+  // as having left the button the dialog opened under.
+  const float margin = id == held_ || id == stale_hover_
+                           ? ImGui::GetFontSize() * 1.25f
+                           : 0.0f;
+  if (pos_x_ >= min.x - margin && pos_x_ < max.x + margin &&
+      pos_y_ >= min.y - margin && pos_y_ < max.y + margin) {
     hovered_ = id;
   }
 }
@@ -1455,11 +1465,13 @@ bool xeDrawProfileContent(xe::ui::ImGuiDrawer* imgui_drawer,
 }
 
 // kinect: for the Kinect player with the tracking ID, who is enrolled for
-// Kinect ID as the profile they sign in. fresh_hover_only: see KinectCursor.
+// Kinect ID as the profile they sign in. from_guide: opened from the Kinect
+// Guide, by a hand that is still where a button may be, and with nothing on it
+// that needs a keyboard.
 X_RESULT xeXamShowSigninUI(uint32_t user_index, uint32_t users_needed,
                            uint32_t flags, bool kinect = false,
                            uint32_t kinect_tracking_id = 0,
-                           bool fresh_hover_only = false) {
+                           bool from_guide = false) {
   // Mask values vary. Probably matching user types? Local/remote?
   // Games seem to sit and loop until we trigger sign in notification.
   if (users_needed != 1 && users_needed != 2 && users_needed != 4) {
@@ -1525,7 +1537,10 @@ X_RESULT xeXamShowSigninUI(uint32_t user_index, uint32_t users_needed,
             kernel_state()->xam_state()->profile_manager(),
             emulator->input_system()->GetLastUsedSlot(), users_needed);
         if (kinect) {
-          dialog->EnableKinectCursor(kinect_tracking_id, fresh_hover_only);
+          dialog->EnableKinectCursor(kinect_tracking_id, from_guide);
+        }
+        if (from_guide) {
+          dialog->HideCreateProfile();
         }
         return dialog;
       },

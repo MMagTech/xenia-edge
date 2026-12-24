@@ -33,6 +33,8 @@ class SigninUI final : public XamGamepadDialog {
   void EnableKinectCursor(uint32_t tracking_id, bool fresh_hover_only = false) {
     kinect_cursor_.Enable(tracking_id, fresh_hover_only);
   }
+  // Making a profile takes typing its gamertag, which a hand can't.
+  void HideCreateProfile() { show_create_profile_ = false; }
   // The user index signed in with OK, or XUserIndexAny.
   uint8_t signed_in_user() const { return signed_in_user_; }
 
@@ -63,6 +65,7 @@ class SigninUI final : public XamGamepadDialog {
   KinectCursor kinect_cursor_;
   uint8_t signed_in_user_ = XUserIndexAny;
 
+  bool show_create_profile_ = true;
   bool creating_profile_ = false;
   char gamertag_[16] = "";
   bool valid_gamertag_ = false;
