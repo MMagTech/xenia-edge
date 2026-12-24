@@ -424,6 +424,9 @@ class EmulatorWindow {
   // confirmation. Returns true if the title is being reset in-process, false
   // if a process swap was scheduled (or no title is open).
   bool StopTitleAndReturnToList();
+  // With quit_on_title_exit, closes the emulator for a title that has exited.
+  // Returns whether it does.
+  bool QuitOnTitleExit();
   // StopTitleAndReturnToList, or with DashboardIsHome, starts the dashboard in
   // place of the title. Returns true when the dashboard is on its way.
   bool StopTitleAndReturnHome();

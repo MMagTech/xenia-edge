@@ -48,6 +48,7 @@
 #include "xenia/kernel/xam/ui/create_profile_ui.h"
 #include "xenia/kernel/xam/ui/friends_ui.h"
 #include "xenia/kernel/xam/ui/game_achievements_ui.h"
+#include "xenia/kernel/xam/ui/nui_guide_ui.h"
 #include "xenia/kernel/xam/ui/passcode_ui.h"
 #include "xenia/kernel/xam/ui/signin_ui.h"
 
@@ -64,6 +65,7 @@ DEFINE_string(kinect_dialog_auto_buttons, "",
               "Kernel");
 
 DECLARE_int32(license_mask);
+DECLARE_bool(quit_on_title_exit);
 
 // From a request's completion to XN_SYS_UI false. The UI counts as active
 // until then and refuses a new request.
@@ -378,7 +380,7 @@ void KinectCursor::TrackItem(int32_t id) {
   }
 }
 
-int32_t KinectCursor::EndFrame() {
+int32_t KinectCursor::EndFrame(float radius) {
   if (!enabled_) {
     return -1;
   }
@@ -428,15 +430,21 @@ int32_t KinectCursor::EndFrame() {
   }
   const ImVec2 pos(pos_x_, pos_y_);
   ImDrawList* draw_list = ImGui::GetForegroundDrawList();
-  const float radius = ImGui::GetFontSize() * 1.2f;
-  draw_list->AddCircleFilled(pos, radius * 0.45f, IM_COL32(255, 255, 255, 230),
-                             24);
-  draw_list->AddCircle(pos, radius, IM_COL32(255, 255, 255, 160), 32, 2.0f);
+  if (radius <= 0.0f) {
+    radius = ImGui::GetFontSize() * 1.2f;
+  }
+  // White on a dark disc, to be seen on light and dark buttons alike.
+  const float thickness = radius * 0.2f;
+  draw_list->AddCircleFilled(pos, radius + thickness * 0.5f,
+                             IM_COL32(0, 0, 0, 100), 48);
+  draw_list->AddCircle(pos, radius, IM_COL32(255, 255, 255, 100), 48,
+                       thickness);
   if (progress > 0.0f) {
     draw_list->PathArcTo(pos, radius, -1.5708f,
-                         -1.5708f + std::min(progress, 1.0f) * 6.2832f, 32);
-    draw_list->PathStroke(IM_COL32(16, 124, 16, 255), 4.0f);
+                         -1.5708f + std::min(progress, 1.0f) * 6.2832f, 48);
+    draw_list->PathStroke(IM_COL32_WHITE, thickness);
   }
+  draw_list->AddCircleFilled(pos, radius * 0.39f, IM_COL32_WHITE, 24);
   return progress >= 1.0f ? held_ : -1;
 }
 
@@ -1447,10 +1455,11 @@ bool xeDrawProfileContent(xe::ui::ImGuiDrawer* imgui_drawer,
 }
 
 // kinect: for the Kinect player with the tracking ID, who is enrolled for
-// Kinect ID as the profile they sign in.
+// Kinect ID as the profile they sign in. fresh_hover_only: see KinectCursor.
 X_RESULT xeXamShowSigninUI(uint32_t user_index, uint32_t users_needed,
                            uint32_t flags, bool kinect = false,
-                           uint32_t kinect_tracking_id = 0) {
+                           uint32_t kinect_tracking_id = 0,
+                           bool fresh_hover_only = false) {
   // Mask values vary. Probably matching user types? Local/remote?
   // Games seem to sit and loop until we trigger sign in notification.
   if (users_needed != 1 && users_needed != 2 && users_needed != 4) {
@@ -1516,7 +1525,7 @@ X_RESULT xeXamShowSigninUI(uint32_t user_index, uint32_t users_needed,
             kernel_state()->xam_state()->profile_manager(),
             emulator->input_system()->GetLastUsedSlot(), users_needed);
         if (kinect) {
-          dialog->EnableKinectCursor(kinect_tracking_id);
+          dialog->EnableKinectCursor(kinect_tracking_id, fresh_hover_only);
         }
         return dialog;
       },
@@ -1591,16 +1600,18 @@ dword_result_t XamShowCreateProfileUI_entry(dword_t user_index, dword_t flag) {
 }
 DECLARE_XAM_EXPORT1(XamShowCreateProfileUI, kUserProfiles, kImplemented);
 
-dword_result_t XamShowAchievementsUI_entry(dword_t user_index,
-                                           dword_t title_id) {
+// kinect_tracking_id: the Kinect player whose hand can work the screen, 0 for
+// none. fresh_hover_only: see KinectCursor.
+static X_RESULT xeXamShowAchievementsUI(uint32_t user_index, uint32_t title_id,
+                                        uint32_t kinect_tracking_id = 0,
+                                        bool fresh_hover_only = false) {
   auto user = kernel_state()->xam_state()->GetUserProfile(user_index);
   if (!user) {
     return X_ERROR_NO_SUCH_USER;
   }
 
   uint32_t proper_title_id =
-      title_id ? title_id.value()
-               : kernel_state()->xam_state()->spa_info()->title_id();
+      title_id ? title_id : kernel_state()->xam_state()->spa_info()->title_id();
 
   const auto info =
       kernel_state()->xam_state()->user_tracker()->GetUserTitleInfo(
@@ -1624,17 +1635,26 @@ dword_result_t XamShowAchievementsUI_entry(dword_t user_index,
   auto close = [](ui::GameAchievementsUI* dialog) -> void {};
   return xeXamDispatchDialogAsync<ui::GameAchievementsUI>(
       [&]() {
-        return new ui::GameAchievementsUI(imgui_drawer, input_system,
-                                          &info.value(), user);
+        auto* dialog = new ui::GameAchievementsUI(imgui_drawer, input_system,
+                                                  &info.value(), user);
+        if (kinect_tracking_id) {
+          dialog->EnableKinectCursor(kinect_tracking_id, fresh_hover_only);
+        }
+        return dialog;
       },
       close);
+}
+
+dword_result_t XamShowAchievementsUI_entry(dword_t user_index,
+                                           dword_t title_id) {
+  return xeXamShowAchievementsUI(user_index, title_id);
 }
 DECLARE_XAM_EXPORT1(XamShowAchievementsUI, kUserProfiles, kImplemented);
 
 dword_result_t XamShowNuiAchievementsUI_entry(dword_t tracking_id,
                                               dword_t user_index,
                                               dword_t title_id) {
-  return XamShowAchievementsUI_entry(user_index, title_id);
+  return xeXamShowAchievementsUI(user_index, title_id, tracking_id);
 }
 DECLARE_XAM_EXPORT1(XamShowNuiAchievementsUI, kUserProfiles, kSketchy);
 
@@ -1682,9 +1702,8 @@ DECLARE_XAM_EXPORT1(XamShowFriendsUI, kUserProfiles, kImplemented);
 
 // The Kinect screens of Live first want a user signed in to it.
 static X_RESULT CheckNuiLiveUser(uint32_t user_index) {
-  const auto* profile =
-      kernel_state()->xam_state()->GetUserProfile(user_index);
-  return !profile                  ? X_ERROR_NO_SUCH_USER
+  const auto* profile = kernel_state()->xam_state()->GetUserProfile(user_index);
+  return !profile                   ? X_ERROR_NO_SUCH_USER
          : profile->IsLiveEnabled() ? X_ERROR_SUCCESS
                                     : X_ERROR_NOT_LOGGED_ON;
 }
@@ -1767,6 +1786,77 @@ dword_result_t XamShowEditProfileUI_entry(dword_t user_index) {
 DECLARE_XAM_EXPORT1(XamShowEditProfileUI, kUserProfiles, kStub);
 
 // UI
+// Shows a Kinect Tuner box and waits for the choice: the button's index, or -1
+// for none. kinect_tracking_id: the player whose hand can choose, 0 for none.
+// Not on the UI thread.
+static int32_t ShowTunerBox(const std::string& text,
+                            const std::vector<std::string>& buttons,
+                            uint32_t kinect_tracking_id) {
+  const Emulator* emulator = kernel_state()->emulator();
+  xe::ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
+  int32_t chosen = -1;
+  if (!emulator->display_window() || !imgui_drawer) {
+    return chosen;
+  }
+  auto choice = std::make_shared<int32_t>(-1);
+  xe::threading::Fence fence;
+  if (!xeXamShowDialog<MessageBoxDialog>(
+          [&]() {
+            auto* dialog =
+                new MessageBoxDialog(imgui_drawer, emulator->input_system(),
+                                     "Kinect Tuner", text, buttons, 0);
+            if (kinect_tracking_id) {
+              // Another box may have been where this one opens.
+              dialog->EnableKinectCursor(kinect_tracking_id, true);
+            }
+            return dialog;
+          },
+          [choice](MessageBoxDialog* dialog) {
+            if (!dialog->cancelled()) {
+              *choice = int32_t(dialog->chosen_button());
+            }
+          },
+          &fence)) {
+    return chosen;
+  }
+  GuestScheduler::WaitOnFence(fence);
+  chosen = *choice;
+  return chosen;
+}
+
+// The console's Tuner step for the play space: the running title's own Kinect
+// runtime finds the floor and the default viewing angle, and the result is
+// kept for every title (xam_nui.cc). On a guest thread.
+static void RunTunerPlaySpaceStep(uint32_t kinect_tracking_id) {
+  if (ShowTunerBox("Kinect will now look for the floor and set its default "
+                   "viewing angle, and keep it for your games. Keep the floor "
+                   "in front of the sensor clear, then select OK.",
+                   {"OK", "Cancel"}, kinect_tracking_id) != 0) {
+    return;
+  }
+  const TunerStepResult step = xeXamNuiRunTunerStep();
+  std::string text;
+  switch (step.outcome) {
+    case TunerStepOutcome::kSaved:
+      text = fmt::format("Saved. Kinect's default viewing angle is {} degrees.",
+                         step.angle);
+      break;
+    case TunerStepOutcome::kTooLow:
+      text =
+          "The sensor is too low. Place it between 0.6 and 1.8 m (2 and 6 "
+          "feet) above the floor and try again. Nothing was saved.";
+      break;
+    case TunerStepOutcome::kTimedOut:
+    case TunerStepOutcome::kRefused:
+    case TunerStepOutcome::kFailed:
+      text =
+          "Kinect could not find the floor and its viewing angle. Nothing was "
+          "saved.";
+      break;
+  }
+  ShowTunerBox(text, {"OK"}, kinect_tracking_id);
+}
+
 dword_result_t XamShowNuiTroubleshooterUI_entry(dword_t user_index,
                                                 dword_t tracking_id,
                                                 dword_t flags) {
@@ -1811,62 +1901,6 @@ dword_result_t XamShowNuiTroubleshooterUI_entry(dword_t user_index,
     return true;
   };
 
-  // The console's Tuner step for the play space: the running title's own
-  // Kinect runtime finds the floor and the default viewing angle, and the
-  // result is kept for every title (xam_nui.cc).
-  auto run_play_space_step = [&]() {
-    show("Kinect Tuner",
-         "Kinect will now look for the floor and set its default viewing "
-         "angle, and keep it for your games. Keep the floor in front of the "
-         "sensor clear, then select OK.");
-    const TunerStepResult step = xeXamNuiRunTunerStep();
-    switch (step.outcome) {
-      case TunerStepOutcome::kSaved:
-        show("Kinect Tuner",
-             fmt::format("Saved. Kinect's default viewing angle is {} "
-                         "degrees.",
-                         step.angle));
-        break;
-      case TunerStepOutcome::kTooLow:
-        show("Kinect Tuner",
-             "The sensor is too low. Place it between 0.6 and 1.8 m (2 and 6 "
-             "feet) above the floor and try again. Nothing was saved.");
-        break;
-      case TunerStepOutcome::kTimedOut:
-      case TunerStepOutcome::kRefused:
-      case TunerStepOutcome::kFailed:
-        show("Kinect Tuner",
-             "Kinect could not find the floor and its viewing angle. Nothing "
-             "was saved.");
-        break;
-    }
-  };
-  // Shows the buttons and waits for a choice: its index, or -1 for none.
-  auto choose = [&](const std::string& text,
-                    const std::vector<std::string>& buttons) {
-    auto chosen = std::make_shared<int32_t>(-1);
-    if (!display_window || !imgui_drawer) {
-      return *chosen;
-    }
-    xe::hid::InputSystem* input_system = emulator->input_system();
-    xe::threading::Fence fence;
-    if (!xeXamShowDialog<MessageBoxDialog>(
-            [&]() {
-              return new MessageBoxDialog(imgui_drawer, input_system,
-                                          "Kinect Tuner", text, buttons, 0);
-            },
-            [chosen](MessageBoxDialog* dialog) {
-              if (!dialog->cancelled()) {
-                *chosen = int32_t(dialog->chosen_button());
-              }
-            },
-            &fence)) {
-      return *chosen;
-    }
-    GuestScheduler::WaitOnFence(fence);
-    return *chosen;
-  };
-
   // The console's Tuner opens these two parts of it as the dashboard's own
   // add-ons. With the player's system files they run here as on a console.
   constexpr std::string_view kNoiseAddOn = "dash.NuiTroubleshooter.lex";
@@ -1897,17 +1931,18 @@ dword_result_t XamShowNuiTroubleshooterUI_entry(dword_t user_index,
     if (add_ons.size() == size_t(play_space)) {
       // Without the add-ons, as before: the play space step, or a box.
       if (play_space) {
-        run_play_space_step();
+        RunTunerPlaySpaceStep(tracking_id);
       } else {
         show("NUI Troubleshooter",
              "The game has indicated there is a problem with NUI (Kinect).");
       }
     } else {
       buttons.push_back("Cancel");
-      const int32_t chosen = choose("Choose what to tune.", buttons);
+      const int32_t chosen =
+          ShowTunerBox("Choose what to tune.", buttons, tracking_id);
       if (chosen >= 0 && size_t(chosen) < add_ons.size()) {
         if (add_ons[chosen].empty()) {
-          run_play_space_step();
+          RunTunerPlaySpaceStep(tracking_id);
         } else {
           add_on = add_ons[chosen];
         }
@@ -1933,13 +1968,14 @@ dword_result_t XamShowNuiHardwareRequiredUI_entry(unknown_t unk1) {
 DECLARE_XAM_EXPORT1(XamShowNuiHardwareRequiredUI, kNone, kImplemented);
 
 // The Kinect Guide is a system app (xam 17559 0x816C3590 loads app 4 and
-// returns at once; the title runs on behind it). We don't have it, so a box
-// stands in for it, which the player's hand, the Guide gesture again, or a
-// controller answers: back to the game, or leave it, which is asked once
-// more before the title is stopped. Guest threads ask, the UI thread owns
-// the box.
+// returns at once; the title runs on behind it). We don't have it, so a screen
+// of our own stands in for it, which the player's hand, the Guide gesture
+// again, or a controller answers: back to the game, leave it, which is asked
+// once more before the title is stopped, or one of the system screens a hand
+// can work. A tile that couldn't do anything here isn't shown. Guest threads
+// ask, the UI thread owns the screen.
 static std::atomic<bool> nui_guide_open = false;
-static MessageBoxDialog* nui_guide_dialog = nullptr;
+static ui::NuiGuideUI* nui_guide_dialog = nullptr;
 
 bool xeXamNuiGuideIsOpen() { return nui_guide_open.load(); }
 
@@ -1962,7 +1998,7 @@ void xeXamNuiGuideClose() {
 // screen.
 static void NuiGuideBackToGame() {
   if (kernel_state()->emulator()->is_relaunching()) {
-    // The box went because the title is being closed: nothing is left to
+    // The Guide went because the title is being closed: nothing is left to
     // tell, and the kernel may be gone before the wait below is over.
     nui_guide_open.store(false);
     return;
@@ -1980,14 +2016,19 @@ static void NuiGuideBackToGame() {
 // dashboard would. UI thread.
 static void NuiGuideAskToLeave(uint32_t player) {
   const Emulator* emulator = kernel_state()->emulator();
-  nui_guide_dialog = new MessageBoxDialog(
-      emulator->imgui_drawer(), emulator->input_system(), "Leave game",
-      "Really stop title? Unsaved progress will be lost.", {"No", "Yes"}, 0);
-  // The hand that chose "Leave game" is still where a button now is.
+  using Choice = ui::NuiGuideUI::Choice;
+  const bool dashboard = kernel_state()->title_id() == kDashboardID;
+  nui_guide_dialog = new ui::NuiGuideUI(
+      emulator->imgui_drawer(), emulator->input_system(),
+      dashboard ? "Leave the dashboard?" : "Leave game?",
+      "Anything you haven't saved will be lost.",
+      {{Choice::kBack, dashboard ? "No, stay" : "No, keep playing"},
+       {Choice::kLeave, "Yes, leave"}});
+  // The hand that chose "Leave game" is still where a tile now is.
   nui_guide_dialog->EnableKinectCursor(player, true);
   nui_guide_dialog->set_close_callback([dialog = nui_guide_dialog]() {
     nui_guide_dialog = nullptr;
-    if (dialog->cancelled() || dialog->chosen_button() != 1) {
+    if (dialog->choice() != Choice::kLeave) {
       XELOGI("Kinect Guide: not leaving, back to the game");
       NuiGuideBackToGame();
       return;
@@ -2000,13 +2041,61 @@ static void NuiGuideAskToLeave(uint32_t player) {
   });
 }
 
+// The Kinect Tuner's play space step, on a thread of its own: it calls into
+// the title and waits for the player and the sensor.
+static bool NuiGuideStartTuner(uint32_t player) {
+  KernelState* state = kernel_state();
+  // Kept for the run, and never destroyed after the kernel is.
+  static auto* thread = new object_ref<XHostThread>();
+  *thread = object_ref<XHostThread>(new XHostThread(
+      state, 128 * 1024, 0,
+      [player]() {
+        RunTunerPlaySpaceStep(player);
+        NuiGuideBackToGame();
+        return 0;
+      },
+      state->GetSystemProcess()));
+  (*thread)->set_name("Kinect Tuner");
+  return XSUCCEEDED((*thread)->Create());
+}
+
+// Another system screen was chosen in the Guide. The title isn't told in
+// between: a screen stays up all the while. UI thread.
+static void NuiGuideOpenScreen(ui::NuiGuideUI::Choice choice, uint32_t player,
+                               uint32_t user_index) {
+  if (kernel_state()->emulator()->is_relaunching()) {
+    NuiGuideBackToGame();
+    return;
+  }
+  nui_guide_open.store(false);
+  bool opened = false;
+  // The hand that chose the tile is still where a button may be.
+  if (choice == ui::NuiGuideUI::Choice::kTuner) {
+    opened = NuiGuideStartTuner(player);
+  } else {
+    // These open only while no other system screen is up.
+    kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
+    opened = (choice == ui::NuiGuideUI::Choice::kSignIn
+                  ? xeXamShowSigninUI(user_index, 1,
+                                      static_cast<uint32_t>(SigninUiFlags::NUI),
+                                      true, player, true)
+                  : xeXamShowAchievementsUI(user_index, 0, player, true)) ==
+             X_ERROR_SUCCESS;
+  }
+  if (!opened) {
+    XELOGW("Kinect Guide: the screen didn't open");
+    NuiGuideBackToGame();
+  }
+}
+
 dword_result_t XamShowNuiGuideUI_entry(dword_t tracking_id, dword_t unk2) {
   auto result = kernel_state()->nui()->NuiHudCheck(tracking_id);
   if (result) {
     return result;
   }
   // 5 when another system app is up (0x816CAC60 fails).
-  if (kernel_state()->xam_state()->IsUIActive()) {
+  auto* xam_state = kernel_state()->xam_state();
+  if (xam_state->IsUIActive()) {
     return X_ERROR_ACCESS_DENIED;
   }
   const Emulator* emulator = kernel_state()->emulator();
@@ -2015,35 +2104,100 @@ dword_result_t XamShowNuiGuideUI_entry(dword_t tracking_id, dword_t unk2) {
   }
   XELOGI("XamShowNuiGuideUI({:08X}, {:08X})", uint32_t(tracking_id),
          uint32_t(unk2));
-  kernel_state()->xam_state()->is_xam_dialog_present_.store(true);
+  xam_state->is_xam_dialog_present_.store(true);
   nui_guide_open.store(true);
   kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
   xe::ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
   xe::hid::InputSystem* input_system = emulator->input_system();
   const uint32_t player = tracking_id;
-  const bool shown = xeXamShowDialog<MessageBoxDialog>(
+
+  using Choice = ui::NuiGuideUI::Choice;
+  const bool dashboard = kernel_state()->title_id() == kDashboardID;
+  std::vector<ui::NuiGuideUI::Tile> tiles;
+  tiles.push_back({Choice::kBack, dashboard ? "Back" : "Back to game"});
+  // Leaving the dashboard would only start it again.
+  if (!dashboard || cvars::quit_on_title_exit) {
+    tiles.push_back({Choice::kLeave, dashboard ? "Leave" : "Leave game"});
+  }
+
+  // The profile the player is signed in as, else the first one signed in.
+  uint32_t user_index = XUserIndexAny;
+  if (!kernel_state()->nui_identity()->GetPlayerUserIndex(player, user_index) ||
+      !xam_state->IsUserSignedIn(user_index)) {
+    user_index = XUserIndexAny;
+    for (uint32_t i = 0; i < XUserMaxUserCount; ++i) {
+      if (xam_state->IsUserSignedIn(i)) {
+        user_index = i;
+        break;
+      }
+    }
+  }
+  std::optional<ui::NuiGuideUI::Player> shown_player;
+  if (UserProfile* user = user_index < XUserMaxUserCount
+                              ? xam_state->GetUserProfile(user_index)
+                              : nullptr) {
+    shown_player.emplace();
+    shown_player->gamertag = user->name();
+    shown_player->picture = user->GetProfileIcon(XTileType::kGamerTile);
+    if (const auto gamerscore = xam_state->user_tracker()->GetSetting(
+            user, kDashboardID,
+            static_cast<uint32_t>(UserSettingId::XPROFILE_GAMERCARD_CRED))) {
+      const auto value = gamerscore->get_host_data();
+      if (const auto* number = std::get_if<int32_t>(&value)) {
+        shown_player->gamerscore = uint32_t(std::max(*number, 0));
+      }
+    }
+    if (const auto* spa = xam_state->spa_info();
+        spa &&
+        xam_state->user_tracker()->GetUserTitleInfo(user->xuid(),
+                                                    spa->title_id()) &&
+        !xam_state->achievement_manager()
+             ->GetTitleAchievements(user->xuid(), spa->title_id())
+             .empty()) {
+      tiles.push_back({Choice::kAchievements, "Achievements"});
+    }
+  }
+  if (!xam_state->profile_manager()->GetAccounts()->empty()) {
+    tiles.push_back({Choice::kSignIn, "Sign in"});
+  }
+  if (xeXamNuiCanRunTunerStep()) {
+    tiles.push_back({Choice::kTuner, "Kinect Tuner"});
+  }
+
+  const bool shown = xeXamShowDialog<ui::NuiGuideUI>(
       [&]() {
-        nui_guide_dialog = new MessageBoxDialog(
-            imgui_drawer, input_system, "Kinect Guide",
-            "The console's own Kinect Guide is a system screen this emulator "
-            "does not have. Go back to the game, or leave it.",
-            {"Back to game", "Leave game"}, 0);
+        nui_guide_dialog =
+            new ui::NuiGuideUI(imgui_drawer, input_system, "Kinect Guide",
+                               std::move(tiles), shown_player);
         nui_guide_dialog->EnableKinectCursor(player);
         return nui_guide_dialog;
       },
-      [player](MessageBoxDialog* dialog) {
+      [player, user_index](ui::NuiGuideUI* dialog) {
         nui_guide_dialog = nullptr;
-        if (!dialog->cancelled() && dialog->chosen_button() == 1) {
-          XELOGI("Kinect Guide: Leave game chosen");
-          NuiGuideAskToLeave(player);
-        } else {
-          XELOGI("Kinect Guide: back to the game");
-          NuiGuideBackToGame();
+        const Choice choice = dialog->choice();
+        switch (choice) {
+          case Choice::kBack:
+            XELOGI("Kinect Guide: back to the game");
+            NuiGuideBackToGame();
+            break;
+          case Choice::kLeave:
+            XELOGI("Kinect Guide: Leave game chosen");
+            NuiGuideAskToLeave(player);
+            break;
+          case Choice::kAchievements:
+          case Choice::kSignIn:
+          case Choice::kTuner:
+            XELOGI("Kinect Guide: {} chosen",
+                   choice == Choice::kAchievements ? "Achievements"
+                   : choice == Choice::kSignIn     ? "Sign in"
+                                                   : "Kinect Tuner");
+            NuiGuideOpenScreen(choice, player, user_index);
+            break;
         }
       });
   if (!shown) {
     nui_guide_open.store(false);
-    kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
+    xam_state->is_xam_dialog_present_.store(false);
     kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
     return X_ERROR_ACCESS_DENIED;
   }

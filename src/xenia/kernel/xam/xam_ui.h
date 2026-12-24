@@ -13,6 +13,7 @@
 #define XENIA_KERNEL_XAM_XAM_UI_H_
 
 #include <algorithm>
+#include <chrono>
 #include <string_view>
 
 #include "xenia/kernel/util/shim_utils.h"
@@ -75,8 +76,13 @@ class KinectCursor {
   // Right after a button.
   void TrackItem(int32_t id);
   // After the buttons: draws the cursor, and returns the button held long
-  // enough, else -1.
-  int32_t EndFrame();
+  // enough, else -1. radius: of the ring around the hand, 0 to go by the
+  // font.
+  int32_t EndFrame(float radius = 0.0f);
+  // The button under the hand as of the last EndFrame, else -1.
+  int32_t hovered() const { return held_; }
+  // Has the button under the hand held for the full time again.
+  void RestartHold() { hold_start_ = std::chrono::steady_clock::now(); }
 
  private:
   bool enabled_ = false;

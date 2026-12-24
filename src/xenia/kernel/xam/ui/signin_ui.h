@@ -30,8 +30,8 @@ class SigninUI final : public XamGamepadDialog {
 
   // For a Kinect player: their hand can choose their own profile, OK or
   // Cancel. Held items: 0 OK, 1 Cancel, 2 on the profiles in turn.
-  void EnableKinectCursor(uint32_t tracking_id) {
-    kinect_cursor_.Enable(tracking_id);
+  void EnableKinectCursor(uint32_t tracking_id, bool fresh_hover_only = false) {
+    kinect_cursor_.Enable(tracking_id, fresh_hover_only);
   }
   // The user index signed in with OK, or XUserIndexAny.
   uint8_t signed_in_user() const { return signed_in_user_; }

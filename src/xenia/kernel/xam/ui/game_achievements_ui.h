@@ -25,6 +25,11 @@ class GameAchievementsUI final : public XamGamepadDialog {
                      xe::hid::InputSystem* input_system,
                      const TitleInfo* title_info, const UserProfile* profile);
 
+  // For a Kinect player: buttons under the list that their hand can hold.
+  void EnableKinectCursor(uint32_t tracking_id, bool fresh_hover_only = false) {
+    kinect_cursor_.Enable(tracking_id, fresh_hover_only);
+  }
+
  private:
   ~GameAchievementsUI();
   bool LoadAchievementsData();
@@ -41,11 +46,20 @@ class GameAchievementsUI final : public XamGamepadDialog {
   void DrawTitleAchievementInfo(ImGuiIO& io,
                                 const Achievement& achievement_entry) const;
 
+  void DrawAchievements(ImGuiIO& io) const;
+
+  // The buttons for a hand. Returns whether the screen is to close.
+  bool DrawKinectButtons(ImVec2 button_size);
+
   void OnDraw(ImGuiIO& io) override;
 
  private:
   bool show_locked_info_ = false;
   float scroll_accumulator_ = 0.0f;
+
+  KinectCursor kinect_cursor_;
+  // What the hand scrolls the list by on the next frame, in pixels.
+  float kinect_scroll_ = 0.0f;
 
   uint64_t window_id_;
 

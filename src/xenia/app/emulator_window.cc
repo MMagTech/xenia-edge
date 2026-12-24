@@ -208,6 +208,8 @@ DECLARE_string(microphone);
 
 DECLARE_string(config);
 
+DECLARE_bool(quit_on_title_exit);
+
 DECLARE_string(network_transport);
 DECLARE_bool(network_live_local_only);
 DECLARE_string(network_nostr_relays);
@@ -1149,8 +1151,9 @@ void EmulatorWindow::OnEmulatorInitialized() {
       });
 
   emulator_->set_on_exit_to_dashboard(
-      [this]() { return StopTitleAndReturnHome(); });
-  emulator_->set_on_power_off([this]() { return StopTitleAndReturnToList(); });
+      [this]() { return QuitOnTitleExit() || StopTitleAndReturnHome(); });
+  emulator_->set_on_power_off(
+      [this]() { return QuitOnTitleExit() || StopTitleAndReturnToList(); });
 
   // Register callback for disc swap to update title bar
   emulator_->set_on_disc_swap([this](uint8_t) {
@@ -2391,6 +2394,15 @@ void EmulatorWindow::FileClose() {
         }
       },
       emulator_->input_system());
+}
+
+bool EmulatorWindow::QuitOnTitleExit() {
+  if (!cvars::quit_on_title_exit || !emulator_->is_title_open()) {
+    return false;
+  }
+  XELOGI("The title has exited, closing the emulator (quit_on_title_exit)");
+  return app_context_.CallInUIThreadDeferred(
+      [this]() { window_->RequestClose(); });
 }
 
 bool EmulatorWindow::StopTitleAndReturnToList() {

@@ -404,6 +404,20 @@ bool NuiIdentity::FindUserIndex(uint32_t slot, uint32_t& user_index_out) {
   return true;
 }
 
+bool NuiIdentity::GetPlayerUserIndex(uint32_t tracking_id,
+                                     uint32_t& user_index_out) {
+  if (!tracking_id) {
+    return false;
+  }
+  std::scoped_lock lock(mutex_, slot_ties.mutex);
+  for (const MatchAnswer& answer : match_answers_) {
+    if (answer.tracking_id == tracking_id && answer.answer < kSlotCount) {
+      return FindUserIndex(answer.answer, user_index_out);
+    }
+  }
+  return false;
+}
+
 bool NuiIdentity::GetSlot(uint32_t user_index, uint32_t& slot_out) {
   std::scoped_lock lock(mutex_, slot_ties.mutex);
   return FindSlot(user_index, slot_out);

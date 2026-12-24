@@ -91,6 +91,9 @@ class NuiIdentity {
   void OnEnrollmentResult(uint32_t result, uint32_t tracking_id, uint32_t slot);
 
   bool GetUserIndex(uint32_t slot, uint32_t& user_index_out);
+  // The user index of the profile the player with the tracking ID was last
+  // recognized as.
+  bool GetPlayerUserIndex(uint32_t tracking_id, uint32_t& user_index_out);
   bool GetSlot(uint32_t user_index, uint32_t& slot_out);
   // Lets go of the slot bound to the profile signed in as user_index, as
   // the console's Kinect ID setup does before enrolling them again. Returns

@@ -163,6 +163,13 @@ DEFINE_string(gpu, "vulkan", "Graphics system. Use: " GPU_OPTIONS, "GPU");
 DECLARE_bool(allow_plugins);
 DECLARE_bool(in_process_title_relaunch);
 
+DEFINE_bool(quit_on_title_exit, false,
+            "Close the emulator when a title exits to the dashboard, or the "
+            "player leaves it from the Kinect Guide, instead of going back to "
+            "the dashboard or the game list. For front ends that start one "
+            "title at a time.",
+            "General");
+
 DEFINE_path(xefu_path, "",
             "Folder with XeFu, the Xbox 360's original Xbox emulator: xbox.xex "
             "and the xefu*.xex builds it picks from, as the console's system "
