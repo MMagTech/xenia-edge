@@ -431,10 +431,13 @@ int32_t KinectCursor::EndFrame(float radius) {
     } else if (hovered_ != stale_hover_) {
       stale_hover_ = -1;
     }
-    // More than a resting hand drifts.
-    if (stale_hover_ != -2 &&
-        std::hypot(pos_x_ - rest_x_, pos_y_ - rest_y_) >
-            window_height_ * 0.15f) {
+    // Farther than a resting hand drifts, and for longer than the single
+    // frames where tracking puts it elsewhere.
+    if (stale_hover_ == -2 ||
+        std::hypot(pos_x_ - rest_x_, pos_y_ - rest_y_) <=
+            window_height_ * 0.25f) {
+      last_rest_ = now;
+    } else if (now - last_rest_ >= std::chrono::milliseconds(250)) {
       resting_ = false;
     }
     if (stale_hover_ >= 0 || resting_) {

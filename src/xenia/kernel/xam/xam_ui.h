@@ -104,6 +104,7 @@ class KinectCursor {
   bool resting_ = true;
   float rest_x_ = 0.0f;
   float rest_y_ = 0.0f;
+  std::chrono::steady_clock::time_point last_rest_;
   float window_height_ = 0.0f;
   std::chrono::steady_clock::time_point hold_start_;
   std::chrono::steady_clock::time_point auto_start_;
