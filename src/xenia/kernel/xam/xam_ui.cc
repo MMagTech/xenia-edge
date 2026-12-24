@@ -2219,7 +2219,13 @@ dword_result_t XamShowNuiGuideUI_entry(dword_t tracking_id, dword_t unk2) {
                    choice == Choice::kAchievements ? "Achievements"
                    : choice == Choice::kSignIn     ? "Sign in"
                                                    : "Kinect Tuner");
-            NuiGuideOpenScreen(choice, player, user_index);
+            // Some titles open the Guide for player 0, anyone. The next screen
+            // is for the player whose hand has worked this one.
+            NuiGuideOpenScreen(
+                choice,
+                player ? player
+                       : kernel_state()->nui_hud()->cursor_tracking_id(),
+                user_index);
             break;
         }
       });
