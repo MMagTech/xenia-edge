@@ -6,6 +6,23 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## Not released yet
+
+### What you'll notice
+
+- **Avatars and voice need one thing only: the Xbox 360 system update**, a free download from Microsoft that the emulator installs for you. No game disc with avatar files on it, and no setting to fill in.
+- **A game that needs a Kinect offers to install the update** if you haven't yet. Choose Install, and the game starts by itself when it's done. Until then these games don't start.
+- Hairstyles, eyes and other face parts may stand in another order in the Avatar Editor. That is the order in Microsoft's newer file. Saved avatars stay as they are.
+
+### Added
+
+- **The system update screen** (`system_update_ui`): a title whose executable is marked as unplayable without Kinect (bit 0x40 of header 0x30100) starts only when the installed system files hold the packages `FFFE07DF00000001` and `FFFE07DF00000002`. The screen downloads and installs through Edge's own installer. Unattended runs start the title without asking.
+
+### Changed
+
+- **Avatars come from the installed system files first**, then from a pack that a title's disc installed. `avatar_asset_pack_path` still goes before both. The later layout of the pack is read in full.
+- **The microphones' firmware is found in the installed system files.** `kinect_audio_firmware_path` still goes first.
+
 ## 2026-12-24: The Kinect Guide
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/46c36a7f2...2d5422ea9)

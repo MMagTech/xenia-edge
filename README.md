@@ -77,17 +77,17 @@ This copy plays Kinect games with a real Kinect for Xbox 360 (model 1414) on Lin
 
 ### What you need to supply
 
-This copy contains no games, no Microsoft files and no keys. Kinect games run without most of the extras below. Each one only turns on what stands beside it.
+This copy contains no games, no Microsoft files and no keys.
 
 | You bring | Where it comes from | What it turns on | Without it |
 |---|---|---|---|
 | Kinect games | Your own discs | Playing them | Nothing to play |
-| The Xbox 360 system files | Microsoft's own system update, free. In the emulator: `Tools` > `Install System Files` > `Download & Install...` | Your avatar in games, voice commands, the Xbox 360 dashboard by hand and voice, the Avatar Editor, Kinect ID setup (saving your face), and the Kinect Tuner's background noise and calibration card parts | No voice, and an avatar only if one of your game discs carries the avatar files |
+| The Xbox 360 system files | Microsoft's own system update, free. In the emulator: `Tools` > `Install System Files` > `Download & Install...` | Your avatar in games, voice commands, the Xbox 360 dashboard by hand and voice, the Avatar Editor, Kinect ID setup (saving your face), and the Kinect Tuner's background noise and calibration card parts | Games that need a Kinect don't start: a screen offers to install the update first. Games that also play with a controller start, without voice |
 | A title keys file | Not included, and we can't say where to get one. See [Title keys file](#title-keys-file) | *Dance Central 2* and *3* | Those two stop at the loading screen |
 
 ### Setting it up
 
-1. Install the Xbox 360 system update: `Tools` > `Install System Files` > `Download & Install...`. It is one free download from Microsoft (116 MB), and avatars and voice need nothing else.
+1. Install the Xbox 360 system update: `Tools` > `Install System Files` > `Download & Install...`. It is one free download from Microsoft (116 MB), and avatars and voice need nothing else. Skip this and the first game that needs a Kinect offers it.
 2. Plug the Kinect in with its power and USB adapter. `libusb-1.0` must be installed; most distributions have it.
 3. Give your user access to the sensor with the udev rule in [`tools/kinect/`](tools/kinect/). The file says how to install it. Then unplug the Kinect and plug it in again.
 4. Copy the game's config from [`game-configs/`](game-configs/) into your Xenia `config/` folder. It turns on `allow_nui_initialization`, and `allow_avatar_initialization` where a game shows avatars. Both are Xenia Edge's own settings and off by default: until Kinect is turned on, games are told there is none. For a game without a config there, set them yourself.
