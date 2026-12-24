@@ -27,8 +27,17 @@ namespace {
 // Cheap, stable per-thread identity. pthread_self() reads thread-local storage
 // with no syscall and is unique among live threads. It is only ever compared
 // for equality here, to detect recursive acquisition by the current owner.
-inline uint64_t xe_current_thread_id() {
-  return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pthread_self()));
+//
+// pthread_self() is declared const, so the compiler may call it once for a
+// whole function. A guest fiber can go on on another host thread after a yield,
+// and with the lock inlined around the yield it would then be taken in the name
+// of the thread the fiber left, and never be released. The empty asm keeps this
+// function from being const too, so each call reads the thread it runs on.
+XE_NOINLINE uint64_t xe_current_thread_id() {
+  uint64_t id =
+      static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pthread_self()));
+  __asm__ volatile("" : "+r"(id));
+  return id;
 }
 }  // namespace
 #endif
