@@ -58,7 +58,7 @@ Updated 2026-12-23. Everything was checked on Linux with one Kinect for Xbox 360
 | Kinect Adventures! (4D5308ED) | Played on an earlier build. Replay on this code |
 | Dance Central 2 (373307D2) | Replay on this code |
 
-The songs in Dance Central 2 and 3 need a [title keys file](../README.md#title-keys-file) that you supply; without it they stop at a loading screen. The replays on this code ran to their end with no crash. dcwestra's [README](https://github.com/dcwestra/xenia-edge#kinect-for-xbox-360) lists the games he tested.
+The songs in Dance Central 2 and 3 need a [title keys file](../README.md#title-keys-file) that you supply; without it they stop at a loading screen. The replays on this code ran to their end with no crash. dcwestra's [README](https://github.com/dcwestra/xenia-edge#kinect-for-xbox-360) lists the games tested there.
 
 ### What a replay shows
 
@@ -123,7 +123,7 @@ Use the [issue form](../../../issues/new/choose). [kinect-testing.md](kinect-tes
 - **Someone with a working Xbox 360** who can compare the same game on both.
 - **Windows.** The live Kinect is Linux only. What stands in for the console is shared code; what talks to the sensor over USB (`kinect_camera.cc`, `kinect_microphones.cc`) needs a Windows version.
 
-[kinect-testing.md](kinect-testing.md) also says how to test with no Kinect, or without standing in front of one.
+[kinect-testing.md](kinect-testing.md) also says how to test with no Kinect, or without standing in front of one: a drawn person can stand in for you.
 
 ## For front ends
 
@@ -152,30 +152,60 @@ For a launcher, a front end or a service that starts this emulator on a machine 
 - Used someone's work? Say so in a comment beside the code, with their name, the project, and the file or commit. Say whether you took a fact, followed their code, or copied it, and check that its license allows that. Add it to the credits below.
 - No game files, Kinect recordings or pictures in the repository.
 - Measure before and after, and put the numbers in the commit message.
-- Build as [building.md](building.md) says. The project's own guides come first: [AGENTS.md](../AGENTS.md), [CONTRIBUTING.md](../.github/CONTRIBUTING.md) and the [style guide](style_guide.md).
+- Build as [building.md](building.md) says. Clone this repository, not the one named there. How to send something is in [CONTRIBUTING.md](../.github/CONTRIBUTING.md), how code should look in the [style guide](style_guide.md), and what an AI tool should read in [AGENTS.md](../AGENTS.md).
 
 ### Where things are
 
-| File, under `src/xenia/kernel/` | Its job |
+Each file opens with a comment on what it holds. Search it before reading it through: `nui/kinect_camera.cc` and `xam/avatar_assets.cc` have over 2,500 lines each.
+
+**The Kinect**, under `src/xenia/kernel/`
+
+| File | Its job |
 |---|---|
 | `xboxkrnl/xboxkrnl_usbcam.cc` | The camera requests games send the kernel, and the log of them |
 | `nui/pscam_device.*` | The camera as the console's driver has it: frame buffers, streams, color settings |
 | `nui/kinect_camera.*` | The real Kinect over USB: cameras, calibration, color chip, motor and light. Also makes and plays recordings |
-| `nui/kinect_microphones.*`, `nui/nui_microphones.*` | The Kinect's microphones |
-| `nui/nui_hud.*`, `nui/nui_hand_cursor.h` | The hand cursor, the Guide gesture, the log of tracked bodies |
-| `xam/ui/nui_*` | The Kinect Guide and its screens, for a hand; `nui_panel_ui.*` is what they share |
+| `nui/kinect_libusb.h` | What is used of libusb, which is loaded as the emulator runs |
+| `nui/kinect_microphones.*` | The Kinect's microphones over USB, and their firmware |
+| `nui/nui_microphones.*`, `xam/xam_voice.cc` | The microphones as a game reads them |
+| `xam/xam_nui.cc`, `nui.h` | The system's Kinect functions: tilt, floor, device status, whom to follow, the Tuner step |
+| `xam/apps/xam_app.cc` | Numbered messages from games, "who is this?" among them |
 | `nui/nui_identity.*` | Who is in which player slot |
 | `nui/nui_data_store.*` | The saved faces and other data games keep about players |
-| `xam/xam_nui.cc` | The system's Kinect functions: tilt, floor, device status, the Tuner step |
-| `xam/apps/xam_app.cc` | Numbered messages from games, "who is this?" among them |
-| `xam/xam_ui.cc`, `xam/ui/signin_ui.*` | The system's Kinect boxes, and the sign-in |
-| `xam/xam_avatar.cc`, `xam/avatar_assets.*` | Avatars: the calls, and reading the avatar pack |
+
+**What the player sees of the system**
+
+| File | Its job |
+|---|---|
+| `xam/xam_ui.*` | The system's boxes, and opening the Guide and its screens |
+| `xam/ui/nui_guide_ui.*`, `nui_achievements_ui.*`, `nui_signin_ui.*`, `nui_tuner_ui.*` | The Kinect Guide and the screens opened from it, for a hand |
+| `xam/ui/nui_panel_ui.*` | What those screens share: the panel, the tiles, how a hand chooses |
+| `nui/nui_hud.*`, `nui/nui_hand_cursor.h` | The hand cursor, the Guide gesture, the log of tracked bodies |
+| `xam/xam_info.cc` | Opening the dashboard's own Tuner parts |
+
+**Avatars**
+
+| File | Its job |
+|---|---|
+| `xam/xam_avatar.cc` | The calls games make |
+| `xam/avatar_assets.*` | Reading the avatar pack and building the models, animations and random avatars |
+| `xam/avatar_skeleton.cc` | The skeleton games compare theirs with |
 | `xam/avatar_award.*`, `xam/avatar_stored_items.*`, `xam/xam_avatar_award_enum.cc` | Avatar awards: their records and lists, and the items stored from games |
+| `xam/user_tracker.*`, `xam/xdbf/` | The player's profile files, where awards are kept |
 | `xam/xam_image.cc` | `XamPngDecode` |
+
+**Around them**
+
+| File | Its job |
+|---|---|
 | `xconfig.*` | The console's settings. The Tuner's result goes to `xconfig/console_nui.bin` in the storage folder |
-| `testing/kinect_depth_test.cc` | Tests of the depth table |
-| `testing/avatar_award_test.cc` | Tests of the avatar award records |
-| `testing/nui_hand_cursor_test.cc` | Tests of the hand cursor's smoothing |
+| `xboxkrnl/title_keys.*`, `xboxkrnl/xboxkrnl_crypt.cc` | The title keys file, and where a game's key is looked up in it |
+| `xam/test_input_script.*` | For tests: a controller played from a file |
+| `testing/kinect_depth_test.cc`, `avatar_award_test.cc`, `nui_hand_cursor_test.cc`, `title_keys_test.cc` | The unit tests of this work |
+| [`tools/kinect/testkit/`](../tools/kinect/testkit/) | Recording, replay, comparing builds, and a drawn person who stands in for a player |
+| [`game-configs/`](../game-configs/) | The settings Kinect games start with |
+
+Outside `kernel/` this work changed little: timing and locks in `src/xenia/base/`, sound in `src/xenia/apu/`, and the Vulkan pipeline cache in `src/xenia/gpu/vulkan/`. The list with every commit is in the [changelog](../CHANGELOG.md).
 
 ## Credits and sources
 
@@ -184,7 +214,7 @@ Each is also named in the code, beside what came from it.
 | Who | What we used | License |
 |---|---|---|
 | [Xenia](https://github.com/xenia-project/xenia), [Xenia Canary](https://github.com/xenia-canary/xenia-canary) and [Xenia Edge](https://github.com/has207/xenia-edge) | The emulator | BSD, see [LICENSE](../LICENSE) |
-| [dcwestra's fork](https://github.com/dcwestra/xenia-edge) | The Kinect, microphone and avatar support everything here is built on. His fork also has a webcam and the computer's microphone standing in for a Kinect, a window that shows what the Kinect sees, and an avatar editor of its own, which are not here | BSD, the same |
+| [dcwestra's fork](https://github.com/dcwestra/xenia-edge) | The Kinect, microphone and avatar support everything here is built on. The fork also has a webcam and the computer's microphone standing in for a Kinect, a window that shows what the Kinect sees, and an avatar editor of its own, which are not here. The drawing of people for that webcam is in the test kit, cut down, as `stand-in-body.h` | BSD, the same |
 | [Kixenia](https://github.com/davicarlos/kixenia) by davicarlos, code | See the list below | BSD, the same |
 | [Kixenia's notes](https://github.com/davicarlos/kixenia/tree/main/docs/kixenia), © 2026 Davi Carlos | What the console's camera driver, xam and avatar library do. Read at commit 20743b2bf, then shortened, translated from Portuguese and partly checked again for these pages and our comments | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [libfreenect](https://github.com/OpenKinect/libfreenect) by the OpenKinect project | Facts about the sensor's USB commands, registers and depth curve. No code | Apache 2.0 or GPL 2 |
@@ -201,7 +231,7 @@ Each is also named in the code, beside what came from it.
 - **Ported**, so close to the original: reading the avatar pack's animations; recording and listing avatar awards; reading a prop's skeleton.
 - **Followed closely, written again**: an avatar's height and weight, with its tables of numbers; joining an avatar's seams; the chances and colors of random avatars; choosing the players a game follows; the depth table; averaging the motor's readings.
 - **Methods and facts**: reading the motor in the background, the command that stops it, forgetting the floor, turning the tilt readings to the floor, calling the game's tilt code on the asking thread, reading the sensor's calibration, the grid an avatar's vertices sit on, turning avatars for the other handedness, the later layout of the avatar pack, that every avatar part gets an edge light, the Tuner's saved setting, the layout of the color settings, and the color chip's start values and tone curve.
-- dcwestra's microphone code follows Kixenia's too, as his README says.
+- dcwestra's microphone code follows Kixenia's too, as the fork's README says.
 
 **The check.** On 2026-12-21 every line added since dcwestra's fork was compared with every source file of Kixenia at commit 20743b2bf, ignoring spaces, very short lines, and lines the fork already had. Of 3,318 different lines, 112 are the same in Kixenia. Over a third are the names and layouts of the console's own functions and data. Most of the others are short everyday lines. The largest group with a shared shape is the code that chooses the players, about 20 lines. A check like this can't see code that was followed but written differently, which is why the list above matters more than the number.
 
@@ -211,4 +241,4 @@ Something missing or wrong in this list? Please say so, and it will be put right
 
 Like dcwestra's, the changes here were written by an AI coding assistant, Anthropic's Claude, directed and tested by the owner, [MMagTech](https://github.com/MMagTech). Every commit says so in its last lines. No Xenia developer has reviewed them. Expect mistakes, and please point them out.
 
-For a pull request to Xenia Edge, [AGENTS.md](../AGENTS.md) asks for a single commit without the AI as co-author, and a description you wrote yourself.
+For a pull request to Xenia Edge, [its own AGENTS.md](https://github.com/has207/xenia-edge/blob/edge/AGENTS.md) asks for a single commit without the AI as co-author, and a description you wrote yourself.

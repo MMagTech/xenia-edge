@@ -1,3 +1,28 @@
+# Helping with Kinect and avatars
+
+This copy of Xenia Edge is for Kinect and Xbox avatars, and help is welcome. You don't have to write code, and you don't need a Kinect for everything.
+
+**You can help by**
+
+- **playing.** Try a Kinect game and [say what happened](../../../issues/new/choose), good or bad. Another Kinect, a second player and games nobody has tried help most.
+- **testing without a Kinect.** A drawn person can stand in for you: [docs/kinect-testing.md](../docs/kinect-testing.md#4-replay).
+- **trying what nobody has tried:** issues marked [needs testing](../../../issues?q=is%3Aopen+label%3A%22needs+testing%22).
+- **fixing something:** issues marked [help wanted](../../../issues?q=is%3Aopen+label%3A%22help+wanted%22) or [good first issue](../../../issues?q=is%3Aopen+label%3A%22good+first+issue%22).
+- **knowing something.** If you know how the Xbox 360 does a thing we have wrong, an issue that says so is worth as much as a fix.
+
+**To change code**
+
+1. A plain fix can come straight as a pull request. For something new, open an issue first, so no work is wasted.
+2. Clone this repository, not Xenia Edge's, and build it as [docs/building.md](../docs/building.md) says.
+3. Read ["Changing something" and "Where things are"](../docs/kinect.md#changing-something): the rules in short, and which file does what.
+4. Fill in the pull request form. "Not tested" is a fine answer; a wrong "tested" isn't.
+
+**AI tools are welcome.** Much of this was written with one. Say which you used, and understand what you send. [AGENTS.md](../AGENTS.md) tells the tool what to read.
+
+**For Xenia Edge itself**, send nothing that comes from here without reading [its own rules](https://github.com/has207/xenia-edge/blob/edge/AGENTS.md) first.
+
+The rest of this page is Xenia's own guide. It holds here too.
+
 # Contributing Code
 
 ## Information Sourcing
