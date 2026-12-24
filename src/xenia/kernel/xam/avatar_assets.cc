@@ -2223,7 +2223,6 @@ namespace {
 constexpr uint32_t kFeatureShapeSlots[] = {0x100000, 0x80000, 0x200000};
 constexpr uint32_t kFeatureTextureSlots[] = {0x8000,  0x2000,  0x4000,
                                              0x10000, 0x40000, 0x20000};
-constexpr uint32_t kSlotHat = 0x40;
 
 bool IsFeatureSlots(uint32_t slots) {
   return slots >= 0x2000 && slots < 0x400000;
@@ -2331,14 +2330,11 @@ bool WriteAvatarManifest(const AvatarDescription& avatar,
   // Components {slots, ID (its last word the slots << 16), 3 custom colors}:
   // the body (record 0 or 1) at 0x120 and the head (record 2) at 0x140, where
   // the console's avatar library keeps them and where its body type check
-  // reads the body, then the rest, with the
-  // hat variant of the hairstyle under a hat. Up to 4 clothes again in
-  // reverse at 0x300.
-  bool hat = false;
-  for (uint32_t index : avatar.items) {
-    const AvatarAssetPack::Record* record = pack->GetRecord(index);
-    hat = hat || (record && (record->slots & kSlotHat));
-  }
+  // reads the body, then the rest. The hairstyle stays itself with a hat too,
+  // as xam (0x8196D1B0) leaves it: the Avatar Editor takes the hats off the
+  // random avatars it offers and keeps the hair. Up to 4 clothes again in
+  // reverse at 0x300, which the avatar goes back to when what covers them
+  // comes off.
   struct Component {
     uint32_t slots;
     uint32_t index;
@@ -2348,9 +2344,6 @@ bool WriteAvatarManifest(const AvatarDescription& avatar,
     const AvatarAssetPack::Record* record = pack->GetRecord(index);
     if (!record || record->type != 1 || IsFeatureSlots(record->slots)) {
       continue;
-    }
-    if (hat) {
-      index = HatHairVariant(*pack, index);
     }
     clothes.push_back({record->slots, index});
   }
@@ -2544,40 +2537,39 @@ bool RandomizeAvatar(uint64_t seed, uint32_t body_type,
   avatar->weight = kRandomBodySteps[random() % std::size(kRandomBodySteps)];
   avatar->height = kRandomBodySteps[random() % std::size(kRandomBodySteps)];
   const auto& records = pack->records();
-  // One of the editor's items of a kind, made and styled for the body, that
-  // leaves the slots taken so far alone; UINT32_MAX for none. xam spreads the
-  // items evenly over the avatars asked for at once (0x8197FA98) and gives
-  // clothes one of their color sets; here each is picked on its own, in its
-  // first colors.
-  auto pick = [&](const RandomPartChance& kind, uint32_t taken) {
+  // One of the editor's items of a kind, made and styled for the body;
+  // UINT32_MAX for none. xam's list (0x8197EF08) has only items that take a
+  // single slot, so no dresses, suits or gloves, and no hat variants of the
+  // hair. xam spreads the items evenly over the avatars asked for at once
+  // (0x8197FA98) and gives clothes one of their color sets; here each is
+  // picked on its own, in its first colors.
+  auto pick = [&](const RandomPartChance& kind) {
     if (random() % 100 >= (gender == 1 ? kind.male : kind.female)) {
       return UINT32_MAX;
     }
     std::vector<uint32_t> items;
     for (uint32_t i = 0; i < records.size(); ++i) {
       const AvatarAssetPack::Record& r = records[i];
-      if (r.strb_offset && r.type >= 1 && r.type <= 3 && (r.flags & 1) &&
+      if (r.strb_offset && r.type >= 1 && r.type <= 3 && (r.flags & 3) == 1 &&
           (r.gender & gender) && (!r.style || (r.style & gender)) &&
-          (r.slots & (0u - r.slots)) == kind.slot && !(r.slots & taken)) {
+          r.slots == kind.slot) {
         items.push_back(i);
       }
     }
     return items.empty() ? UINT32_MAX : items[random() % items.size()];
   };
   for (const RandomPartChance& kind : kRandomFeatures) {
-    const uint32_t index = pick(kind, 0);
+    const uint32_t index = pick(kind);
     if (index != UINT32_MAX) {
       avatar->items.push_back(index);
     }
   }
-  uint32_t taken = 0;
   std::vector<uint32_t> clothes;
   for (const RandomPartChance& kind : kRandomWearables) {
-    const uint32_t index = pick(kind, taken);
+    const uint32_t index = pick(kind);
     if (index == UINT32_MAX) {
       continue;
     }
-    taken |= OccupiedSlots(records[index]);
     // Hair, top, trousers and shoes go last: the manifest repeats its last
     // four clothes as the ones to go back to.
     if (kind.slot & 0x3C) {
