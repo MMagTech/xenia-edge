@@ -13,7 +13,7 @@ Names in `code` are settings in the config file, or the console's own calls. "xa
 - **Avatars and voice need one thing only: the Xbox 360 system update**, a free download from Microsoft that the emulator installs for you. No game disc with avatar files on it, and no setting to fill in.
 - **A game that needs a Kinect offers to install the update** if you haven't yet. Choose Install, and the game starts by itself when it's done. Until then these games don't start.
 - Hairstyles, eyes and other face parts may stand in another order in the Avatar Editor. That is the order in Microsoft's newer file. Saved avatars stay as they are.
-- The ready-made avatars in the Avatar Editor no longer lose their hair by mistake. An avatar you saved that way keeps it until you choose a hairstyle.
+- The ready-made avatars in the Avatar Editor no longer lose their hair by mistake. An avatar you saved without its hair stays so until you choose a hairstyle.
 
 ### Added
 
@@ -27,6 +27,7 @@ Names in `code` are settings in the config file, or the console's own calls. "xa
 ### Fixed
 
 - Random avatars are put together the way the console does it: a hat no longer swaps the hairstyle for the short one that goes under hats, and only items that take a single place are handed out, so no dresses, suits or gloves.
+- When a screen of the Guide's kind puts other tiles in place of the marked one, the first is marked again, so A and Return go on working.
 
 ## 2026-12-24: The Kinect Guide
 
