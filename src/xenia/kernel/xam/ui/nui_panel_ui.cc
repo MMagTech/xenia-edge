@@ -145,6 +145,11 @@ void NuiPanelUI::OnDraw(ImGuiIO& io) {
                                  ImGuiWindowFlags_NoMove |
                                  ImGuiWindowFlags_NoScrollWithMouse |
                                  ImGuiWindowFlags_NoSavedSettings)) {
+    // The first tile is marked from the start, so A and Return choose it
+    // without a direction pressed before.
+    if (ImGui::IsWindowAppearing()) {
+      ImGui::SetNavCursorVisible(true);
+    }
     // The press that closed the screen before this one isn't for this one too.
     if (!back_released_) {
       back_released_ = !ImGui::IsKeyDown(ImGuiKey_Escape) &&
