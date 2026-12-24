@@ -74,8 +74,8 @@ struct TunerStepResult {
   // The motor's angle saved, in degrees.
   int32_t angle = 0;
 };
-// Whether the step can run: a Kinect with its motor, a title whose NUI
-// runtime registered its tilt engine, on a guest thread.
+// Whether the step can run, on a guest thread: a Kinect with its motor, and a
+// title whose NUI runtime registered its tilt engine. From any thread.
 bool xeXamNuiCanRunTunerStep();
 // Runs the step on the calling guest thread and saves console setting 7/9 on
 // success; it blocks until the title's engine reports, or for 45 s.

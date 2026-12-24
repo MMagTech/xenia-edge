@@ -7,8 +7,6 @@
  ******************************************************************************
  */
 
-// Kinect parts started by dcwestra (https://github.com/dcwestra/xenia-edge).
-
 #include "xenia/kernel/xam/ui/signin_ui.h"
 
 #include "xenia/kernel/xam/xam_state.h"
@@ -27,37 +25,6 @@ SigninUI::SigninUI(xe::ui::ImGuiDrawer* imgui_drawer,
       last_user_(last_used_slot),
       users_needed_(users_needed),
       title_("Sign In") {}
-
-void SigninUI::SignIn() {
-  std::map<uint8_t, uint64_t> profile_map;
-  for (uint32_t i = 0; i < users_needed_; i++) {
-    uint8_t slot = chosen_slots_[i];
-    uint64_t xuid = chosen_xuids_[i];
-    if (slot != XUserIndexAny && xuid != 0) {
-      profile_map[slot] = xuid;
-      if (signed_in_user_ == XUserIndexAny) {
-        signed_in_user_ = slot;
-      }
-    }
-  }
-  profile_manager_->LoginMultiple(profile_map);
-
-  ImGui::CloseCurrentPopup();
-  Close();
-}
-
-void SigninUI::SignInKinectPlayer(uint64_t xuid) {
-  uint8_t user_index = profile_manager_->GetUserIndexAssignedToProfile(xuid);
-  if (user_index >= XUserMaxUserCount) {
-    profile_manager_->Login(xuid);
-    user_index = profile_manager_->GetUserIndexAssignedToProfile(xuid);
-  }
-  if (user_index < XUserMaxUserCount) {
-    signed_in_user_ = user_index;
-  }
-  ImGui::CloseCurrentPopup();
-  Close();
-}
 
 void SigninUI::OnDraw(ImGuiIO& io) {
   bool first_draw = false;
@@ -100,11 +67,7 @@ void SigninUI::OnDraw(ImGuiIO& io) {
       ImGui::CloseCurrentPopup();
       Close();
     }
-    // A Kinect player picks their own profile with their hand, as on the
-    // console, and is signed in beside whoever is already. The slot and profile
-    // lists and OK, which signs in what the lists hold, are for a controller.
-    const bool kinect_profiles = kinect_cursor_.enabled() && users_needed_ == 1;
-    for (uint32_t i = 0; !kinect_profiles && i < users_needed_; i++) {
+    for (uint32_t i = 0; i < users_needed_; i++) {
       ImGui::BeginGroup();
 
       std::vector<const char*> combo_items;
@@ -202,14 +165,12 @@ void SigninUI::OnDraw(ImGuiIO& io) {
 
     ImGui::Spacing();
 
-    if (show_create_profile_) {
-      if (ImGui::Button("Create Profile")) {
-        creating_profile_ = true;
-        ImGui::OpenPopup("Create Profile");
-        first_draw = true;
-      }
-      ImGui::Spacing();
+    if (ImGui::Button("Create Profile")) {
+      creating_profile_ = true;
+      ImGui::OpenPopup("Create Profile");
+      first_draw = true;
     }
+    ImGui::Spacing();
 
     if (creating_profile_) {
       if (ImGui::BeginPopupModal("Create Profile", nullptr,
@@ -249,63 +210,29 @@ void SigninUI::OnDraw(ImGuiIO& io) {
       }
     }
 
-    kinect_cursor_.BeginFrame();
-    if (kinect_cursor_.enabled()) {
-      ImGui::TextDisabled("Hold your hand over a button to choose it.");
-    }
-    const ImVec2 button_size =
-        kinect_cursor_.enabled()
-            ? ImVec2(ImGui::GetFontSize() * 9.0f, ImGui::GetFontSize() * 3.0f)
-            : ImVec2(0.0f, 0.0f);
-
-    if (kinect_profiles) {
-      for (size_t i = 0; i < profile_data_.size(); ++i) {
-        const auto& [xuid, gamertag] = profile_data_[i];
-        const bool signed_in = profile_manager_->GetUserIndexAssignedToProfile(
-                                   xuid) < XUserMaxUserCount;
-        const std::string label =
-            fmt::format("{}{}##KinectProfile{}", gamertag,
-                        signed_in ? " (signed in)" : "", i);
-        if (ImGui::Button(label.c_str(),
-                          ImVec2(button_size.x * 2.0f, button_size.y))) {
-          SignInKinectPlayer(xuid);
+    if (ImGui::Button("OK")) {
+      std::map<uint8_t, uint64_t> profile_map;
+      for (uint32_t i = 0; i < users_needed_; i++) {
+        uint8_t slot = chosen_slots_[i];
+        uint64_t xuid = chosen_xuids_[i];
+        if (slot != XUserIndexAny && xuid != 0) {
+          profile_map[slot] = xuid;
         }
-        kinect_cursor_.TrackItem(int32_t(2 + i));
       }
-      ImGui::Spacing();
-    }
-    if (!kinect_profiles) {
-      if (ImGui::Button("OK", button_size)) {
-        SignIn();
-      }
-      kinect_cursor_.TrackItem(0);
-      ImGui::SameLine();
-    }
+      profile_manager_->LoginMultiple(profile_map);
 
-    if (ImGui::Button("Cancel", button_size)) {
       ImGui::CloseCurrentPopup();
       Close();
     }
-    kinect_cursor_.TrackItem(1);
+    ImGui::SameLine();
+
+    if (ImGui::Button("Cancel")) {
+      ImGui::CloseCurrentPopup();
+      Close();
+    }
 
     ImGui::Spacing();
     ImGui::Spacing();
-    const int32_t held = kinect_cursor_.EndFrame();
-    switch (held) {
-      case 0:
-        SignIn();
-        break;
-      case 1:
-        ImGui::CloseCurrentPopup();
-        Close();
-        break;
-      default:
-        if (kinect_profiles && held >= 2 &&
-            size_t(held - 2) < profile_data_.size()) {
-          SignInKinectPlayer(profile_data_[held - 2].first);
-        }
-        break;
-    }
     ImGui::EndPopup();
   } else {
     Close();

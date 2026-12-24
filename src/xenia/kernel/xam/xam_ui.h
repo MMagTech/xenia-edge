@@ -61,27 +61,42 @@ class XamGamepadDialog : public xe::ui::ImGuiGamepadDialog {
 // over one for a moment choosing it, as on a console.
 class KinectCursor {
  public:
-  // With fresh_hover_only, nothing can be chosen until the hand has moved from
-  // where it was when the dialog opened, nor the button it was over until the
-  // hand has left it once: for a dialog that opens where the hand has just
-  // chosen something else.
-  void Enable(uint32_t tracking_id, bool fresh_hover_only = false) {
+  // When a hand can choose something in a dialog that has just opened.
+  enum class Start {
+    kAtOnce,
+    // Once it has moved from where it was: for a dialog a hand may be resting
+    // over. A short move is enough for a button it wasn't over at first.
+    kAfterMove,
+    // And, for the button it was over, once it has left that one: for a dialog
+    // that opens where the hand has just chosen something else, and with a
+    // button that can't be taken back.
+    kAfterLeaving,
+  };
+  void Enable(uint32_t tracking_id, Start start = Start::kAtOnce) {
     enabled_ = true;
     tracking_id_ = tracking_id;
-    fresh_hover_only_ = fresh_hover_only;
+    start_ = start;
   }
   bool enabled() const { return enabled_; }
 
   // Inside the dialog's window, before its buttons.
   void BeginFrame();
-  // Right after a button.
-  void TrackItem(int32_t id);
+  // Right after a button. careful: no short move is enough for it.
+  void TrackItem(int32_t id, bool careful = false);
   // After the buttons: draws the cursor, and returns the button held long
   // enough, else -1. radius: of the ring around the hand, 0 to go by the
   // font.
   int32_t EndFrame(float radius = 0.0f);
   // The button under the hand as of the last EndFrame, else -1.
   int32_t hovered() const { return held_; }
+  // Whether a hand is there, but has yet to move before it can choose.
+  bool waits_for_move() const { return active_ && waits_for_move_; }
+  // Has the hand move again before it can choose, unless it could at once.
+  void WaitForMove() {
+    stale_hover_ = -2;
+    resting_ = true;
+    near_rest_ = true;
+  }
   // Has the button under the hand held for the full time again.
   void RestartHold() { hold_start_ = std::chrono::steady_clock::now(); }
 
@@ -94,17 +109,24 @@ class KinectCursor {
   // Of the ring around the hand, as of the last EndFrame.
   float radius_ = 0.0f;
   int32_t hovered_ = -1;
+  bool hovered_careful_ = false;
   int32_t held_ = -1;
-  bool fresh_hover_only_ = false;
+  Start start_ = Start::kAtOnce;
   // The button under the hand when the dialog opened, while the hand stays
   // on it; -2 before the hand's first frame.
   int32_t stale_hover_ = -2;
-  // With fresh_hover_only: whether the hand is still where it was when the
-  // dialog opened, and where that is.
+  // Unless it can choose at once: whether the hand is still where it was when
+  // the dialog opened, and where that is.
   bool resting_ = true;
+  // The same, but no more once it has made a short move.
+  bool near_rest_ = true;
+  // The button under the hand when the dialog opened.
+  int32_t first_hover_ = -1;
+  bool waits_for_move_ = false;
   float rest_x_ = 0.0f;
   float rest_y_ = 0.0f;
   std::chrono::steady_clock::time_point last_rest_;
+  std::chrono::steady_clock::time_point last_near_rest_;
   float window_height_ = 0.0f;
   std::chrono::steady_clock::time_point hold_start_;
   std::chrono::steady_clock::time_point auto_start_;
@@ -134,11 +156,9 @@ class MessageBoxDialog : public XamGamepadDialog {
 
   // Lets the hand of the Kinect player with the tracking ID (or any) choose
   // a button by holding a cursor over it, as on a console.
-  void EnableKinectCursor(uint32_t tracking_id, bool fresh_hover_only = false) {
-    kinect_cursor_.Enable(tracking_id, fresh_hover_only);
+  void EnableKinectCursor(uint32_t tracking_id) {
+    kinect_cursor_.Enable(tracking_id);
   }
-  // Closes on the next draw with the default button, as if chosen. UI thread.
-  void RequestClose() { close_requested_ = true; }
 
   void OnDraw(ImGuiIO& io) override;
   virtual ~MessageBoxDialog() {}
@@ -159,7 +179,6 @@ class MessageBoxDialog : public XamGamepadDialog {
   uint32_t default_button_ = 0;
   uint32_t chosen_button_ = 0;
   bool cancelled_ = false;
-  bool close_requested_ = false;
 };
 
 class KeyboardInputDialog : public XamGamepadDialog {

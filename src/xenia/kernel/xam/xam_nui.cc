@@ -850,7 +850,7 @@ DECLARE_XAM_EXPORT1(XamNuiCameraTiltReportStatus, kNone, kImplemented);
 bool xeXamNuiCanRunTunerStep() {
   X_NUI_TILT_STATUS status;
   return cvars::kinect_tuner_step && GetTiltMotor() &&
-         XSUCCEEDED(GetTiltStatus(status)) && XThread::GetCurrentThread() &&
+         XSUCCEEDED(GetTiltStatus(status)) &&
          kernel_state()->nui()->GetTiltCallback();
 }
 
@@ -858,7 +858,7 @@ TunerStepResult xeXamNuiRunTunerStep() {
   TunerStepResult step;
   XThread* thread = XThread::GetCurrentThread();
   X_NUI_TILT_STATUS status;
-  if (!xeXamNuiCanRunTunerStep()) {
+  if (!thread || !xeXamNuiCanRunTunerStep()) {
     return step;
   }
 

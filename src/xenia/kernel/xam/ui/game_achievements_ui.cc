@@ -145,19 +145,13 @@ void GameAchievementsUI::DrawTitleAchievementInfo(
   ImGui::Text("%s", GetAchievementTitle(achievement_entry).c_str());
   ImGui::PopFont();
 
-  // The Kinect list has a wide text column, and wraps at its end.
-  const bool kinect = kinect_cursor_.enabled();
-  ImGui::PushTextWrapPos(
-      kinect ? 0.0f : ImGui::GetMainViewport()->Size.x * 0.5f);
+  ImGui::PushTextWrapPos(ImGui::GetMainViewport()->Size.x * 0.5f);
   ImGui::TextWrapped("%s",
                      GetAchievementDescription(achievement_entry).c_str());
   ImGui::PopTextWrapPos();
 
-  if (!kinect) {
-    ImGui::SetCursorPosY(start_drawing_pos.y +
-                         xe::ui::default_image_icon_size.x -
-                         ImGui::GetTextLineHeight());
-  }
+  ImGui::SetCursorPosY(start_drawing_pos.y + xe::ui::default_image_icon_size.x -
+                       ImGui::GetTextLineHeight());
 
   if (achievement_entry.IsUnlocked()) {
     ImGui::Text("%s", GetUnlockedTime(achievement_entry).c_str());
@@ -178,69 +172,6 @@ void GameAchievementsUI::DrawTitleAchievementInfo(
   ImGui::TextUnformatted(
       fmt::format("{} G", achievement_entry.gamerscore).c_str());
   ImGui::PopFont();
-}
-
-void GameAchievementsUI::DrawAchievements(ImGuiIO& io) const {
-  if (achievements_info_.empty()) {
-    ImGui::TextUnformatted("No achievements data!");
-    return;
-  }
-  if (ImGui::BeginTable("", 3, ImGuiTableFlags_BordersInnerH)) {
-    if (kinect_cursor_.enabled()) {
-      ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed,
-                              xe::ui::default_image_icon_size.x);
-      ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
-      ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed,
-                              imgui_drawer()->GetTitleFontSize() * 4.0f);
-    }
-    for (const auto& entry : achievements_info_) {
-      ImGui::TableNextRow(0, xe::ui::default_image_icon_size.y);
-      DrawTitleAchievementInfo(io, entry);
-    }
-    ImGui::EndTable();
-  }
-}
-
-bool GameAchievementsUI::DrawKinectButtons(ImVec2 button_size) {
-  enum : int32_t { kUp, kDown, kShowLocked, kClose };
-  bool close = false;
-  auto button = [&](int32_t id, const char* label) {
-    if (id) {
-      ImGui::SameLine();
-    }
-    const bool pressed = ImGui::Button(label, button_size);
-    kinect_cursor_.TrackItem(id);
-    return pressed;
-  };
-
-  kinect_cursor_.BeginFrame();
-  const float page = ImGui::GetTextLineHeight() * 10.0f;
-  kinect_scroll_ = 0.0f;
-  if (button(kUp, "Up")) {
-    kinect_scroll_ = -page;
-  }
-  if (button(kDown, "Down")) {
-    kinect_scroll_ = page;
-  }
-  if (button(kShowLocked, show_locked_info_ ? "Hide locked###ShowLocked"
-                                            : "Show locked###ShowLocked")) {
-    show_locked_info_ = !show_locked_info_;
-  }
-  close = button(kClose, "Close");
-
-  const int32_t held = kinect_cursor_.EndFrame();
-  // The list moves for as long as the hand is over Up or Down.
-  const float step = page * ImGui::GetIO().DeltaTime;
-  if (kinect_cursor_.hovered() == kUp) {
-    kinect_scroll_ -= step;
-  } else if (kinect_cursor_.hovered() == kDown) {
-    kinect_scroll_ += step;
-  }
-  if (held == kShowLocked) {
-    show_locked_info_ = !show_locked_info_;
-    kinect_cursor_.RestartHold();
-  }
-  return close || held == kClose;
 }
 
 void GameAchievementsUI::OnDraw(ImGuiIO& io) {
@@ -281,18 +212,8 @@ void GameAchievementsUI::OnDraw(ImGuiIO& io) {
       ImVec2(xenia_window_size.x * 0.5f, xenia_window_size.y * 0.5f);
   ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 
-  const bool kinect = kinect_cursor_.enabled();
-  if (kinect) {
-    // Read from where a Kinect player stands, so it goes by the font.
-    const float font_size = ImGui::GetFontSize();
-    ImGui::SetNextWindowSize(
-        ImVec2(std::min(font_size * 40.0f, xenia_window_size.x * 0.9f),
-               std::min(font_size * 30.0f, xenia_window_size.y * 0.85f)),
-        ImGuiCond_Always);
-  } else {
-    // Fixed size: 600px wide, max 500px tall
-    ImGui::SetNextWindowSizeConstraints(ImVec2(600, 200), ImVec2(600, 500));
-  }
+  // Fixed size: 600px wide, max 500px tall
+  ImGui::SetNextWindowSizeConstraints(ImVec2(600, 200), ImVec2(600, 500));
 
   // Style like context menu - white background, black text, Xbox green
   // highlights
@@ -334,37 +255,28 @@ void GameAchievementsUI::OnDraw(ImGuiIO& io) {
     return;
   }
 
-  bool kinect_close = false;
-  if (kinect) {
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const ImVec2 button_size(
-        (ImGui::GetContentRegionAvail().x - style.ItemSpacing.x * 3.0f) * 0.25f,
-        ImGui::GetFontSize() * 4.5f);
-    ImGui::BeginChild(
-        "##Achievements",
-        ImVec2(0.0f, -(button_size.y + style.ItemSpacing.y * 2.0f)));
-    if (kinect_scroll_ || scroll_pixels) {
-      ImGui::SetScrollY(ImGui::GetScrollY() + kinect_scroll_ +
-                        float(scroll_pixels));
-    }
-    DrawAchievements(io);
-    ImGui::EndChild();
-    kinect_close = DrawKinectButtons(button_size);
-  }
-
   // Apply right stick scrolling
-  if (!kinect && scroll_pixels != 0) {
+  if (scroll_pixels != 0) {
     ImGui::SetScrollY(ImGui::GetScrollY() + scroll_pixels);
   }
 
-  if (!kinect) {
-    // Checkbox - ImGui handles A button toggle natively
-    ImGui::Checkbox("Show locked achievements information", &show_locked_info_);
-    ImGui::Separator();
-    DrawAchievements(io);
+  // Checkbox - ImGui handles A button toggle natively
+  ImGui::Checkbox("Show locked achievements information", &show_locked_info_);
+  ImGui::Separator();
+
+  if (achievements_info_.empty()) {
+    ImGui::TextUnformatted(fmt::format("No achievements data!").c_str());
+  } else {
+    if (ImGui::BeginTable("", 3, ImGuiTableFlags_BordersInnerH)) {
+      for (const auto& entry : achievements_info_) {
+        ImGui::TableNextRow(0, xe::ui::default_image_icon_size.y);
+        DrawTitleAchievementInfo(io, entry);
+      }
+      ImGui::EndTable();
+    }
   }
 
-  if (!dialog_open || kinect_close) {
+  if (!dialog_open) {
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(13);
     Close();

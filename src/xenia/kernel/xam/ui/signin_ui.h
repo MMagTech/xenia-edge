@@ -7,8 +7,6 @@
  ******************************************************************************
  */
 
-// Kinect parts started by dcwestra (https://github.com/dcwestra/xenia-edge).
-
 #ifndef XENIA_KERNEL_XAM_UI_SIGNIN_UI_H_
 #define XENIA_KERNEL_XAM_UI_SIGNIN_UI_H_
 
@@ -28,22 +26,7 @@ class SigninUI final : public XamGamepadDialog {
 
   ~SigninUI() = default;
 
-  // For a Kinect player: their hand can choose their own profile, OK or
-  // Cancel. Held items: 0 OK, 1 Cancel, 2 on the profiles in turn.
-  void EnableKinectCursor(uint32_t tracking_id, bool fresh_hover_only = false) {
-    kinect_cursor_.Enable(tracking_id, fresh_hover_only);
-  }
-  // Making a profile takes typing its gamertag, which a hand can't.
-  void HideCreateProfile() { show_create_profile_ = false; }
-  // The user index signed in with OK, or XUserIndexAny.
-  uint8_t signed_in_user() const { return signed_in_user_; }
-
  private:
-  void SignIn();
-  // Signs the Kinect player in as the profile: where it's signed in already,
-  // else in a free place, never in another player's.
-  void SignInKinectPlayer(uint64_t xuid);
-
   void OnDraw(ImGuiIO& io) override;
 
   void ReloadProfiles(bool first_draw);
@@ -62,10 +45,6 @@ class SigninUI final : public XamGamepadDialog {
   uint8_t chosen_slots_[XUserMaxUserCount] = {};
   uint64_t chosen_xuids_[XUserMaxUserCount] = {};
 
-  KinectCursor kinect_cursor_;
-  uint8_t signed_in_user_ = XUserIndexAny;
-
-  bool show_create_profile_ = true;
   bool creating_profile_ = false;
   char gamertag_[16] = "";
   bool valid_gamertag_ = false;

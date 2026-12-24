@@ -17,18 +17,16 @@
 #include <string>
 #include <vector>
 
-#include "xenia/kernel/xam/xam_ui.h"
-#include "xenia/ui/immediate_drawer.h"
+#include "xenia/kernel/xam/ui/nui_panel_ui.h"
 
 namespace xe {
 namespace kernel {
 namespace xam {
 namespace ui {
 
-// The Kinect Guide and the question it asks before a title is left: tiles on a
-// panel over the title, chosen by holding a hand over one, with a controller
-// or with the mouse. It only draws and takes the choice.
-class NuiGuideUI final : public XamGamepadDialog {
+// The Kinect Guide and the question it asks before a title is left. It only
+// draws and takes the choice.
+class NuiGuideUI final : public NuiPanelUI {
  public:
   enum class Choice {
     kBack,
@@ -59,29 +57,21 @@ class NuiGuideUI final : public XamGamepadDialog {
              xe::hid::InputSystem* input_system, std::string title,
              std::string text, std::vector<Tile> tiles);
 
-  // See KinectCursor::Enable.
-  void EnableKinectCursor(uint32_t tracking_id, bool fresh_hover_only = false) {
-    kinect_cursor_.Enable(tracking_id, fresh_hover_only);
-  }
-  // Closes on the next draw with the first tile's answer. UI thread.
-  void RequestClose() { close_requested_ = true; }
-
   Choice choice() const { return tiles_[chosen_tile_].choice; }
 
  private:
   ~NuiGuideUI() override;
 
-  void OnDraw(ImGuiIO& io) override;
+  void DrawPanel(ImGuiIO& io) override;
+  void OnTile(int32_t id) override;
+  void OnBack() override { OnTile(0); }
 
   std::string GetLogTitle() const override { return title_; }
   std::string GetLogText() const override;
   std::string GetLogResult() const override;
 
-  void Choose(size_t tile);
-  void DrawPlayer(ImVec2 origin, float scale) const;
-  void DrawTiles(ImVec2 position, ImVec2 size, float scale);
-  // Draws one tile and takes a press on it.
-  void DrawTile(size_t index, ImVec2 position, ImVec2 size, float scale);
+  void DrawTiles(const Rect& area);
+  void DrawTileAt(size_t index, const Rect& rect);
 
   std::string title_;
   std::string text_;
@@ -90,16 +80,6 @@ class NuiGuideUI final : public XamGamepadDialog {
   std::string gamertag_;
   uint32_t gamerscore_ = 0;
   std::unique_ptr<xe::ui::ImmediateTexture> picture_;
-
-  std::string popup_id_;
-  bool has_opened_ = false;
-  bool close_requested_ = false;
-  KinectCursor kinect_cursor_;
-  // Drawn as selected.
-  size_t selected_tile_ = 0;
-  // Of this frame: under the mouse, and with the focus; -1 for none.
-  int32_t pointed_tile_ = -1;
-  int32_t focused_tile_ = -1;
   size_t chosen_tile_ = 0;
 };
 
