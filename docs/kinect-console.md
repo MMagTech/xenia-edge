@@ -267,5 +267,5 @@ The console's xam carries a whole avatar library. A game asks for an avatar and 
 - Which motor event makes it forget the floor on a 1414.
 - The exact chip writes the console makes for the face window.
 - How often a console's own tracking makes a hand jump.
-- What the Kinect Guide's menu holds.
+- What each button of the Kinect Guide's menu does. Only their names were read, from the program's text: mute, settings, sign in, hub, achievements and friends, next to the player's picture, name and gamerscore.
 - How any of this differs on a model 1473, apart from its motor, which xam drives another way.
