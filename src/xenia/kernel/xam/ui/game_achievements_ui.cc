@@ -145,13 +145,19 @@ void GameAchievementsUI::DrawTitleAchievementInfo(
   ImGui::Text("%s", GetAchievementTitle(achievement_entry).c_str());
   ImGui::PopFont();
 
-  ImGui::PushTextWrapPos(ImGui::GetMainViewport()->Size.x * 0.5f);
+  // The Kinect list has a wide text column, and wraps at its end.
+  const bool kinect = kinect_cursor_.enabled();
+  ImGui::PushTextWrapPos(
+      kinect ? 0.0f : ImGui::GetMainViewport()->Size.x * 0.5f);
   ImGui::TextWrapped("%s",
                      GetAchievementDescription(achievement_entry).c_str());
   ImGui::PopTextWrapPos();
 
-  ImGui::SetCursorPosY(start_drawing_pos.y + xe::ui::default_image_icon_size.x -
-                       ImGui::GetTextLineHeight());
+  if (!kinect) {
+    ImGui::SetCursorPosY(start_drawing_pos.y +
+                         xe::ui::default_image_icon_size.x -
+                         ImGui::GetTextLineHeight());
+  }
 
   if (achievement_entry.IsUnlocked()) {
     ImGui::Text("%s", GetUnlockedTime(achievement_entry).c_str());
@@ -180,6 +186,13 @@ void GameAchievementsUI::DrawAchievements(ImGuiIO& io) const {
     return;
   }
   if (ImGui::BeginTable("", 3, ImGuiTableFlags_BordersInnerH)) {
+    if (kinect_cursor_.enabled()) {
+      ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed,
+                              xe::ui::default_image_icon_size.x);
+      ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
+      ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed,
+                              imgui_drawer()->GetTitleFontSize() * 4.0f);
+    }
     for (const auto& entry : achievements_info_) {
       ImGui::TableNextRow(0, xe::ui::default_image_icon_size.y);
       DrawTitleAchievementInfo(io, entry);
