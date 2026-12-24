@@ -1,3 +1,77 @@
+<h1 align="center">Kinect and Avatars for Xenia Edge</h1>
+
+**Stand in front of a real Xbox 360 Kinect and play Kinect games on a PC.** The game sees you, follows your hands, aims the sensor's motor, listens to your voice, and puts your Xbox avatar on the screen.
+
+This is a copy of [Xenia Edge](https://github.com/has207/xenia-edge), the Xbox 360 emulator, with Kinect for Xbox 360 and Xbox avatars added. The goal is one Kinect that works for every game: find out what the console does, do the same, and fix nothing for a single game.
+
+> [!WARNING]
+> **Very experimental.** It has been tested by one person, on Linux, with one Kinect: the first Xbox 360 model, 1414. Expect rough edges. It is not the official Xenia Edge, and no Xenia developer has reviewed the added work.
+
+## Built on other people's work
+
+Several people had each worked out different pieces of the same puzzle, in different places. Part of the reason for this copy is to put those pieces together in one spot, so nobody has to solve the same thing twice. None of it would exist without them, they are welcome to take anything from here, and anyone who wants to help is welcome to join in.
+
+Here is what each one gave this build.
+
+**[dcwestra](https://github.com/dcwestra/xenia-edge): the base everything stands on.** The first working Kinect here: the camera, the tilt motor, the microphones, Kinect ID and the system's Kinect boxes. Also the first Xbox avatars in games, the title keys file, the skeleton log and the game configs. See the [Kinect section](https://github.com/dcwestra/xenia-edge#kinect-for-xbox-360) of dcwestra's own fork, which has more that isn't here.
+
+**[davicarlos](https://github.com/davicarlos), for [Kixenia](https://github.com/davicarlos/kixenia): how the console really does it.**
+- From the [code](https://github.com/davicarlos/kixenia): avatar animations, avatar awards and the skeletons of props are ported. An avatar's height and weight, its seams, how random avatars are dressed, choosing which players a game follows, and the depth table follow it closely.
+- From the [Kinect notes](https://github.com/davicarlos/kixenia/tree/main/docs/kixenia/kinect), above all the page on [Microsoft's Windows runtime](https://github.com/davicarlos/kixenia/blob/main/docs/kixenia/kinect/windows-runtime-1.8.md): the sensor's calibration, how the motor is read and stopped, the floor, and the color camera's settings.
+
+**[Xenia](https://github.com/xenia-project/xenia), [Xenia Canary](https://github.com/xenia-canary/xenia-canary) and [Xenia Edge](https://github.com/has207/xenia-edge): the emulator itself.** Years of work by many people. Without it there is no Xbox 360 to plug a Kinect into.
+
+**[libfreenect](https://github.com/OpenKinect/libfreenect) by the [OpenKinect](https://openkinect.org) project: talking to the sensor.** The USB commands for the cameras, how the microphones are started, and the depth curve. Facts only, no code.
+
+**[ryantimjohn](https://github.com/ryantimjohn/xenia-canary), for Xenia Canary: how games talk to the camera.** The [write-up of the Kinect's system calls](https://github.com/ryantimjohn/xenia-canary/blob/kinect/docs/nui.md) was used to check the camera requests here.
+
+**[Velocity](https://github.com/hetelek/Velocity) by hetelek and its contributors: avatar item files.** How the files that hold avatar clothes and props are [laid out](https://github.com/hetelek/Velocity/tree/master/XboxInternals/AvatarAsset). Facts only, no code in the work added here.
+
+**Also used:** the Linux kernel's [driver for the Kinect's color chip](https://github.com/torvalds/linux/blob/master/drivers/media/i2c/mt9m111.c) and Micron's datasheet for it (what its settings mean), Microsoft's public [Kinect for Windows SDK 1.8](https://www.microsoft.com/en-us/download/details.aspx?id=40278) (what its driver sends the sensor), and [stb_image](https://github.com/nothings/stb) by Sean Barrett (reading pictures).
+
+Licenses and the finer detail: [Credits and sources](docs/kinect.md#credits-and-sources). If something is missing or wrong, please say so and it will be put right.
+
+## What has worked
+
+**Played at a TV with a real Kinect**, some of them on builds from the days before this one:
+
+Fruit Ninja Kinect, Kinect Sports, Kinect Joy Ride, Kinect Adventures!, Dance Central, Dance Central 3, Just Dance 2019, The Gunstringer, Fantasia: Music Evolved
+
+**Beyond the games:**
+
+- Your own avatar in games, and the console's own Avatar Editor to change it
+- Being recognized by your face, in Fruit Ninja Kinect and The Gunstringer
+- Voice commands, in a quiet room
+- The Xbox 360 dashboard, with voice
+- Holding out your left arm to leave a game, as on the console
+
+## What doesn't work yet
+
+- **Only the 1414 Kinect.** The slim model (1473) isn't supported, and neither is the Xbox One Kinect.
+- **Linux only** with a real Kinect. Not on Windows or macOS.
+- **Kinect ID setup** can fail at its last step, and games don't always know a face that was saved.
+- **Voice** hasn't been tried with loud music or other people talking.
+- **Two players signing in** as themselves hasn't been tried.
+- **No on-screen keyboard,** so making a profile needs a real one.
+- **Unplugging the Kinect** during play isn't noticed. Restart the game.
+- **Dance Central 2 and 3** need a [title keys file](#title-keys-file) that you supply.
+
+The whole list is on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
+
+## Try it, or help
+
+- **Set it up:** [Kinect for Xbox 360](#kinect-for-xbox-360), further down. There are no ready-made downloads of this copy yet, so you [build it yourself](docs/building.md). The downloads linked below are Xenia Edge's own and don't have this work.
+- **What was checked, and how:** [docs/kinect.md](docs/kinect.md)
+- **Test it, even without a Kinect:** [docs/kinect-testing.md](docs/kinect-testing.md)
+- **What would help most:** another Kinect, a second player, other games and graphics cards, a real Xbox 360 to compare with, and someone who knows Windows.
+- **Found a Kinect or avatar fault?** Report it [here](https://github.com/MMagTech/xenia-edge/issues), never to Xenia Edge.
+
+**Made with AI.** The Kinect and avatar work was written with an AI coding assistant, Anthropic's Claude, and directed and tested by people with their own Kinects and games. The commits say so.
+
+---
+
+*Everything from here to "Kinect for Xbox 360" is Xenia Edge's own page.*
+
 <p align="center">
     <a href="https://github.com/has207/xenia-edge/tree/edge/assets/icon">
         <img height="256px" src="https://raw.githubusercontent.com/has207/xenia-edge/edge/assets/icon/256.png" />
@@ -7,14 +81,6 @@
 <h1 align="center">Xenia Edge - Xbox 360 Emulator</h1>
 
 Xenia Edge is yet another experimental fork of the Xenia emulator, originally based on [Xenia Canary](https://github.com/xenia-canary/xenia-canary). Edge builds have evolved far beyond Canary in many areas, starting from the UI and ranging to kernel emulation, networking, graphics backend features, JIT improvements, arm64 and macOS support, and many others. Exact differences are hard to pin down any longer due to how extensive they are and how much has been ported back into Canary over time to various degrees. In general Edge will run more games, and run them better, but this code is under active development and there are always regressions so YMMV.
-
-> [!NOTE]
-> **This copy adds Kinect for Xbox 360 and Xbox avatar support to Xenia Edge.** It is not the official Xenia Edge, and nobody from Xenia has reviewed the added work. The rest of this page is Xenia Edge's own.
->
-> - **Playing with a Kinect:** [Kinect for Xbox 360](#kinect-for-xbox-360), at the end of this page
-> - **What works, what was tested and what is missing:** [docs/kinect.md](docs/kinect.md)
-> - **Helping to test it:** [docs/kinect-testing.md](docs/kinect-testing.md)
-> - **Faults of Kinect or avatars** go to this copy's issues, never to Xenia Edge. Everything else goes to [Xenia Edge](https://github.com/has207/xenia-edge), if it happens on their own build too.
 
 ## Compatibility
 
@@ -115,15 +181,3 @@ Some games hand the console a key, then decrypt their own data with a different 
 - Linux only, and only the first Kinect for Xbox 360 (model 1414). The Xbox One Kinect is not supported.
 - The microphones skip the sensor's own processing unless `kinect_sensor_echo_cancellation` is on, which has not been tried in a loud room.
 - More in [Known problems](docs/kinect.md#known-problems).
-
-### Made with AI
-
-The Kinect and avatar work was written with an AI coding assistant (Anthropic's Claude, in Claude Code) at the direction of the people named below, who tested it with their own Kinects and games. Its commits say so. No Xenia developer has reviewed it.
-
-### Credits
-
-- [Xenia](https://github.com/xenia-project/xenia), [Xenia Canary](https://github.com/xenia-canary/xenia-canary) and [Xenia Edge](https://github.com/has207/xenia-edge), whose developers built the emulator.
-- [dcwestra](https://github.com/dcwestra/xenia-edge), who built the Kinect, microphone and Xbox avatar support all of this stands on. His fork has more that is not here: a webcam standing in for a Kinect, a window that shows what the Kinect sees, an avatar editor, and his Linux, Batocera and graphics work.
-- [davicarlos](https://github.com/davicarlos/kixenia), whose Kixenia code (BSD) and notes on the console's Kinect and avatar code (CC BY 4.0) much of this follows.
-- [libfreenect](https://github.com/OpenKinect/libfreenect) by the OpenKinect project, for facts about the sensor's USB commands.
-- The full list, with what came from where: [docs/kinect.md](docs/kinect.md#credits-and-sources).
