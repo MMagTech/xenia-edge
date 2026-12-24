@@ -82,17 +82,15 @@ This copy contains no games, no Microsoft files and no keys. Kinect games run wi
 | You bring | Where it comes from | What it turns on | Without it |
 |---|---|---|---|
 | Kinect games | Your own discs | Playing them | Nothing to play |
-| The Xbox 360 system files | Microsoft's own system update, free. In the emulator: `Tools` > `Install System Files` > `Download & Install...` | The Xbox 360 dashboard by hand and voice, the Avatar Editor, Kinect ID setup (saving your face), and the Kinect Tuner's background noise and calibration card parts | Games still play, started from the emulator's own list |
-| The Kinect's microphone firmware | The same system update, see step 4 of [Setting it up](#setting-it-up) | Voice commands | Everything but voice |
-| An avatar pack | Many Kinect game discs carry one. The first such game you start installs it for all the others | Your avatar in games | Avatars stay empty |
+| The Xbox 360 system files | Microsoft's own system update, free. In the emulator: `Tools` > `Install System Files` > `Download & Install...` | Your avatar in games, voice commands, the Xbox 360 dashboard by hand and voice, the Avatar Editor, Kinect ID setup (saving your face), and the Kinect Tuner's background noise and calibration card parts | No voice, and an avatar only if one of your game discs carries the avatar files |
 | A title keys file | Not included, and we can't say where to get one. See [Title keys file](#title-keys-file) | *Dance Central 2* and *3* | Those two stop at the loading screen |
 
 ### Setting it up
 
-1. Plug the Kinect in with its power and USB adapter. `libusb-1.0` must be installed; most distributions have it.
-2. Give your user access to the sensor with the udev rule in [`tools/kinect/`](tools/kinect/). The file says how to install it. Then unplug the Kinect and plug it in again.
-3. Copy the game's config from [`game-configs/`](game-configs/) into your Xenia `config/` folder. It turns on `allow_nui_initialization`, and `allow_avatar_initialization` where a game shows avatars. Both are Xenia Edge's own settings and off by default: until Kinect is turned on, games are told there is none. For a game without a config there, set them yourself.
-4. For voice commands the Kinect's microphones need its audio firmware, which is not on game discs. Download the Xbox 360 USB system update from Microsoft (`SystemUpdate_17559_USB.zip`) and set `kinect_audio_firmware_path` to the file `$SystemUpdate/FFFE07DF00000001` in it. The sensor forgets the firmware without power, so it is sent again whenever a game first listens.
+1. Install the Xbox 360 system update: `Tools` > `Install System Files` > `Download & Install...`. It is one free download from Microsoft (116 MB), and avatars and voice need nothing else.
+2. Plug the Kinect in with its power and USB adapter. `libusb-1.0` must be installed; most distributions have it.
+3. Give your user access to the sensor with the udev rule in [`tools/kinect/`](tools/kinect/). The file says how to install it. Then unplug the Kinect and plug it in again.
+4. Copy the game's config from [`game-configs/`](game-configs/) into your Xenia `config/` folder. It turns on `allow_nui_initialization`, and `allow_avatar_initialization` where a game shows avatars. Both are Xenia Edge's own settings and off by default: until Kinect is turned on, games are told there is none. For a game without a config there, set them yourself.
 5. Stand 2 to 3 m in front of the sensor, with your feet in view.
 
 Settings:
@@ -103,7 +101,7 @@ Settings:
 - `kinect_microphone_gain` (8): makes the Kinect's microphones louder. They come off USB quieter than games expect.
 - `kinect_sensor_echo_cancellation` (off): has the Kinect take the sound being played out of what its microphones hear, as on the console. Nothing permanent is written to the Kinect.
 - `log_kinect`: logs what games ask of the camera and the Kinect services. It also saves pictures of what the camera sees, as `kinect_*.raw` in the cache folder.
-- `avatar_asset_pack_path`: the system's avatar package (`FFFE07DF00000002` from a disc's `$SystemUpdate` folder), for avatar games whose disc has none.
+- `avatar_asset_pack_path` and `kinect_audio_firmware_path`: the avatar package and the microphones' firmware from files of your own, in place of the installed system files' (`FFFE07DF00000002` and `FFFE07DF00000001` of a system update).
 
 ### Title keys file
 
