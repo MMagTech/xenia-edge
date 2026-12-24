@@ -8,6 +8,8 @@ Each tool says how it is used with `--help`.
 |---|---|
 | `record.sh` | Records the Kinect's pictures while a title runs. Warns, asks, and checks the disk first |
 | `run-title.sh` | Runs one title for a set time, off screen or in a window, on a new storage folder, with a recording, the real Kinect, an empty room, a scripted controller or none of them |
+| `stand-in.cc`, `stand-in-body.h` | Makes a recording with a drawn person in it, for testing with no Kinect and nobody in the room |
+| `example-moves.txt` | What a drawn person's hands do, explained |
 | `compare.sh` | Runs the same thing on two or more builds in turns, then reports |
 | `report.py` | The report by itself, for any run folders |
 | `guard.sh` | Runs a test and stops it when a command of yours says so or a program starts |
@@ -20,7 +22,8 @@ Each tool says how it is used with `--help`.
 
 - Linux with `bash`, `python3` (nothing beyond its standard library) and util-linux (`flock`, `setsid`).
 - To run off screen: [gamescope](https://github.com/ValveSoftware/gamescope) and `bwrap` (bubblewrap).
-- To build the two C files: `cc -O2 -Wall -o pad-hold pad-hold.c` and `cc -O2 -Wall -o kinect-light kinect-light.c -lusb-1.0`.
+- To build the C files: `cc -O2 -Wall -o pad-hold pad-hold.c` and `cc -O2 -Wall -o kinect-light kinect-light.c -lusb-1.0`.
+- To build the drawn person: `c++ -std=c++20 -O2 -Wall -o stand-in stand-in.cc`. It needs nothing else, and works on macOS too.
 - For the scripted controller and the profiles made for a run: a build with the `[Test]` commits this kit comes with. Without them the tools say what is missing.
 
 ## Not tried yet

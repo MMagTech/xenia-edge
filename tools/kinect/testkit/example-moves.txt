@@ -1,0 +1,29 @@
+# A drawn person's hands, for stand-in --moves.
+#
+# Each line: the second it starts at, the hand, and what the hand does until
+# that hand's next line:
+#   SECOND right|left rest              hang down
+#   SECOND right|left point OUT UP FORWARD
+#                                       be held there, in meters from that
+#                                       hand's shoulder: out to its own side
+#                                       (minus: across the body), up, and
+#                                       toward the sensor. An arm reaches
+#                                       0.6 m
+#   SECOND right      wave              forearm up, swinging, until told else
+#   SECOND left       guide             straight out to the side and 45
+#                                       degrees down: held for 3 seconds, it
+#                                       opens the Kinect Guide
+# Getting there takes 0.6 seconds, or as many as a number at the end says.
+# A title needs a few seconds to find the person, so begin with a rest, and
+# end with one, because the recording starts over.
+#
+# This one waves, moves the hand over a menu, and opens the Guide. It needs
+# --seconds 45.
+0  right rest
+6  right wave
+11 right point 0.00 0.05 0.48
+16 right point 0.15 0.05 0.46 1.0
+21 right point -0.12 0.05 0.46 1.0
+26 right rest
+32 left  guide
+37 left  rest

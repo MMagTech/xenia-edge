@@ -45,6 +45,7 @@ body:
         - Kinect for Xbox 360, model 1473
         - Another Kinect (say which below)
         - A recording
+        - A drawn person (stand-in)
         - None, it is about avatars
     validations:
       required: true

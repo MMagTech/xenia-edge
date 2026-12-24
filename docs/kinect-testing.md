@@ -95,6 +95,25 @@ With `--script FILE` a controller is played from a file too, to get a title past
 
 Sound is a separate file. Started with `--kinect_microphone_playback_path=FILE`, the emulator gives titles that recording in place of the Kinect's microphones, over and over: a WAV file of four channels, 32-bit, 16 kHz. Spoken commands can be tried this way with nobody in the room. A spoken word put in all four channels is enough for "Xbox" to be heard in the console's dashboard. A computer's voice over an even hiss is turned down more often than a person's.
 
+### No Kinect, or no recording: a drawn person
+
+`stand-in` makes a recording with one or two drawn people in it. The game's own tracking takes them for real ones. All it needs is a C++ compiler:
+
+```
+c++ -std=c++20 -O2 -Wall -o stand-in tools/kinect/testkit/stand-in.cc
+./stand-in person.kinrec
+tools/kinect/testkit/run-title.sh --build ~/xenia/xenia_edge --title ~/games/game.iso \
+  --playback person.kinrec --pictures --shots 30,60 --seconds 90
+```
+
+The person sways, points, circles a hand and swings both arms, for 30 seconds, over and over. `--players 2` draws two people and `--players 0` an empty room. A second takes about 22 MB, as in any recording.
+
+- **To work a menu,** say what the hands do in a file and give it with `--moves`: wave, point at a place, open the Kinect Guide. [example-moves.txt](../tools/kinect/testkit/example-moves.txt) explains it.
+- **To see how well a hand is tracked,** `--joints FILE` writes where the head and hands really were. The run's `skeleton.csv` has where the game saw them. No recording of a real person can tell you that.
+- **Pictures are fine here** (`--pictures`), and such a recording can be shared: nobody real is in it.
+
+It is a person made of simple shapes in a plain room, with no face, hair or clothes. It shows whether a game starts, finds somebody and follows them. It can't be recognized by face, and good tracking of it doesn't prove good tracking of you.
+
 ### What a replay can show
 
 - whether the title starts, finds a player, signs them in and runs without a crash or a new kind of fault
