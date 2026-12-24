@@ -162,8 +162,9 @@ fi
 build=$(realpath "$build") title=$(realpath "$title")
 [ -z "$playback" ] || playback=$(realpath "$playback")
 # Settings are named in the program file, so a build can be asked whether it
-# has one. An unknown setting would keep it from starting.
-has() { grep -aqF -- "$1" "$build"; }
+# has one. An unknown setting would keep it from starting. The zero byte ends
+# the name, so that kinect_camera isn't found in kinect_camera.cc.
+has() { LC_ALL=C grep -aqP -- "$1\\x00" "$build"; }
 options=()
 add() { # NAME VALUE: gives the setting if this build has it
   if has "$1"; then options+=("--$1=$2"); fi
@@ -329,6 +330,8 @@ while [ -z "$ended" ]; do
     grep -q 'ResetTitle: complete' "$run/xenia.log" && ended="the title closed"
     grep -qE '==== (CRASH DUMP|FATAL HOST CRASH)' "$run/xenia.log" && ended=crashed
   fi
+  # Stopped before its log began, by an error box nobody answers.
+  [ "$t" -ge 30 ] && [ ! -s "$run/xenia.log" ] && ended="never started"
   sleep 0.5
 done
 ran=$((SECONDS - start))
@@ -345,6 +348,7 @@ code=$(cat "$run/exit-code" 2> /dev/null || echo none)
 rm -f "$run/stop" "$run/exit-code"
 rm -rf "$runtime"
 grep -qE '==== (CRASH DUMP|FATAL HOST CRASH)' "$run/xenia.log" 2> /dev/null && ended=crashed
+[ -z "$ended" ] || [ "$ended" = stopped ] || [ -s "$run/xenia.log" ] || ended="never started"
 [ "$ended" = "by itself" ] && [ "$code" != 0 ] && ended="by itself, exit code $code"
 {
   echo "ran seconds: $ran"
@@ -354,5 +358,9 @@ echo "$name: $ended after $ran s ($run)"
 case $ended in
   "time limit" | "by itself" | "the title closed") exit 0 ;;
   stopped) exit 130 ;;
+  "never started")
+    echo "The emulator wrote no log. What it said is in stdout.txt there; an error box" >&2
+    echo "shows in a screenshot (--shots 10)." >&2
+    exit 4 ;;
   *) exit 4 ;;
 esac

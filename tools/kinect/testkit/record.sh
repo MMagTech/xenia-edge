@@ -75,7 +75,7 @@ if [ -z "$yes" ]; then
 fi
 
 settings=(--kinect_record_path="$file")
-if [ -n "$motor" ] && grep -aqF kinect_test_record_motor "$build"; then
+if [ -n "$motor" ] && LC_ALL=C grep -aqP 'kinect_test_record_motor\x00' "$build"; then
   settings+=(--kinect_test_record_motor=true)
 elif [ -n "$motor" ]; then
   echo "This build can't record the motor's angle, so tilting won't mean much in a replay."

@@ -108,11 +108,11 @@ tools/kinect/testkit/run-title.sh --build ~/xenia/xenia_edge --title ~/games/gam
 
 The person sways, points, circles a hand and swings both arms, for 30 seconds, over and over. `--players 2` draws two people and `--players 0` an empty room. A second takes about 22 MB, as in any recording.
 
-- **To work a menu,** say what the hands do in a file and give it with `--moves`: wave, point at a place, open the Kinect Guide. [example-moves.txt](../tools/kinect/testkit/example-moves.txt) explains it.
+- **To work a menu,** say what the hands do in a file and give it with `--moves`: wave, point at a place, make the Guide gesture. [example-moves.txt](../tools/kinect/testkit/example-moves.txt) explains it.
 - **To see how well a hand is tracked,** `--joints FILE` writes where the head and hands really were. The run's `skeleton.csv` has where the game saw them. No recording of a real person can tell you that.
 - **Pictures are fine here** (`--pictures`), and such a recording can be shared: nobody real is in it.
 
-It is a person made of simple shapes in a plain room, with no face, hair or clothes. It shows whether a game starts, finds somebody and follows them. It can't be recognized by face, and good tracking of it doesn't prove good tracking of you.
+It is a person made of simple shapes in a plain room, with no face, hair or clothes. It shows whether a game starts, finds somebody and follows them. It can't be recognized by face, and good tracking of it doesn't prove good tracking of you. The game's tracking runs on the graphics chip, so on a slow computer it drops many frames and loses the person now and then: that is the computer, not the build.
 
 ### What a replay can show
 

@@ -82,6 +82,7 @@ class Run:
 
     def read_log(self, path):
         if not os.path.exists(path):
+            self.ended = "never started"
             return
         signed_in, rates = 0, []
         with open(path, errors="replace") as file:
@@ -206,7 +207,10 @@ def main():
         print("  %s" % kind)
         print("      " + ", ".join("%s %d" % (run.name, run.faults[kind])
                                    for run in runs if run.faults[kind]))
-    if not kinds:
+    silent = [run.name for run in runs if run.ended == "never started"]
+    for name in silent:
+        print("  NO LOG in %s: the emulator never started" % name)
+    if not kinds and not silent:
         print("  none")
     for run in runs:
         for crash in run.crashes:

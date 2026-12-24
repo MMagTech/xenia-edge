@@ -11,13 +11,13 @@
 #                                       0.6 m
 #   SECOND right      wave              forearm up, swinging, until told else
 #   SECOND left       guide             straight out to the side and 45
-#                                       degrees down: held for 3 seconds, it
-#                                       opens the Kinect Guide
+#                                       degrees down: the Kinect Guide gesture,
+#                                       once it is held for 3 seconds
 # Getting there takes 0.6 seconds, or as many as a number at the end says.
 # A title needs a few seconds to find the person, so begin with a rest, and
 # end with one, because the recording starts over.
 #
-# This one waves, moves the hand over a menu, and opens the Guide. It needs
+# This one waves, moves the hand over a menu, and makes the Guide gesture. It needs
 # --seconds 45.
 0  right rest
 6  right wave

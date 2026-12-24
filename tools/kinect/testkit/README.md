@@ -28,7 +28,7 @@ Each tool says how it is used with `--help`.
 
 ## Not tried yet
 
-The tools were tried with a scripted controller in the Avatar Editor, off screen. Not tried yet in this form: recording from a real Kinect, playing a recording to a game, comparing two different builds, and running in a window. If one of them fails for you, that is worth an issue.
+The tools were tried off screen, with a scripted controller in the Avatar Editor and with a drawn person in 4D5308C9 and 58410B79. Not tried yet in this form: recording from a real Kinect, comparing two different builds, and running in a window. If one of them fails for you, that is worth an issue.
 
 Everything the kit writes goes to `kinect-tests` in your home folder, or where `KINECT_TESTS` says, readable by you alone.
 
