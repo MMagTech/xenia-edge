@@ -84,6 +84,8 @@ If you use controllers and something behind the window reacts to them too, put `
 
 ## 4. Replay
 
+Titles that need a Kinect start only with the Xbox 360 system update in the storage folder. Install it once in a storage folder kept for tests (`Tools` > `Install System Files`), and give each run a copy of that folder with `--seed`, and `--profile NAME` for a new profile. `run-title.sh` says so when it is missing.
+
 ```
 tools/kinect/testkit/run-title.sh --build ~/xenia/xenia_edge --title ~/games/game.iso \
   --playback ~/kinect-tests/recordings/bowling.kinrec --seconds 180

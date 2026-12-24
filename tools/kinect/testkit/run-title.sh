@@ -204,6 +204,13 @@ if [ -n "$seed" ]; then
   # Links are followed: nothing in the run may lead back to the original.
   cp -RL "$seed/." "$run/storage/" || die "can't copy $seed"
 fi
+# Nobody is there to answer the screen that offers the system update.
+packages=system/sysext/Content/0000000000000000/FFFE07DF/00008000
+if [ -n "$playback$kinect$synthetic" ] && has "The title needs system files that aren't installed" &&
+  { [ ! -e "$run/storage/$packages/FFFE07DF00000001" ] ||
+    [ ! -e "$run/storage/$packages/FFFE07DF00000002" ]; }; then
+  echo "run-title.sh: a title that needs a Kinect won't start in this run: its storage folder has no system update. Give --seed a folder that has it (Tools > Install System Files), and --profile NAME for a new profile." >&2
+fi
 
 options+=("--log_file=$run/xenia.log")
 add log_to_stdout false
