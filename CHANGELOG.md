@@ -1,0 +1,136 @@
+# Changelog
+
+What this copy adds to and changes in [Xenia Edge](https://github.com/has207/xenia-edge), newest first. Each entry is one state of the `kinect` branch that was played on a TV with a real Kinect. Edge's own changes are not listed: "Based on" says which of its commits an entry stands on.
+
+Each entry opens with what a player notices, and the technical part comes under it.
+
+Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
+
+## 2026-12-24: The Kinect Guide
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/46c36a7f2...2d5422ea9)
+
+### What you'll notice
+
+- **Hold your left arm out in a game and a proper menu opens:** go back to the game, leave it, look at your achievements, sign in or run the Kinect Tuner, all by hand.
+- The menu's screens share one look and fill the TV, on a 4K one too.
+- Closing one of them brings you back to the menu, not to the game.
+- The hand circle no longer shakes. It can trail your hand a little.
+- A new screen waits until you move your hand, so a resting hand doesn't choose anything by mistake.
+
+### Added
+
+- **A Kinect Guide of our own** in place of the plain box behind `XamShowNuiGuideUI`: tiles for back to the game, leave it, achievements, sign in and the Kinect Tuner. A tile is there only when it can do something. It works by hand, mouse, keyboard and controller ([`11193c099`](https://github.com/MMagTech/xenia-edge/commit/11193c099)).
+- **Achievements, Sign in and Kinect Tuner as screens like the Guide** (`nui_achievements_ui`, `nui_signin_ui` and `nui_tuner_ui`, on a shared base, `nui_panel_ui`). They take the same share of the window at any size. The Tuner's says what it does while it looks for the floor ([`de01bccba`](https://github.com/MMagTech/xenia-edge/commit/de01bccba)).
+- **`quit_on_title_exit`** (off): the emulator closes when a title exits to the dashboard or the player leaves it from the Guide. For front ends that start one title at a time ([`11193c099`](https://github.com/MMagTech/xenia-edge/commit/11193c099)).
+
+### Changed
+
+- Closing a screen that was opened from the Guide goes back to the Guide. Opened by a title, it goes back to the title ([`de01bccba`](https://github.com/MMagTech/xenia-edge/commit/de01bccba)).
+- **The hand cursor** in the emulator's own Kinect screens goes through a 1 euro filter, and what is drawn glides to the result on a critically damped spring. It no longer shakes or moves in steps. Titles and the dashboard draw their own cursors and are not affected ([`5c72c3356`](https://github.com/MMagTech/xenia-edge/commit/5c72c3356)).
+- A button keeps the hand while the ring around the cursor touches it, so a tracked hand that trembles past the edge doesn't start the hold over ([`7cb327dda`](https://github.com/MMagTech/xenia-edge/commit/7cb327dda), [`68bfba987`](https://github.com/MMagTech/xenia-edge/commit/68bfba987)).
+- A screen the hand opened chooses nothing until the hand has moved, and one jump of the tracked hand doesn't count as a move. A resting hand could drift onto "Yes, leave" before ([`9fa82bd34`](https://github.com/MMagTech/xenia-edge/commit/9fa82bd34), [`9cd0dc09e`](https://github.com/MMagTech/xenia-edge/commit/9cd0dc09e)).
+- "Create Profile" is no longer offered in the sign-in screen for a hand, since typing a name takes a keyboard ([`7cb327dda`](https://github.com/MMagTech/xenia-edge/commit/7cb327dda)).
+- Edge's own sign-in and achievements windows are as upstream has them again ([`de01bccba`](https://github.com/MMagTech/xenia-edge/commit/de01bccba)).
+
+### Fixed
+
+- Achievements and sign-in came up without the hand in titles that open the Guide for player 0, such as Kinect Sports ([`31263fc32`](https://github.com/MMagTech/xenia-edge/commit/31263fc32)).
+- A on a controller and Return did nothing on a new screen until a direction was pressed, though a tile was marked ([`a4870e4c1`](https://github.com/MMagTech/xenia-edge/commit/a4870e4c1)).
+
+### Known problems
+
+- The hand cursor trails a little behind the hand.
+- Not tried yet: these screens with a real controller, and a title that opens the sign-in by itself since the new look.
+
+## 2026-12-24: First version in one place
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/26bd53a16...46c36a7f2)
+
+dcwestra's Kinect and avatar work, moved onto a current Xenia Edge, with everything added to it since. Who each part comes from is in [Credits and sources](docs/kinect.md#credits-and-sources).
+
+### What you'll notice
+
+- **Play Kinect games with a real Xbox 360 Kinect.** The game sees you, follows your hands and tilts the sensor by itself.
+- **Your own Xbox avatar** is in the games that show one, and the console's Avatar Editor changes it.
+- **The Xbox 360 dashboard** can be used by hand and by voice.
+- **Voice commands** work in a quiet room.
+- **Games can know you by your face** and sign you in. Not every time yet.
+- **Hold your left arm out to leave a game**, without touching a controller.
+- The Kinect's lights go off when you close the emulator.
+- The Gunstringer no longer stops soon after its start.
+
+### Kinect: camera and motor
+
+- **Kinect for Xbox 360 on Linux through libusb** (tested with model 1414): depth, color, tilt motor and accelerometer behind the console's camera device, for titles' own skeleton tracking. Built without libusb's development files ([`419d8e19d`](https://github.com/MMagTech/xenia-edge/commit/419d8e19d), [`b387742a6`](https://github.com/MMagTech/xenia-edge/commit/b387742a6)).
+- **Color exposure as titles ask** (`kinect_color_exposure`, on): camera request 0x23 sets the sensor's exposure time, gains and metering window, and 0x24 reads back what it holds. The console's tone curve and start-up registers are written too ([`2791a7da5`](https://github.com/MMagTech/xenia-edge/commit/2791a7da5), [`ca6237629`](https://github.com/MMagTech/xenia-edge/commit/ca6237629), [`e0ae6dd19`](https://github.com/MMagTech/xenia-edge/commit/e0ae6dd19), [`7b31183f0`](https://github.com/MMagTech/xenia-edge/commit/7b31183f0), [`c81a2bfd4`](https://github.com/MMagTech/xenia-edge/commit/c81a2bfd4), [`4b5de4c2d`](https://github.com/MMagTech/xenia-edge/commit/4b5de4c2d)).
+- **Color window at full detail** (`kinect_full_detail_window`, on): the part of the picture a title zooms in on comes from the sensor's 1280x960 picture, at 30 frames a second, where it was enlarged from 640x480 ([`2d2f0aca7`](https://github.com/MMagTech/xenia-edge/commit/2d2f0aca7)).
+- **A stopped color stream is found and started again** at the same view, within the one second a title waits for a face picture. Nothing else is written to the color chip while a view comes in, which was the cause ([`ed233d281`](https://github.com/MMagTech/xenia-edge/commit/ed233d281), [`e685388b1`](https://github.com/MMagTech/xenia-edge/commit/e685388b1), [`98b8bd27f`](https://github.com/MMagTech/xenia-edge/commit/98b8bd27f), [`5787f8b12`](https://github.com/MMagTech/xenia-edge/commit/5787f8b12), [`7e240fc5e`](https://github.com/MMagTech/xenia-edge/commit/7e240fc5e), [`f1d23e0b3`](https://github.com/MMagTech/xenia-edge/commit/f1d23e0b3), [`15ee057a4`](https://github.com/MMagTech/xenia-edge/commit/15ee057a4)).
+- **Color matched to depth by the sensor's own numbers** (`kinect_color_matching`, on): titles get color untouched and the sensor's registration data, as on the console. Off, color is enlarged and shifted by a fixed amount ([`36da84569`](https://github.com/MMagTech/xenia-edge/commit/36da84569)).
+- **Depth table from the sensor's own calibration** (request 0x18), for 0.8 to 4 m, in place of one formula for every sensor ([`24bc1c763`](https://github.com/MMagTech/xenia-edge/commit/24bc1c763)).
+- **Tilt status as xam hands it:** the motor is read every 15 ms on a thread of its own, with means over 30 and 60 reads, the motor's states, the "floor forgotten" latch, and gravity turned to the remembered floor. A title's main thread no longer waits on USB ([`365bb3e76`](https://github.com/MMagTech/xenia-edge/commit/365bb3e76), [`f25f39eb2`](https://github.com/MMagTech/xenia-edge/commit/f25f39eb2), [`75fe15cf9`](https://github.com/MMagTech/xenia-edge/commit/75fe15cf9), [`addb77211`](https://github.com/MMagTech/xenia-edge/commit/addb77211), [`36a6db1ef`](https://github.com/MMagTech/xenia-edge/commit/36a6db1ef)).
+- The sensor is left stopped, with projector and light off, on a signal, when the window is closed and when a title ends the process ([`e6a2cc326`](https://github.com/MMagTech/xenia-edge/commit/e6a2cc326), [`a982d3a15`](https://github.com/MMagTech/xenia-edge/commit/a982d3a15), [`8935150ac`](https://github.com/MMagTech/xenia-edge/commit/8935150ac)).
+- Register writes the camera doesn't answer are tried up to four times ([`5e46242c5`](https://github.com/MMagTech/xenia-edge/commit/5e46242c5)).
+- With no sensor, a title gets xam's answers and the player a box that says so. With `allow_nui_initialization` off, every answer is Xenia Edge's ([`53c69d074`](https://github.com/MMagTech/xenia-edge/commit/53c69d074), [`9241be3f0`](https://github.com/MMagTech/xenia-edge/commit/9241be3f0), [`e535033ac`](https://github.com/MMagTech/xenia-edge/commit/e535033ac)).
+
+### Kinect: players, faces and sign-in
+
+- **Each player signs in as their own profile**, enrolled in their own slot. The box a title opens shows only the profiles and a way out, so nobody's face is saved to someone else's profile ([`b872b1be8`](https://github.com/MMagTech/xenia-edge/commit/b872b1be8), [`f63d4ce73`](https://github.com/MMagTech/xenia-edge/commit/f63d4ce73), [`ff1b5b202`](https://github.com/MMagTech/xenia-edge/commit/ff1b5b202)).
+- **Slots and the Kinect ID session number live for one run of the emulator**, as on a console until it is switched off. Titles look at a saved face only while its profile holds no slot, so slots kept in a file had stopped faces from being recognized ([`20abd4c24`](https://github.com/MMagTech/xenia-edge/commit/20abd4c24), [`b6e6d7702`](https://github.com/MMagTech/xenia-edge/commit/b6e6d7702), [`09c310c53`](https://github.com/MMagTech/xenia-edge/commit/09c310c53)).
+- xam's own five face settings are answered by name (message 0x2C00C) ([`8b61a345f`](https://github.com/MMagTech/xenia-edge/commit/8b61a345f), [`398f447f4`](https://github.com/MMagTech/xenia-edge/commit/398f447f4)).
+- Changes of a binding reach the title's identity runtime at once and one after the other, and none is left running when the title ends ([`065aa8055`](https://github.com/MMagTech/xenia-edge/commit/065aa8055), [`db1f115bf`](https://github.com/MMagTech/xenia-edge/commit/db1f115bf)).
+- **The console's Kinect ID setup (584D07D7) runs:** the biometric calls, the system package lookup and the player count its wave step needs ([`31d8d98b9`](https://github.com/MMagTech/xenia-edge/commit/31d8d98b9), [`47b06fb04`](https://github.com/MMagTech/xenia-edge/commit/47b06fb04), [`dec3e755c`](https://github.com/MMagTech/xenia-edge/commit/dec3e755c), [`683b5626e`](https://github.com/MMagTech/xenia-edge/commit/683b5626e)).
+- **The Guide gesture** (`kinect_guide_gesture`, on): the left arm out and 45 degrees down for 3 seconds, found in titles' skeleton frames with xam's limits ([`766016df5`](https://github.com/MMagTech/xenia-edge/commit/766016df5), [`47dc5a3fe`](https://github.com/MMagTech/xenia-edge/commit/47dc5a3fe)).
+- Under a system screen, titles are told so (0x8301000B) and whom to follow meanwhile. Under the sign-in their frames go on ([`94a1cb663`](https://github.com/MMagTech/xenia-edge/commit/94a1cb663), [`52fecc391`](https://github.com/MMagTech/xenia-edge/commit/52fecc391), [`b259017f1`](https://github.com/MMagTech/xenia-edge/commit/b259017f1)).
+- `XamShowNuiControllerRequiredUI` and message box type 7 show the "use a controller" box. The Friends, Party and Community Sessions screens are refused, as without Xbox Live; a title that opened one crashed before ([`fed48ff56`](https://github.com/MMagTech/xenia-edge/commit/fed48ff56), [`bfc87785a`](https://github.com/MMagTech/xenia-edge/commit/bfc87785a), [`a64f67e18`](https://github.com/MMagTech/xenia-edge/commit/a64f67e18)).
+
+### Kinect: Tuner and calibration
+
+- **The Tuner's floor and tilt step** (`kinect_tuner_step`, on) lets the running title's own Kinect runtime find the floor, and keeps the result in console setting 7/9, which lasts between runs. `kinect_tuner_step_at_start` (off) runs it once without a box, for front ends ([`06b3e5564`](https://github.com/MMagTech/xenia-edge/commit/06b3e5564), [`31053dec5`](https://github.com/MMagTech/xenia-edge/commit/31053dec5), [`598018882`](https://github.com/MMagTech/xenia-edge/commit/598018882), [`480a1f3b7`](https://github.com/MMagTech/xenia-edge/commit/480a1f3b7)).
+- **The Tuner's menu** opens the console's own background noise test and calibration card in the installed dashboard ([`0bd4d0a84`](https://github.com/MMagTech/xenia-edge/commit/0bd4d0a84), [`c6d2d21ad`](https://github.com/MMagTech/xenia-edge/commit/c6d2d21ad), [`a05a5bac4`](https://github.com/MMagTech/xenia-edge/commit/a05a5bac4), [`9ad23565a`](https://github.com/MMagTech/xenia-edge/commit/9ad23565a)).
+- **The calibration card measures and its result is kept**, in a file on the computer; nothing is stored in the sensor. The lens numbers fit the picture titles get ([`7e03b2d15`](https://github.com/MMagTech/xenia-edge/commit/7e03b2d15), [`66bd414cc`](https://github.com/MMagTech/xenia-edge/commit/66bd414cc), [`0f9bd0a72`](https://github.com/MMagTech/xenia-edge/commit/0f9bd0a72), [`40ca2e479`](https://github.com/MMagTech/xenia-edge/commit/40ca2e479), [`c075897b5`](https://github.com/MMagTech/xenia-edge/commit/c075897b5)).
+
+### Kinect: microphones and voice
+
+- **The microphone array** (`kinect_microphone`, `kinect_microphone_gain`), for voice commands. It needs the console's audio firmware, which you supply: `kinect_audio_firmware_path` ([`7c675add0`](https://github.com/MMagTech/xenia-edge/commit/7c675add0), [`2260cc0ee`](https://github.com/MMagTech/xenia-edge/commit/2260cc0ee)).
+- The array's state and calibration as the Tuner's sound part asks for them. `kinect_send_microphone_calibration` (off) sends the kept result to the sensor ([`6fb013944`](https://github.com/MMagTech/xenia-edge/commit/6fb013944), [`758cc0ea7`](https://github.com/MMagTech/xenia-edge/commit/758cc0ea7)).
+- `kinect_sensor_echo_cancellation` (off): the sensor takes the sound being played out of its own mix. It changes a copy of the firmware in the sensor's working memory only ([`cfef8a575`](https://github.com/MMagTech/xenia-edge/commit/cfef8a575)).
+
+### Dashboard
+
+- **The dashboard can be used by hand:** `XamNuiSkeletonScoreUpdate` and `XamNuiSkeletonGetBestSkeletonIndex` as xam does them, without which it saw a player and never gave them the cursor ([`1715e9cf0`](https://github.com/MMagTech/xenia-edge/commit/1715e9cf0), [`1d07aeae7`](https://github.com/MMagTech/xenia-edge/commit/1d07aeae7)).
+- `XdfLoadXex`, `XdfLoadXexFromCache` and `XamPackageManagerGetExperienceMode`, which load its Kinect library and plug-ins ([`c6d2d21ad`](https://github.com/MMagTech/xenia-edge/commit/c6d2d21ad), [`a05a5bac4`](https://github.com/MMagTech/xenia-edge/commit/a05a5bac4)).
+
+### Avatars
+
+- **Xbox avatars in titles** (`allow_avatar_initialization`), built from the system's avatar asset pack, which you supply (`avatar_asset_pack_path`) or a disc installs. Generated avatars are saved to the profile ([`7f8dd9caa`](https://github.com/MMagTech/xenia-edge/commit/7f8dd9caa), [`de735ec44`](https://github.com/MMagTech/xenia-edge/commit/de735ec44)).
+- **Models:** vertices on xam's lattice, joined seams, shape overrides, bodies hidden under clothes, height and weight in the skeleton, and the light on the edges ([`8e230f086`](https://github.com/MMagTech/xenia-edge/commit/8e230f086), [`6e9bc45b2`](https://github.com/MMagTech/xenia-edge/commit/6e9bc45b2), [`4f80f0e47`](https://github.com/MMagTech/xenia-edge/commit/4f80f0e47), [`d58d32352`](https://github.com/MMagTech/xenia-edge/commit/d58d32352), [`78fae3ade`](https://github.com/MMagTech/xenia-edge/commit/78fae3ade), [`e0b8230bd`](https://github.com/MMagTech/xenia-edge/commit/e0b8230bd)).
+- **Animations** from the pack, and the dashboard's own from the system files ([`39744e7a3`](https://github.com/MMagTech/xenia-edge/commit/39744e7a3), [`84c7472d1`](https://github.com/MMagTech/xenia-edge/commit/84c7472d1)).
+- **The console's Avatar Editor (584D07D1) works:** item lists, its coordinate mode, gamer picture backgrounds and saving ([`fb57fb78b`](https://github.com/MMagTech/xenia-edge/commit/fb57fb78b), [`8766aa2ab`](https://github.com/MMagTech/xenia-edge/commit/8766aa2ab), [`bc7890bf1`](https://github.com/MMagTech/xenia-edge/commit/bc7890bf1), [`b4b35e25b`](https://github.com/MMagTech/xenia-edge/commit/b4b35e25b), [`ed945d091`](https://github.com/MMagTech/xenia-edge/commit/ed945d091)).
+- **Avatar awards and props:** what titles give is stored, listed and can be worn ([`de159cfca`](https://github.com/MMagTech/xenia-edge/commit/de159cfca), [`e2ccd014c`](https://github.com/MMagTech/xenia-edge/commit/e2ccd014c)).
+- Random avatars use the console's chances and palettes ([`dd314f019`](https://github.com/MMagTech/xenia-edge/commit/dd314f019)).
+
+### Emulator
+
+- **Fixed a deadlock of the global lock** when a waiting guest fiber went on on another host thread. The Gunstringer stopped soon after its start in about every other run ([`ecf4824fe`](https://github.com/MMagTech/xenia-edge/commit/ecf4824fe)).
+- Sound: a title goes on without it after 5 seconds when the host's sound server doesn't answer, where it hung ([`125bdc92f`](https://github.com/MMagTech/xenia-edge/commit/125bdc92f)).
+- Title keys from a file you supply (`title_keys_path`), which Dance Central 2 and 3 need ([`0cd19ad78`](https://github.com/MMagTech/xenia-edge/commit/0cd19ad78)).
+- Resolves whose rectangle comes from vertex fetch ([`18796d0d5`](https://github.com/MMagTech/xenia-edge/commit/18796d0d5)).
+- `XamWriteGamerTile` sets the thread's last error, which Fruit Ninja Kinect relies on ([`b7bf81f7f`](https://github.com/MMagTech/xenia-edge/commit/b7bf81f7f)).
+- Timing: delays under a millisecond, absolute delays, a guest clock without drift, and cheaper yields and locks ([`89e9e89ba`](https://github.com/MMagTech/xenia-edge/commit/89e9e89ba), [`8b5c57e11`](https://github.com/MMagTech/xenia-edge/commit/8b5c57e11), [`67af2b8be`](https://github.com/MMagTech/xenia-edge/commit/67af2b8be), [`afeafc291`](https://github.com/MMagTech/xenia-edge/commit/afeafc291)).
+- Memory: read-back output no longer faults on the guest's page protection, and the old protection comes from the page table ([`df8b76903`](https://github.com/MMagTech/xenia-edge/commit/df8b76903), [`caab87c3d`](https://github.com/MMagTech/xenia-edge/commit/caab87c3d)).
+- Vulkan: the pipeline cache is saved once a minute through a temporary file, and software renderers are tried last ([`a8f96f823`](https://github.com/MMagTech/xenia-edge/commit/a8f96f823), [`02c5f8752`](https://github.com/MMagTech/xenia-edge/commit/02c5f8752)).
+- Linux: TERM and Ctrl+C end the emulator, no menu bar over a fullscreen title, `Event::Query` works, and real-time priorities only with `linux_realtime_thread_priority` (off) ([`409342a90`](https://github.com/MMagTech/xenia-edge/commit/409342a90), [`fa4e8864c`](https://github.com/MMagTech/xenia-edge/commit/fa4e8864c), [`7ea2396c1`](https://github.com/MMagTech/xenia-edge/commit/7ea2396c1), [`d02a0d222`](https://github.com/MMagTech/xenia-edge/commit/d02a0d222)).
+
+### Testing and logs
+
+- Recordings of the sensor and their playback: `kinect_record_path`, `kinect_playback_path`, `kinect_microphone_playback_path`. **A recording shows the room and whoever is in it.** ([`419d8e19d`](https://github.com/MMagTech/xenia-edge/commit/419d8e19d), [`605052c50`](https://github.com/MMagTech/xenia-edge/commit/605052c50)).
+- `kinect_skeleton_log` and `kinect_timing_log` write CSV files. `log_kinect` writes camera requests to the log and **saves pictures of the room** ([`ebdf65ede`](https://github.com/MMagTech/xenia-edge/commit/ebdf65ede), [`24a3bab31`](https://github.com/MMagTech/xenia-edge/commit/24a3bab31), [`0cc3086c0`](https://github.com/MMagTech/xenia-edge/commit/0cc3086c0)).
+- A test kit in `tools/kinect/testkit`, and settings for runs with nobody there: `test_input_script`, `kinect_test_profiles`, `kinect_test_match_nobody`, `kinect_test_record_motor` ([`909d67d39`](https://github.com/MMagTech/xenia-edge/commit/909d67d39), [`eb5c98ff2`](https://github.com/MMagTech/xenia-edge/commit/eb5c98ff2), [`ca0ab84a5`](https://github.com/MMagTech/xenia-edge/commit/ca0ab84a5), [`5b7087c32`](https://github.com/MMagTech/xenia-edge/commit/5b7087c32)).
+
+### Known problems
+
+- Only model 1414, and a real sensor only on Linux.
+- Kinect ID setup can fail at its last check, and titles don't always know a saved face.
+- Kinect ID setup draws uncapped, which starves its tracking. Start it with `--framerate_limit=60`.
+- Settings > Profile in the dashboard opens nothing, and there is no on-screen keyboard.

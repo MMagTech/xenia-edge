@@ -61,6 +61,7 @@ The whole list is on the [issues page](https://github.com/MMagTech/xenia-edge/is
 ## Try it, or help
 
 - **Set it up:** [Kinect for Xbox 360](#kinect-for-xbox-360), further down. There are no ready-made downloads of this copy yet, so you [build it yourself](docs/building.md). The downloads linked below are Xenia Edge's own and don't have this work.
+- **What changed, version by version:** [CHANGELOG.md](CHANGELOG.md)
 - **What was checked, and how:** [docs/kinect.md](docs/kinect.md)
 - **Test it, even without a Kinect:** [docs/kinect-testing.md](docs/kinect-testing.md)
 - **What would help most:** another Kinect, a second player, other games and graphics cards, a real Xbox 360 to compare with, and someone who knows Windows.
