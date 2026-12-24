@@ -138,6 +138,18 @@ FAQ
 
 This copy plays Kinect games with a real Kinect for Xbox 360 (model 1414) on Linux. Kinect games find the players themselves, with code on the disc. The console only hands them the camera's pictures and a few services, and that is what is added here: the depth and color cameras, the tilt motor, the light, the microphones, Kinect ID, the system's Kinect boxes with a hand cursor, and the Xbox avatars games show for their players. What each game does, and what is still missing, is in [docs/kinect.md](docs/kinect.md).
 
+### What you need to supply
+
+This copy contains no games, no Microsoft files and no keys. Kinect games run without most of the extras below. Each one only turns on what stands beside it.
+
+| You bring | Where it comes from | What it turns on | Without it |
+|---|---|---|---|
+| Kinect games | Your own discs | Playing them | Nothing to play |
+| The Xbox 360 system files | Microsoft's own system update, free. In the emulator: `Tools` > `Install System Files` > `Download & Install...` | The Xbox 360 dashboard by hand and voice, the Avatar Editor, Kinect ID setup (saving your face), and the Kinect Tuner's background noise and calibration card parts | Games still play, started from the emulator's own list |
+| The Kinect's microphone firmware | The same system update, see step 4 of [Setting it up](#setting-it-up) | Voice commands | Everything but voice |
+| An avatar pack | Many Kinect game discs carry one. The first such game you start installs it for all the others | Your avatar in games | Avatars stay empty |
+| A title keys file | Not included, and we can't say where to get one. See [Title keys file](#title-keys-file) | *Dance Central 2* and *3* | Those two stop at the loading screen |
+
 ### Setting it up
 
 1. Plug the Kinect in with its power and USB adapter. `libusb-1.0` must be installed; most distributions have it.
