@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -366,6 +367,7 @@ void KinectCursor::BeginFrame() {
   const ImVec2 window_size = ImGui::GetWindowSize();
   pos_x_ = window_pos.x + (x * 1.4f - 0.2f) * window_size.x;
   pos_y_ = window_pos.y + (y * 1.4f - 0.2f) * window_size.y;
+  window_height_ = window_size.y;
   active_ = true;
 }
 
@@ -424,10 +426,18 @@ int32_t KinectCursor::EndFrame(float radius) {
       hovered_ = -1;
     } else if (stale_hover_ == -2) {
       stale_hover_ = hovered_;
+      rest_x_ = pos_x_;
+      rest_y_ = pos_y_;
     } else if (hovered_ != stale_hover_) {
       stale_hover_ = -1;
     }
-    if (stale_hover_ >= 0) {
+    // More than a resting hand drifts.
+    if (stale_hover_ != -2 &&
+        std::hypot(pos_x_ - rest_x_, pos_y_ - rest_y_) >
+            window_height_ * 0.15f) {
+      resting_ = false;
+    }
+    if (stale_hover_ >= 0 || resting_) {
       hovered_ = -1;
     }
   }

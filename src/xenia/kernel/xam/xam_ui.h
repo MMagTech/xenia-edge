@@ -61,9 +61,10 @@ class XamGamepadDialog : public xe::ui::ImGuiGamepadDialog {
 // over one for a moment choosing it, as on a console.
 class KinectCursor {
  public:
-  // With fresh_hover_only, the button the hand is over when the dialog opens
-  // can't be chosen until the hand has left it once: for a dialog that opens
-  // where the hand has just chosen something else.
+  // With fresh_hover_only, nothing can be chosen until the hand has moved from
+  // where it was when the dialog opened, nor the button it was over until the
+  // hand has left it once: for a dialog that opens where the hand has just
+  // chosen something else.
   void Enable(uint32_t tracking_id, bool fresh_hover_only = false) {
     enabled_ = true;
     tracking_id_ = tracking_id;
@@ -98,6 +99,12 @@ class KinectCursor {
   // The button under the hand when the dialog opened, while the hand stays
   // on it; -2 before the hand's first frame.
   int32_t stale_hover_ = -2;
+  // With fresh_hover_only: whether the hand is still where it was when the
+  // dialog opened, and where that is.
+  bool resting_ = true;
+  float rest_x_ = 0.0f;
+  float rest_y_ = 0.0f;
+  float window_height_ = 0.0f;
   std::chrono::steady_clock::time_point hold_start_;
   std::chrono::steady_clock::time_point auto_start_;
   int32_t auto_button_ = -1;
