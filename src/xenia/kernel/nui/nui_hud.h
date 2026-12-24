@@ -18,6 +18,8 @@
 #include <cstdio>
 #include <mutex>
 
+#include "xenia/kernel/nui/nui_hand_cursor.h"
+
 namespace xe {
 namespace kernel {
 namespace nui {
@@ -107,11 +109,13 @@ class NuiHud {
   std::mutex mutex_;
   Skeleton skeletons_[kSkeletonCount] = {};
   std::chrono::steady_clock::time_point frame_time_;
-  // The cursor's hand and its smoothed position.
+  // The cursor's player and hand, when it was last asked for, and the frame it
+  // has the hand's position from.
   uint32_t cursor_tracking_id_ = 0;
   int cursor_hand_ = -1;
-  float cursor_x_ = 0.5f;
-  float cursor_y_ = 0.5f;
+  HandCursor cursor_;
+  std::chrono::steady_clock::time_point cursor_asked_time_;
+  std::chrono::steady_clock::time_point cursor_frame_time_;
 
   GuideSlot guide_slots_[kSkeletonCount];
   std::chrono::steady_clock::time_point guide_frame_time_;

@@ -64,7 +64,8 @@ constexpr float kReachY = 0.4f;
 constexpr float kCenterBelowShoulders = 0.15f;
 // A hand has to be this much further forward than the other to take over.
 constexpr float kHandSwitchDistance = 0.1f;
-constexpr float kSmoothing = 0.35f;
+// Not asked for longer than this, the cursor starts anew at the hand.
+constexpr auto kCursorTimeout = std::chrono::seconds(1);
 constexpr auto kFrameTimeout = std::chrono::milliseconds(300);
 
 // The Kinect Guide gesture, as xam 17559 looks for it (0x816AC688 and the
@@ -457,21 +458,28 @@ bool NuiHud::GetHandCursor(uint32_t tracking_id, float& x_out, float& y_out) {
     }
   }
   const Joint& pointing = skeleton->joints[hand];
-  const float x =
-      std::clamp(0.5f + (pointing.x - shoulders.x) / kReachX, 0.0f, 1.0f);
-  const float y = std::clamp(
-      0.5f - (pointing.y - (shoulders.y - kCenterBelowShoulders)) / kReachY,
-      0.0f, 1.0f);
-  if (hand != cursor_hand_) {
+  const auto now = std::chrono::steady_clock::now();
+  if (hand != cursor_hand_ || now - cursor_asked_time_ > kCursorTimeout) {
     cursor_hand_ = hand;
-    cursor_x_ = x;
-    cursor_y_ = y;
-  } else {
-    cursor_x_ += (x - cursor_x_) * kSmoothing;
-    cursor_y_ += (y - cursor_y_) * kSmoothing;
+    cursor_.Reset();
+    cursor_frame_time_ = {};
   }
-  x_out = cursor_x_;
-  y_out = cursor_y_;
+  if (cursor_frame_time_ != frame_time_) {
+    // No farther than the cursor's range, or it would take its time to come
+    // back from outside.
+    cursor_.AddPosition(
+        {std::clamp(pointing.x - shoulders.x, kReachX * -0.5f, kReachX * 0.5f),
+         std::clamp(pointing.y - (shoulders.y - kCenterBelowShoulders),
+                    kReachY * -0.5f, kReachY * 0.5f)},
+        std::chrono::duration<float>(frame_time_ - cursor_frame_time_).count(),
+        pointing.state == 1);
+    cursor_frame_time_ = frame_time_;
+  }
+  const HandCursor::Position shown = cursor_.Advance(
+      std::chrono::duration<float>(now - cursor_asked_time_).count());
+  cursor_asked_time_ = now;
+  x_out = std::clamp(0.5f + shown.x / kReachX, 0.0f, 1.0f);
+  y_out = std::clamp(0.5f - shown.y / kReachY, 0.0f, 1.0f);
   return true;
 }
 
