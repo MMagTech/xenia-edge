@@ -106,7 +106,8 @@ void NuiMicrophones::OpenSource() {
     calibration.clear();
   }
   std::unique_ptr<KinectMicrophones> source = KinectMicrophones::Open(
-      emulator->audio_system(), emulator->content_root(), calibration);
+      emulator->audio_system(), emulator->content_root(),
+      emulator->system_files_path(), calibration);
   std::lock_guard<std::mutex> lock(mutex_);
   if (!stopping_) {
     source_ = std::move(source);

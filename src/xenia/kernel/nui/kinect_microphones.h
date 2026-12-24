@@ -60,6 +60,14 @@ class MicrophoneWindowQueue {
   bool primed_ = false;
 };
 
+// The Kinect's audio firmware (audios.bin): from kinect_audio_firmware_path if
+// set, else from the system package FFFE07DF00000001 of the system files
+// installed in `system_files_path`, or installed under `content_root`. Empty if
+// there's none.
+std::vector<uint8_t> FindAudioFirmware(
+    const std::filesystem::path& content_root,
+    const std::filesystem::path& system_files_path);
+
 // Where the microphone windows come from: the Kinect's own microphone array
 // (kinect_microphone).
 class KinectMicrophones {
@@ -72,11 +80,11 @@ class KinectMicrophones {
   static constexpr uint32_t kCalibrationSize = 0x64014;
 
   // Null if there's nothing to record from. The Kinect's audio device needs
-  // its firmware, which comes from kinect_audio_firmware_path or the system
-  // package FFFE07DF00000001 installed under `content_root`. `calibration` is
-  // sent to the firmware before the microphones stream; empty for none.
+  // its firmware, see FindAudioFirmware. `calibration` is sent to the firmware
+  // before the microphones stream; empty for none.
   static std::unique_ptr<KinectMicrophones> Open(
       apu::AudioSystem* audio_system, const std::filesystem::path& content_root,
+      const std::filesystem::path& system_files_path,
       const std::vector<uint8_t>& calibration);
   virtual ~KinectMicrophones() = default;
 

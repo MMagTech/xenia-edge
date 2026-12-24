@@ -44,7 +44,9 @@ DEFINE_path(kinect_audio_firmware_path, "",
             "The Kinect's audio firmware, which its microphones need: "
             "audios.bin, or the system package FFFE07DF00000001 it's in, from "
             "the $SystemUpdate folder of an Xbox 360 system update. Without "
-            "it, that package installed with File > Install Content is used.",
+            "it, the one of the installed system files (Tools > Install System "
+            "Files) is used, or that package installed with File > Install "
+            "Content.",
             "Kernel");
 DEFINE_int32(kinect_microphone_gain, 8,
              "Multiply the Kinect's microphone samples by this: they come off "
@@ -149,8 +151,11 @@ bool ReadFirmwareFromPackage(const std::filesystem::path& path,
   return XSUCCEEDED(status) && bytes_read == data.size();
 }
 
+}  // namespace
+
 std::vector<uint8_t> FindAudioFirmware(
-    const std::filesystem::path& content_root) {
+    const std::filesystem::path& content_root,
+    const std::filesystem::path& system_files_path) {
   std::vector<uint8_t> data;
   if (!cvars::kinect_audio_firmware_path.empty()) {
     const std::filesystem::path& path = cvars::kinect_audio_firmware_path;
@@ -164,7 +169,15 @@ std::vector<uint8_t> FindAudioFirmware(
         xe::strip_pii(xe::path_to_utf8(path)));
     return {};
   }
-  // Where File > Install Content puts the system package's files.
+  // Where Tools > Install System Files puts the package.
+  if (ReadFirmwareFromPackage(system_files_path / "sysext" / "Content" /
+                                  "0000000000000000" / "FFFE07DF" / "00008000" /
+                                  "FFFE07DF00000001",
+                              data) &&
+      IsAudioFirmware(data)) {
+    return data;
+  }
+  // Where File > Install Content puts the package's files.
   const std::filesystem::path installed =
       content_root / "0000000000000000" / "FFFE07DF" / "00008000";
   std::error_code ec;
@@ -177,6 +190,8 @@ std::vector<uint8_t> FindAudioFirmware(
   }
   return {};
 }
+
+namespace {
 
 #if XE_PLATFORM_LINUX
 
@@ -257,6 +272,7 @@ class KinectMicrophonesLinux : public KinectMicrophones {
   }
 
   bool Initialize(const std::filesystem::path& content_root,
+                  const std::filesystem::path& system_files_path,
                   const std::vector<uint8_t>& calibration) {
     if (!usb_.Load() || usb_.libusb_init(&context_) < 0) {
       context_ = nullptr;
@@ -274,12 +290,12 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     if (InterfaceCount() < 2) {
       // Still the boot loader: the firmware is lost whenever the sensor loses
       // power.
-      std::vector<uint8_t> firmware = FindAudioFirmware(content_root);
+      std::vector<uint8_t> firmware =
+          FindAudioFirmware(content_root, system_files_path);
       if (firmware.empty()) {
         XELOGW(
-            "Kinect: the microphones need the Kinect's audio firmware; set "
-            "kinect_audio_firmware_path to audios.bin, or to the package "
-            "FFFE07DF00000001 from an Xbox 360 system update");
+            "Kinect: the microphones need the Kinect's audio firmware, which "
+            "comes with the system files (Tools > Install System Files)");
         return false;
       }
       if (cvars::kinect_sensor_echo_cancellation) {
@@ -821,9 +837,10 @@ class KinectMicrophonesLinux : public KinectMicrophones {
 
 std::unique_ptr<KinectMicrophones> OpenKinectMicrophones(
     const std::filesystem::path& content_root,
+    const std::filesystem::path& system_files_path,
     const std::vector<uint8_t>& calibration) {
   auto microphones = std::make_unique<KinectMicrophonesLinux>();
-  if (!microphones->Initialize(content_root, calibration)) {
+  if (!microphones->Initialize(content_root, system_files_path, calibration)) {
     return nullptr;
   }
   return microphones;
@@ -833,6 +850,7 @@ std::unique_ptr<KinectMicrophones> OpenKinectMicrophones(
 
 std::unique_ptr<KinectMicrophones> OpenKinectMicrophones(
     const std::filesystem::path& content_root,
+    const std::filesystem::path& system_files_path,
     const std::vector<uint8_t>& calibration) {
   return nullptr;
 }
@@ -910,6 +928,7 @@ class KinectMicrophonesPlayback : public KinectMicrophones {
 
 std::unique_ptr<KinectMicrophones> KinectMicrophones::Open(
     apu::AudioSystem* audio_system, const std::filesystem::path& content_root,
+    const std::filesystem::path& system_files_path,
     const std::vector<uint8_t>& calibration) {
   const std::string& mode = cvars::kinect_microphone;
   std::unique_ptr<KinectMicrophones> microphones;
@@ -919,7 +938,8 @@ std::unique_ptr<KinectMicrophones> KinectMicrophones::Open(
       microphones = std::move(playback);
     }
   } else if (mode == "auto" || mode == "kinect") {
-    microphones = OpenKinectMicrophones(content_root, calibration);
+    microphones =
+        OpenKinectMicrophones(content_root, system_files_path, calibration);
   }
   if (microphones) {
     XELOGI("Kinect: titles hear the {}", microphones->name());
