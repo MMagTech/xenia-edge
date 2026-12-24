@@ -90,6 +90,8 @@ class KinectCursor {
   bool active_ = false;
   float pos_x_ = 0.0f;
   float pos_y_ = 0.0f;
+  // Of the ring around the hand, as of the last EndFrame.
+  float radius_ = 0.0f;
   int32_t hovered_ = -1;
   int32_t held_ = -1;
   bool fresh_hover_only_ = false;

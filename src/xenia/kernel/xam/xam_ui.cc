@@ -378,12 +378,11 @@ void KinectCursor::TrackItem(int32_t id) {
   }
   const ImVec2 min = ImGui::GetItemRectMin();
   const ImVec2 max = ImGui::GetItemRectMax();
-  // No hand is still: the item it is on keeps it a little past its edges, even
-  // over the next one, so that a tremble doesn't start the hold over, or count
-  // as having left the button the dialog opened under.
-  const float margin = id == held_ || id == stale_hover_
-                           ? ImGui::GetFontSize() * 1.25f
-                           : 0.0f;
+  // No hand is still: the item it is on keeps it for as long as the ring around
+  // the hand touches it, even over the next one, so that a tremble doesn't
+  // start the hold over, or count as having left the button the dialog opened
+  // under.
+  const float margin = id == held_ || id == stale_hover_ ? radius_ : 0.0f;
   if (pos_x_ >= min.x - margin && pos_x_ < max.x + margin &&
       pos_y_ >= min.y - margin && pos_y_ < max.y + margin) {
     hovered_ = id;
@@ -394,6 +393,10 @@ int32_t KinectCursor::EndFrame(float radius) {
   if (!enabled_) {
     return -1;
   }
+  if (radius <= 0.0f) {
+    radius = ImGui::GetFontSize() * 1.2f;
+  }
+  radius_ = radius;
   const auto now = std::chrono::steady_clock::now();
   // For testing with a Kinect recording, which can't aim at a button.
   if (!cvars::kinect_dialog_auto_buttons.empty()) {
@@ -440,9 +443,6 @@ int32_t KinectCursor::EndFrame(float radius) {
   }
   const ImVec2 pos(pos_x_, pos_y_);
   ImDrawList* draw_list = ImGui::GetForegroundDrawList();
-  if (radius <= 0.0f) {
-    radius = ImGui::GetFontSize() * 1.2f;
-  }
   // White on a dark disc, to be seen on light and dark buttons alike.
   const float thickness = radius * 0.2f;
   draw_list->AddCircleFilled(pos, radius + thickness * 0.5f,
