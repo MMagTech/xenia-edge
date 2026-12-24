@@ -134,7 +134,7 @@ class NuiPanelUI : public XamGamepadDialog {
   void DrawMoveHelp() const;
 
   // Draws a tile and takes a press on it. The first tile a panel draws has a
-  // controller's focus at first.
+  // controller's focus at first, and again when the one that had it is gone.
   void DrawTile(int32_t id, const Rect& rect, const TileLook& look);
 
   // "1250" as "1,250".
@@ -152,10 +152,13 @@ class NuiPanelUI : public XamGamepadDialog {
   KinectCursor kinect_cursor_;
   // Drawn as selected, -1 for none.
   int32_t selected_tile_ = -1;
+  // Whether this frame drew it, and whether the last one didn't.
+  bool selected_is_drawn_ = false;
+  bool selected_is_gone_ = false;
   // Of this frame: under the mouse, and with the focus; -1 for none.
   int32_t pointed_tile_ = -1;
   int32_t focused_tile_ = -1;
-  // The first one drawn, -1 before that.
+  // The first one drawn since the selection started over, -1 before that.
   int32_t first_tile_ = -1;
 };
 

@@ -16,6 +16,7 @@
 
 #include "third_party/fmt/include/fmt/chrono.h"
 #include "third_party/fmt/include/fmt/format.h"
+#include "third_party/imgui/imgui_internal.h"
 
 namespace xe {
 namespace kernel {
@@ -180,8 +181,17 @@ void NuiPanelUI::OnDraw(ImGuiIO& io) {
         IM_COL32(0xD8, 0xDC, 0xDF, 255), IM_COL32(0xB4, 0xBA, 0xBF, 255),
         IM_COL32(0xD2, 0xD6, 0xD9, 255));
 
+    // The selected tile is gone: start over from the first one.
+    if (selected_is_gone_ && ImGui::IsWindowFocused()) {
+      first_tile_ = -1;
+      selected_tile_ = -1;
+      ImGui::NavInitWindow(ImGui::GetCurrentWindow(), true);
+      ImGui::SetNavCursorVisible(true);
+    }
     pointed_tile_ = -1;
     focused_tile_ = -1;
+    selected_is_gone_ = false;
+    selected_is_drawn_ = false;
     kinect_cursor_.BeginFrame();
     DrawPanel(io);
     const int32_t held = kinect_cursor_.EndFrame(44.0f * scale_);
@@ -193,6 +203,8 @@ void NuiPanelUI::OnDraw(ImGuiIO& io) {
                                                   : focused_tile_;
     if (selected >= 0) {
       selected_tile_ = selected;
+    } else {
+      selected_is_gone_ = !selected_is_drawn_;
     }
     if (held >= 0 && !IsClosing()) {
       OnTile(held);
@@ -419,6 +431,7 @@ void NuiPanelUI::DrawTile(int32_t id, const Rect& rect, const TileLook& look) {
     focused_tile_ = id;
   }
   const bool selected = selected_tile_ == id;
+  selected_is_drawn_ |= selected;
 
   ImDrawList* draw_list = ImGui::GetWindowDrawList();
   const ImU32 top = selected ? IM_COL32(0x77, 0xB8, 0x2E, 0xFF)
