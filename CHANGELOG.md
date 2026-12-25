@@ -6,6 +6,23 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## Next: The dashboard's Profile page
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).
+
+### What you'll notice
+
+- **Settings > Profile in the Xbox dashboard opens something now.** It shows your picture, name and score, with four tiles: Avatar, Games, Name and Back.
+- **Avatar opens the Avatar Editor.** Inside a game you are asked "Leave game?" first.
+- **Games lists what you have played**, the last game first. Choose one to see its achievements.
+- **Name changes your name**, on the on-screen keyboard.
+- **It works by hand too**, except for the two things that need a controller, the Avatar Editor and typing. Those tiles tell you to pick one up, and a hand can always go back.
+
+### Added
+
+- **The Profile page** (`nui_profile_ui`): opens for `XamShowGamerCardUI` and `XamShowEditProfileUI`. With `allow_nui_initialization` off, both answer as Edge does. The Avatar tile is there only with the system update installed and `allow_avatar_initialization` on.
+- **`XamLaunchAvatarEditor`**: starts the installed Avatar Editor for one user, with the launch data xam gives it.
+
 ## 2026-12-25: An on-screen keyboard
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/d1983a02c...b9d65c143)

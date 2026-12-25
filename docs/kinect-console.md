@@ -215,6 +215,14 @@ There are eight saved player slots. The game compares the person with each and s
 - **Flags of the call:** 0x20000000 marks the text it opens with, and the first thing typed takes its place; moving the cursor keeps it. 0x10000000 starts on Done. The rest (0x87FFFFFF, at 0x917D9600) picks the keys, and 0x80 among them shows dots for a password. Ours does these three. It has one set of keys for all the others.
 - **The answer:** the call is done with 0 either way, and the extended error is 0x4C7 (cancelled) when nothing was entered. That is Xenia Edge's answer, not read on the console.
 
+### The Profile page
+
+- **Settings > Profile in the dashboard** calls `XamShowGamerCardUI` (dash.xex 0x92313AC8 and 0x923225EC). xam (0x816C40F0) loads a program of the console's, `gamerprofile.xex`, hands it message 0x21008 and returns at once. `XamShowEditProfileUI` (0x816C4B40) sends the same message for another page of it. The dashboard doesn't import that one.
+- **The console's page** has the gamer card, View Games, Edit Profile, Game Defaults, Sign-in Preferences and what needs Xbox Live. The avatar is one step further, in Edit Profile (0x9010CAA0). Ours is one screen: Avatar, Games, Name and Back.
+- **Starting the Avatar Editor**: `XamLaunchAvatarEditor` (0x816E2ED0) starts `AvatarEditor.xex` in place of the title with 0x10C bytes of launch data: "EPIX", who opens it, a second number, and up to 127 characters of text. The console's profile page gives 0 and no text (0x9010FFA8). The Editor opens the avatar of the user named there (AvatarEditor.xex 0x920C43A0).
+- **By hand**: the dashboard shows the "use a controller" box before it opens the page.
+- **The tile beside it, Preferences**, calls `XamShowOptionsUI` (0x816C2BD8, message 0x21015). It opens a page of the console's Guide with notifications, vibration, voice, online status, the family timer and word registration. Ours does nothing there.
+
 ### The dashboard by hand and voice
 
 Read in the dashboard of system 17559: `dash.xex` (0x92......), its Kinect library `dashnui.xex` (0x9E......) and xam (0x81......).

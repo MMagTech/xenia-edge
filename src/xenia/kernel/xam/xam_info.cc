@@ -702,7 +702,7 @@ static bool ResolveLaunchTarget(const vfs::Entry* entry,
 }
 
 // Starts the title at |host_path| with |launch_path| in it, or its default
-// module when empty. Doesn't return.
+// module when empty. Doesn't return to a title's thread.
 static void StartTitle(XamModule::LoaderData& loader_data,
                        const std::filesystem::path& host_path,
                        std::string launch_path, std::string package_path) {
@@ -722,7 +722,6 @@ static void StartTitle(XamModule::LoaderData& loader_data,
     auto new_launch_module = launch_path;
     auto new_flags = loader_data.launch_flags;
     auto new_data = loader_data.launch_data;
-    auto current_thread = XThread::GetCurrentThread();
 
     // Must dispatch from a non-guest thread — RelaunchTitle terminates
     // all guest threads including the caller.
@@ -734,9 +733,13 @@ static void StartTitle(XamModule::LoaderData& loader_data,
                               std::move(new_data), true, package_path);
     }).detach();
 
+    // A system screen of ours asked, and has no guest code to stop.
+    if (!XThread::IsInThread()) {
+      return;
+    }
     // Stop running guest code; RelaunchTitle terminates us. Suspend returns
     // if the thread is resumed, so park rather than fall through to spawn.
-    current_thread->Suspend(nullptr);
+    XThread::GetCurrentThread()->Suspend(nullptr);
     // SpinYield parks a fiber, a host sleep would stall its dispatch thread.
     while (true) {
       GuestScheduler::SpinYield(std::chrono::seconds(1));
@@ -951,6 +954,66 @@ X_HRESULT_result_t XdfLaunchNewImageFromCache_entry(lpstring_t name_ptr,
   return X_E_SUCCESS;
 }
 DECLARE_XAM_EXPORT1(XdfLaunchNewImageFromCache, kNone, kImplemented);
+
+constexpr std::string_view kAvatarEditorName = "AvatarEditor.xex";
+
+// What the Avatar Editor is started with (0x816E2ED0): who opens it, a second
+// number, and up to 127 characters of text. The console's profile page
+// (gamerprofile.xex 0x9010FFA8) gives 0 and no text.
+static std::vector<uint8_t> AvatarEditorLaunchData(
+    uint32_t user_index, uint32_t unk, const std::u16string_view text) {
+  constexpr uint32_t kMagic = 0x45504958;  // EPIX
+  constexpr size_t kTextLength = 0x80;
+  std::vector<uint8_t> data(0xC + kTextLength * sizeof(char16_t), 0);
+  xe::store_and_swap<uint32_t>(data.data(), kMagic);
+  xe::store_and_swap<uint32_t>(data.data() + 4, user_index);
+  xe::store_and_swap<uint32_t>(data.data() + 8, unk);
+  xe::string_util::copy_and_swap_truncating(
+      reinterpret_cast<char16_t*>(data.data() + 0xC), text, kTextLength);
+  return data;
+}
+
+X_HRESULT_result_t XamLaunchAvatarEditor_entry(dword_t user_index, dword_t unk,
+                                               lpu16string_t text_ptr) {
+  const std::string path = FindSystemExtFile(kAvatarEditorName);
+  if (path.empty() || !kernel_state()->file_system()->ResolvePath(path)) {
+    XELOGW("XamLaunchAvatarEditor: it isn't in the system files");
+    return X_HRESULT_FROM_WIN32(X_ERROR_NOT_FOUND);
+  }
+  const auto data = AvatarEditorLaunchData(
+      user_index, unk, text_ptr ? text_ptr.value() : std::u16string());
+  SetLaunchData(data.data(), uint32_t(data.size()));
+  LaunchTitle(path, {}, 0);
+  return X_E_SUCCESS;
+}
+DECLARE_XAM_EXPORT1(XamLaunchAvatarEditor, kNone, kImplemented);
+
+bool AvatarEditorInstalled() {
+  const std::string path = FindSystemExtFile(kAvatarEditorName);
+  return !path.empty() && kernel_state()->file_system()->ResolvePath(path);
+}
+
+bool LaunchAvatarEditorFromHost(uint32_t user_index) {
+  const std::string path = FindSystemExtFile(kAvatarEditorName);
+  const vfs::Entry* entry =
+      path.empty() ? nullptr : kernel_state()->file_system()->ResolvePath(path);
+  std::filesystem::path host_path;
+  std::string launch_path;
+  std::string package_path;
+  if (!entry ||
+      !ResolveLaunchTarget(entry, host_path, launch_path, package_path)) {
+    XELOGW("The Avatar Editor can't be started from {}", path);
+    return false;
+  }
+  auto& loader_data =
+      kernel_state()->GetKernelModule<XamModule>("xam.xex")->loader_data();
+  loader_data.launch_flags = 0;
+  const auto data = AvatarEditorLaunchData(user_index, 0, {});
+  SetLaunchData(data.data(), uint32_t(data.size()));
+  StartTitle(loader_data, host_path, std::move(launch_path),
+             std::move(package_path));
+  return true;
+}
 
 // Both of xam's ways to load a system extended partition module end the same:
 // XexLoadImage with BOUND_PATH added to the caller's flags.

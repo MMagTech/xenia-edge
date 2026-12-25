@@ -45,6 +45,9 @@ class NuiPanelUI : public XamGamepadDialog {
     kDownload,
     kClose,
     kRetry,
+    kShirt,
+    kController,
+    kPencil,
   };
 
   void EnableKinectCursor(
@@ -76,6 +79,7 @@ class NuiPanelUI : public XamGamepadDialog {
     std::string note;
     // The player's picture, or a stand-in for it, in place of the icon.
     bool is_player = false;
+    // The player's, or one in place of the icon.
     xe::ui::ImmediateTexture* picture = nullptr;
   };
 
@@ -90,6 +94,8 @@ class NuiPanelUI : public XamGamepadDialog {
   virtual void DrawPanel(ImGuiIO& io) = 0;
   // A tile was chosen.
   virtual void OnTile(int32_t id) = 0;
+  // The same, by a hand held over it.
+  virtual void OnHandTile(int32_t id) { OnTile(id); }
   // Escape, B, or RequestClose. Closes the panel unless overridden.
   virtual void OnBack() { ClosePanel(); }
 
@@ -152,6 +158,12 @@ class NuiPanelUI : public XamGamepadDialog {
   void SetFirstTile(int32_t id) {
     starting_tile_ = first_tile_ = selected_tile_ = id;
   }
+  // The same for the next page of a panel that is open: a controller's focus
+  // moves there too, which a hand leaves where it was.
+  void StartFromTile(int32_t id) {
+    SetFirstTile(id);
+    start_requested_ = true;
+  }
 
   // "1250" as "1,250".
   static std::string WithSeparators(uint32_t number);
@@ -181,6 +193,8 @@ class NuiPanelUI : public XamGamepadDialog {
   int32_t first_tile_ = -1;
   // The selection starts over in this frame.
   bool starts_over_ = false;
+  // It is to start over from starting_tile_.
+  bool start_requested_ = false;
 };
 
 }  // namespace ui

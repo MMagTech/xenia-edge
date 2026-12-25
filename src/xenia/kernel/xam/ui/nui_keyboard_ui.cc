@@ -12,12 +12,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <utility>
 
 #include "third_party/fmt/include/fmt/format.h"
 #include "third_party/imgui/imgui_internal.h"
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
+#include "xenia/base/string.h"
+#include "xenia/base/string_util.h"
 #include "xenia/hid/input_system.h"
 #include "xenia/kernel/xam/profile_manager.h"
 
@@ -80,6 +83,21 @@ ImU32 Fade(ImU32 color, float opacity) {
          (uint32_t(float(alpha) * opacity) << IM_COL32_A_SHIFT);
 }
 
+// The rules of a gamertag, for a request that asks for one.
+NuiKeyboardUI::Request GamertagRequest(std::string title,
+                                       ProfileManager* profile_manager) {
+  NuiKeyboardUI::Request request;
+  request.title = std::move(title);
+  request.description =
+      "Choose a gamertag: up to 15 letters and numbers, a letter first.";
+  request.max_units = 15;
+  request.plain_only = true;
+  request.is_valid = [profile_manager](const std::string& gamertag) {
+    return profile_manager->IsGamertagValid(gamertag);
+  };
+  return request;
+}
+
 // A control character has no place in a line of text.
 bool IsPrintable(char32_t character) {
   return character >= 0x20 && !(character >= 0x7F && character < 0xA0);
@@ -115,19 +133,41 @@ NuiKeyboardUI* NuiKeyboardUI::ForNewProfile(xe::ui::ImGuiDrawer* imgui_drawer,
                                             xe::hid::InputSystem* input_system,
                                             ProfileManager* profile_manager,
                                             bool sign_in_first) {
-  Request request;
-  request.title = "Create profile";
-  request.description =
-      "Choose a gamertag: up to 15 letters and numbers, a letter first.";
-  request.max_units = 15;
-  request.plain_only = true;
-  request.is_valid = [profile_manager](const std::string& gamertag) {
-    return profile_manager->IsGamertagValid(gamertag);
-  };
+  Request request = GamertagRequest("Create profile", profile_manager);
   request.on_done = [profile_manager,
                      sign_in_first](const std::string& gamertag) {
     profile_manager->CreateProfile(
         gamertag, sign_in_first && profile_manager->GetAccountCount() == 0);
+  };
+  return new NuiKeyboardUI(imgui_drawer, input_system, std::move(request));
+}
+
+NuiKeyboardUI* NuiKeyboardUI::ForNewName(xe::ui::ImGuiDrawer* imgui_drawer,
+                                         xe::hid::InputSystem* input_system,
+                                         ProfileManager* profile_manager,
+                                         uint64_t xuid,
+                                         std::function<void()> on_changed) {
+  Request request = GamertagRequest("Change name", profile_manager);
+  if (const auto* account = profile_manager->GetAccount(xuid)) {
+    request.text = account->GetGamertagString();
+    request.highlighted = true;
+  }
+  request.on_done = [profile_manager, xuid,
+                     on_changed](const std::string& gamertag) {
+    const auto* account = profile_manager->GetAccount(xuid);
+    if (!account || account->GetGamertagString() == gamertag) {
+      return;
+    }
+    X_XAMACCOUNTINFO changed = *account;
+    // Nothing of a longer name may stay behind the new one.
+    std::ranges::fill(changed.gamertag, u'\0');
+    xe::string_util::copy_and_swap_truncating(
+        changed.gamertag, xe::to_utf16(gamertag), std::size(changed.gamertag));
+    if (!profile_manager->UpdateAccount(xuid, &changed)) {
+      XELOGE("Change name: the profile couldn't be written");
+      return;
+    }
+    on_changed();
   };
   return new NuiKeyboardUI(imgui_drawer, input_system, std::move(request));
 }

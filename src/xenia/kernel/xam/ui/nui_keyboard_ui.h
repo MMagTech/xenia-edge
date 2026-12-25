@@ -73,6 +73,13 @@ class NuiKeyboardUI final : public NuiPanelUI {
                                       xe::hid::InputSystem* input_system,
                                       ProfileManager* profile_manager,
                                       bool sign_in_first);
+  // Asks for another gamertag for a profile and gives it to it. on_changed:
+  // after it has another one.
+  static NuiKeyboardUI* ForNewName(xe::ui::ImGuiDrawer* imgui_drawer,
+                                   xe::hid::InputSystem* input_system,
+                                   ProfileManager* profile_manager,
+                                   uint64_t xuid,
+                                   std::function<void()> on_changed);
 
   std::string text() const { return cancelled_ ? "" : text_.text(); }
   bool cancelled() const { return cancelled_; }

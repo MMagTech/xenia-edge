@@ -173,10 +173,14 @@ void NuiPanelUI::OnDraw(ImGuiIO& io) {
 
     // The selected tile is gone, or can't be pressed any more: start over from
     // the first one.
-    starts_over_ = selected_is_gone_ && ImGui::IsWindowFocused();
+    starts_over_ =
+        (start_requested_ || selected_is_gone_) && ImGui::IsWindowFocused();
     if (starts_over_) {
-      first_tile_ = selected_tile_ != starting_tile_ ? starting_tile_ : -1;
+      first_tile_ = start_requested_ || selected_tile_ != starting_tile_
+                        ? starting_tile_
+                        : -1;
       selected_tile_ = first_tile_;
+      start_requested_ = false;
       ImGui::SetNavCursorVisible(true);
     }
     pointed_tile_ = -1;
@@ -198,7 +202,7 @@ void NuiPanelUI::OnDraw(ImGuiIO& io) {
       selected_is_gone_ = !selected_is_drawn_;
     }
     if (held >= 0 && !IsClosing()) {
-      OnTile(held);
+      OnHandTile(held);
     }
     ImGui::EndPopup();
   } else {
@@ -355,6 +359,43 @@ void NuiPanelUI::DrawIcon(Icon icon, float center_x, float center_y, float size,
       pen.Dot(9.0f, 0.8f);
       pen.Dot(6.1f, 6.4f);
       break;
+    case Icon::kShirt:
+      pen.To(8.5f, 3.5f)
+          .To(3.0f, 6.0f)
+          .To(3.0f, 11.0f)
+          .To(6.5f, 11.0f)
+          .To(6.5f, 20.5f)
+          .To(17.5f, 20.5f)
+          .To(17.5f, 11.0f)
+          .To(21.0f, 11.0f)
+          .To(21.0f, 6.0f)
+          .To(15.5f, 3.5f)
+          .Arc(12.0f, 3.5f, 3.5f, 0.0f, kPi)
+          .Stroke(true);
+      break;
+    case Icon::kController:
+      // The body, with a grip at each end of it.
+      pen.Arc(7.0f, 9.5f, 4.0f, 1.0f * kPi, 1.5f * kPi)
+          .Arc(17.0f, 9.5f, 4.0f, 1.5f * kPi, 2.0f * kPi)
+          .To(22.0f, 16.5f)
+          .Arc(19.8f, 17.0f, 2.2f, 0.0f, 0.75f * kPi)
+          .To(15.5f, 14.5f)
+          .To(8.5f, 14.5f)
+          .Arc(4.2f, 17.0f, 2.2f, 0.25f * kPi, 1.0f * kPi)
+          .Stroke(true);
+      pen.Line(8.0f, 8.5f, 8.0f, 11.5f);
+      pen.Line(6.5f, 10.0f, 9.5f, 10.0f);
+      pen.Line(14.5f, 10.0f, 17.5f, 10.0f);
+      break;
+    case Icon::kPencil:
+      pen.To(4.0f, 20.0f)
+          .To(4.0f, 16.0f)
+          .To(15.5f, 4.5f)
+          .Arc(17.5f, 6.5f, 2.83f, 1.25f * kPi, 2.25f * kPi)
+          .To(8.0f, 20.0f)
+          .Stroke(true);
+      pen.Line(13.0f, 7.0f, 17.0f, 11.0f);
+      break;
   }
 }
 
@@ -479,7 +520,21 @@ void NuiPanelUI::DrawTile(int32_t id, const Rect& rect, const TileLook& look) {
 
   const float text_inset = 20.0f;
   const float text_width = rect.width - text_inset * 1.5f;
-  // Smaller when it would be cut off.
+  // Smaller when it would be cut off, and shortened when that would be too
+  // small to read.
+  std::string label = look.label;
+  constexpr float kSmallest = 17.0f;
+  if (TextWidth(kSmallest * scale_, label) > text_width * scale_) {
+    while (!label.empty() &&
+           TextWidth(kSmallest * scale_, label + "...") > text_width * scale_) {
+      // A whole character.
+      while ((uint8_t(label.back()) & 0xC0) == 0x80) {
+        label.pop_back();
+      }
+      label.pop_back();
+    }
+    label += "...";
+  }
   auto fitting = [&](float size, const std::string& text) {
     const float width = TextWidth(size * scale_, text) / scale_;
     return width > text_width ? size * text_width / width : size;
@@ -491,14 +546,21 @@ void NuiPanelUI::DrawTile(int32_t id, const Rect& rect, const TileLook& look) {
     DrawPlayerPicture(look.picture, rect.x + (rect.width - size) * 0.5f,
                       rect.y + (rect.height - label_bottom - size) * 0.5f,
                       size);
+  } else if (look.picture) {
+    constexpr float kPictureSize = 64.0f;
+    const float x = rect.x + (rect.width - kPictureSize) * 0.5f;
+    const float y = rect.y + (rect.height - label_bottom - kPictureSize) * 0.5f;
+    ImGui::GetWindowDrawList()->AddImage(
+        reinterpret_cast<ImTextureID>(look.picture), At(x, y),
+        At(x + kPictureSize, y + kPictureSize));
   } else {
     DrawIcon(look.icon, rect.x + rect.width * 0.5f,
              rect.y + rect.height * 0.39f, 68.0f, IM_COL32_WHITE);
   }
-  const float label_size = fitting(24.0f, look.label);
+  const float label_size = fitting(24.0f, label);
   WriteText(rect.x + text_inset,
             rect.y + rect.height - label_bottom + (24.0f - label_size),
-            label_size, IM_COL32_WHITE, look.label);
+            label_size, IM_COL32_WHITE, label);
   if (!look.note.empty()) {
     WriteText(rect.x + text_inset, rect.y + rect.height - 36.0f,
               fitting(17.0f, look.note), IM_COL32(255, 255, 255, 205),

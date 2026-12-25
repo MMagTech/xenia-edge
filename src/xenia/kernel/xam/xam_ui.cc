@@ -52,6 +52,7 @@
 #include "xenia/kernel/xam/ui/nui_achievements_ui.h"
 #include "xenia/kernel/xam/ui/nui_guide_ui.h"
 #include "xenia/kernel/xam/ui/nui_keyboard_ui.h"
+#include "xenia/kernel/xam/ui/nui_profile_ui.h"
 #include "xenia/kernel/xam/ui/nui_signin_ui.h"
 #include "xenia/kernel/xam/ui/nui_tuner_ui.h"
 #include "xenia/kernel/xam/ui/passcode_ui.h"
@@ -71,6 +72,7 @@ DEFINE_string(kinect_dialog_auto_buttons, "",
 
 DECLARE_int32(license_mask);
 DECLARE_bool(quit_on_title_exit);
+DECLARE_bool(allow_avatar_initialization);
 
 // From a request's completion to XN_SYS_UI false. The UI counts as active
 // until then and refuses a new request.
@@ -1855,11 +1857,16 @@ dword_result_t XamShowGameInviteUI_entry(dword_t user_index,
 }
 DECLARE_XAM_EXPORT1(XamShowGameInviteUI, kUserProfiles, kImplemented);
 
+static X_RESULT ShowNuiProfile(uint32_t user_index);
+
 // Profiles are edited in the host UI, so the gamercard and profile editor only
-// open and close the system UI for the title.
+// open and close the system UI for the title, unless Kinect is switched on.
 static X_RESULT xeXamShowProfileUI(uint32_t user_index) {
   if (!kernel_state()->xam_state()->GetUserProfile(user_index)) {
     return X_ERROR_ACCESS_DENIED;
+  }
+  if (ui::NuiKeyboardUI::IsUsed()) {
+    return ShowNuiProfile(user_index);
   }
   return xeXamDispatchWithoutDialog([]() { return X_ERROR_SUCCESS; }, 0);
 }
@@ -1867,12 +1874,12 @@ static X_RESULT xeXamShowProfileUI(uint32_t user_index) {
 dword_result_t XamShowGamerCardUI_entry(dword_t user_index) {
   return xeXamShowProfileUI(user_index);
 }
-DECLARE_XAM_EXPORT1(XamShowGamerCardUI, kUserProfiles, kStub);
+DECLARE_XAM_EXPORT1(XamShowGamerCardUI, kUserProfiles, kSketchy);
 
 dword_result_t XamShowEditProfileUI_entry(dword_t user_index) {
   return xeXamShowProfileUI(user_index);
 }
-DECLARE_XAM_EXPORT1(XamShowEditProfileUI, kUserProfiles, kStub);
+DECLARE_XAM_EXPORT1(XamShowEditProfileUI, kUserProfiles, kSketchy);
 
 // UI
 // The Kinect Tuner's menu, for a player whose hand can choose, 0 for none.
@@ -2114,6 +2121,19 @@ void xeXamNuiGuideClose() {
 
 static bool ShowNuiGuide(uint32_t player, KinectCursor::Start start);
 
+static uint32_t GetGamerscore(UserProfile* user) {
+  if (const auto gamerscore =
+          kernel_state()->xam_state()->user_tracker()->GetSetting(
+              user, kDashboardID,
+              static_cast<uint32_t>(UserSettingId::XPROFILE_GAMERCARD_CRED))) {
+    const auto value = gamerscore->get_host_data();
+    if (const auto* number = std::get_if<int32_t>(&value)) {
+      return uint32_t(std::max(*number, 0));
+    }
+  }
+  return 0;
+}
+
 // The Guide has gone and the title plays on: it hears so as after any system
 // screen, once finish, if any, is through.
 static void NuiGuideBackToGame(void (*finish)() = nullptr) {
@@ -2285,14 +2305,7 @@ static bool ShowNuiGuide(uint32_t player, KinectCursor::Start start) {
     shown_player.emplace();
     shown_player->gamertag = user->name();
     shown_player->picture = user->GetProfileIcon(XTileType::kGamerTile);
-    if (const auto gamerscore = xam_state->user_tracker()->GetSetting(
-            user, kDashboardID,
-            static_cast<uint32_t>(UserSettingId::XPROFILE_GAMERCARD_CRED))) {
-      const auto value = gamerscore->get_host_data();
-      if (const auto* number = std::get_if<int32_t>(&value)) {
-        shown_player->gamerscore = uint32_t(std::max(*number, 0));
-      }
-    }
+    shown_player->gamerscore = GetGamerscore(user);
     if (const auto* spa = xam_state->spa_info();
         spa &&
         xam_state->user_tracker()->GetUserTitleInfo(user->xuid(),
@@ -2376,6 +2389,154 @@ dword_result_t XamShowNuiGuideUI_entry(dword_t tracking_id, dword_t unk2) {
   return X_ERROR_SUCCESS;
 }
 DECLARE_XAM_EXPORT1(XamShowNuiGuideUI, kNone, kSketchy);
+
+// The console opens the profile page of its own program for the gamercard and
+// for the profile editor (xam 17559 0x816C40F0 and 0x816C4B40, message 0x21008
+// to gamerprofile.xex), and returns at once. A screen of ours stands in for it:
+// the way to the Avatar Editor, the games with their achievements, and the
+// name. Like the Guide's, the screens it opens come back to it, and the title
+// is told only when the last one has gone. All of it on the UI thread.
+using NuiProfileChoice = ui::NuiProfileUI::Choice;
+static bool OpenNuiProfile(
+    uint32_t user_index, NuiProfileChoice back_from = NuiProfileChoice::kClose,
+    uint32_t back_from_title = 0);
+
+// A screen opened from the profile page has gone: the page again if the player
+// closed it, rather than the emulator, which is stopping then.
+static void NuiProfileReturn(uint32_t user_index, bool closed_by_player,
+                             NuiProfileChoice back_from,
+                             uint32_t back_from_title = 0) {
+  if (!closed_by_player || kernel_state()->emulator()->is_relaunching() ||
+      !OpenNuiProfile(user_index, back_from, back_from_title)) {
+    NuiGuideBackToGame();
+  }
+}
+
+static void NuiProfileStartAvatarEditor(uint32_t user_index) {
+  XELOGI("Profile: starting the Avatar Editor for user {}", user_index);
+  if (!LaunchAvatarEditorFromHost(user_index)) {
+    NuiGuideBackToGame();
+    return;
+  }
+  // Nothing of the page may outlast the title.
+  kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
+}
+
+// The Avatar Editor runs in place of the title. A game may have something to
+// lose, so it is asked about first, as when it is left from the Guide.
+static void NuiProfileOpenAvatarEditor(uint32_t user_index) {
+  if (kernel_state()->title_id() == kDashboardID) {
+    NuiProfileStartAvatarEditor(user_index);
+    return;
+  }
+  const Emulator* emulator = kernel_state()->emulator();
+  using Choice = ui::NuiGuideUI::Choice;
+  auto* question = new ui::NuiGuideUI(
+      emulator->imgui_drawer(), emulator->input_system(), "Leave game?",
+      "The Avatar Editor closes it. Anything you haven't saved will be lost.",
+      {{Choice::kBack, "No, keep playing"}, {Choice::kLeave, "Yes, leave"}});
+  question->EnableKinectCursor(0, KinectCursor::Start::kAfterLeaving);
+  question->set_close_callback([question, user_index]() {
+    if (question->choice() == Choice::kLeave) {
+      NuiProfileStartAvatarEditor(user_index);
+    } else {
+      NuiProfileReturn(user_index, question->IsClosing(),
+                       NuiProfileChoice::kAvatar);
+    }
+  });
+}
+
+static void NuiProfileOpenScreen(const ui::NuiProfileUI& page,
+                                 uint32_t user_index) {
+  auto* xam_state = kernel_state()->xam_state();
+  const Emulator* emulator = kernel_state()->emulator();
+  const UserProfile* user = xam_state->GetUserProfile(user_index);
+  if (!user || emulator->is_relaunching()) {
+    NuiGuideBackToGame();
+    return;
+  }
+  using Choice = NuiProfileChoice;
+  switch (page.choice()) {
+    case Choice::kAvatar:
+      NuiProfileOpenAvatarEditor(user_index);
+      return;
+    case Choice::kName: {
+      auto* keyboard = ui::NuiKeyboardUI::ForNewName(
+          emulator->imgui_drawer(), emulator->input_system(),
+          xam_state->profile_manager(), user->xuid(), [user_index]() {
+            // As for any other setting of a profile.
+            kernel_state()->BroadcastNotification(
+                kXNotificationSystemProfileSettingChanged, 1u << user_index);
+          });
+      keyboard->set_close_callback([keyboard, user_index]() {
+        NuiProfileReturn(user_index, keyboard->IsClosing(), Choice::kName);
+      });
+      return;
+    }
+    case Choice::kAchievements: {
+      const uint32_t title_id = page.chosen_title();
+      const auto titles =
+          xam_state->user_tracker()->GetPlayedTitles(user->xuid());
+      const auto title = std::ranges::find(titles, title_id, &TitleInfo::id);
+      if (title == titles.cend()) {
+        NuiProfileReturn(user_index, true, Choice::kAchievements);
+        return;
+      }
+      auto* achievements = new ui::NuiAchievementsUI(
+          emulator->imgui_drawer(), emulator->input_system(), *title, user);
+      achievements->EnableKinectCursor(0, KinectCursor::Start::kAfterMove);
+      achievements->set_close_callback([achievements, user_index, title_id]() {
+        NuiProfileReturn(user_index, achievements->IsClosing(),
+                         Choice::kAchievements, title_id);
+      });
+      return;
+    }
+    default:
+      NuiGuideBackToGame();
+      return;
+  }
+}
+
+// back_from: what the player comes back from, kClose when the page was asked
+// for. False when the user has signed out.
+static bool OpenNuiProfile(uint32_t user_index, NuiProfileChoice back_from,
+                           uint32_t back_from_title) {
+  auto* user = kernel_state()->xam_state()->GetUserProfile(user_index);
+  if (!user) {
+    return false;
+  }
+  const Emulator* emulator = kernel_state()->emulator();
+  auto* page = new ui::NuiProfileUI(
+      emulator->imgui_drawer(), emulator->input_system(), user,
+      GetGamerscore(user),
+      cvars::allow_avatar_initialization && AvatarEditorInstalled(), back_from,
+      back_from_title);
+  // Any player's hand, as only the user is named.
+  page->EnableKinectCursor(0, KinectCursor::Start::kAfterMove);
+  page->set_close_callback(
+      [page, user_index]() { NuiProfileOpenScreen(*page, user_index); });
+  return true;
+}
+
+static X_RESULT ShowNuiProfile(uint32_t user_index) {
+  auto* xam_state = kernel_state()->xam_state();
+  const Emulator* emulator = kernel_state()->emulator();
+  if (xam_state->IsUIActive() || !emulator->display_window() ||
+      !emulator->imgui_drawer()) {
+    return X_ERROR_ACCESS_DENIED;
+  }
+  xam_state->is_xam_dialog_present_.store(true);
+  kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
+  bool opened = false;
+  emulator->display_window()->app_context().CallInUIThreadSynchronous(
+      [&]() { opened = OpenNuiProfile(user_index); });
+  if (!opened) {
+    xam_state->is_xam_dialog_present_.store(false);
+    kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
+    return X_ERROR_ACCESS_DENIED;
+  }
+  return X_ERROR_SUCCESS;
+}
 
 XLanguage xeGetLanguage(bool extended_languages_support);
 

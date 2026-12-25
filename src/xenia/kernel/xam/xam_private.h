@@ -36,6 +36,13 @@ void LaunchTitle(std::string path, std::string_view d_drive_path,
 // Doesn't return.
 void LaunchHostTitle(const std::filesystem::path& host_path, uint32_t flags);
 
+// Whether the player's system files hold the Avatar Editor.
+bool AvatarEditorInstalled();
+// Starts it for the user in place of the running title, as
+// XamLaunchAvatarEditor does, from a thread that isn't the title's. False if it
+// can't be started.
+bool LaunchAvatarEditorFromHost(uint32_t user_index);
+
 // The dashboard's add-ons the console's Kinect Tuner opens:
 // dash.NuiTroubleshooter.lex (the background noise test) and
 // dash.FieldCalibration.lex (the calibration card). Whether the player's
