@@ -34,6 +34,18 @@ NuiMenuUI::NuiMenuUI(xe::ui::ImGuiDrawer* imgui_drawer,
 
 NuiMenuUI::~NuiMenuUI() { ReleasePicture(std::move(picture_)); }
 
+void NuiMenuUI::StartAt(std::string_view label) {
+  for (int32_t page = 0; page < 2; ++page) {
+    for (size_t i = 0; i < pages_[page].size(); ++i) {
+      if (pages_[page][i].label == label) {
+        page_ = page;
+        SetFirstTile(page * kPageIds + int32_t(i));
+        return;
+      }
+    }
+  }
+}
+
 void NuiMenuUI::OnBack() {
   if (!page_) {
     ClosePanel();

@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "xenia/kernel/xam/ui/nui_panel_ui.h"
@@ -46,6 +47,8 @@ class NuiMenuUI final : public NuiPanelUI {
             xe::hid::InputSystem* input_system, std::vector<Item> items,
             std::vector<Item> more_items, const std::optional<Player>& player);
 
+  // Opens at the entry with that label, on its page, if it is there.
+  void StartAt(std::string_view label);
   // From whichever page. UI thread.
   void CloseMenu() {
     page_ = 0;
@@ -53,6 +56,8 @@ class NuiMenuUI final : public NuiPanelUI {
   }
   // Null for none: what was chosen, for the close callback to do.
   const std::function<void()>& action() const { return action_; }
+  // Its label.
+  const std::string& chosen() const { return chosen_; }
 
  private:
   // On each page in its place after the items.
@@ -92,9 +97,12 @@ class NuiMenuUI final : public NuiPanelUI {
 // in, which user_index is set to. has_achievements: in the running title.
 std::optional<ui::NuiPanelUI::Player> xeXamGetGuidePlayer(
     uint32_t& user_index, bool& has_achievements);
-void xeXamShowAchievementsFromHost(uint32_t user_index);
+// closed: once the player has closed the screen. Not called when it doesn't
+// open, or goes with the title.
+void xeXamShowAchievementsFromHost(uint32_t user_index,
+                                   std::function<void()> closed);
 bool xeXamCanShowTunerFromHost();
-void xeXamShowTunerFromHost();
+void xeXamShowTunerFromHost(std::function<void()> closed);
 
 }  // namespace xam
 }  // namespace kernel

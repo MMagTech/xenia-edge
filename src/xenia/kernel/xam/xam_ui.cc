@@ -2435,7 +2435,8 @@ std::optional<ui::NuiPanelUI::Player> xeXamGetGuidePlayer(
   return player;
 }
 
-void xeXamShowAchievementsFromHost(uint32_t user_index) {
+void xeXamShowAchievementsFromHost(uint32_t user_index,
+                                   std::function<void()> closed) {
   auto* xam_state = kernel_state()->xam_state();
   const Emulator* emulator = kernel_state()->emulator();
   const UserProfile* user = xam_state->GetUserProfile(user_index);
@@ -2444,14 +2445,21 @@ void xeXamShowAchievementsFromHost(uint32_t user_index) {
                               user->xuid(), xam_state->spa_info()->title_id())
                         : std::nullopt;
   if (info) {
-    new ui::NuiAchievementsUI(emulator->imgui_drawer(),
-                              emulator->input_system(), *info, user);
+    (new ui::NuiAchievementsUI(emulator->imgui_drawer(),
+                               emulator->input_system(), *info, user))
+        ->set_close_callback(std::move(closed));
   }
 }
 
 bool xeXamCanShowTunerFromHost() { return xeXamNuiCanRunTunerStep(); }
 
-void xeXamShowTunerFromHost() { ShowTunerStep(0, "Back", nullptr); }
+void xeXamShowTunerFromHost(std::function<void()> closed) {
+  ShowTunerStep(0, "Back", [closed = std::move(closed)](bool by_player) {
+    if (by_player) {
+      closed();
+    }
+  });
+}
 
 // The Guide has gone and the title plays on: it hears so as after any system
 // screen, once finish, if any, is through.

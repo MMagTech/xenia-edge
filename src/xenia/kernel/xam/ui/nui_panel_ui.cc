@@ -30,6 +30,22 @@ namespace {
 
 constexpr ImVec2 kLayoutSize(1280.0f, 720.0f);
 constexpr float kPi = 3.14159265f;
+constexpr float kFadeSeconds = 0.12f;
+// A panel up this soon after the last one was drawn takes its place.
+constexpr auto kNextPanelLimit = std::chrono::milliseconds(250);
+
+// Has what was drawn from first to end show through.
+void Fade(ImDrawList* draw_list, int first, int end, float opacity) {
+  if (opacity >= 1.0f) {
+    return;
+  }
+  for (int i = first; i < end; ++i) {
+    ImU32& color = draw_list->VtxBuffer[i].col;
+    const ImU32 alpha = (color & IM_COL32_A_MASK) >> IM_COL32_A_SHIFT;
+    color = (color & ~IM_COL32_A_MASK) |
+            (ImU32(float(alpha) * opacity) << IM_COL32_A_SHIFT);
+  }
+}
 
 // Line drawings on a 24x24 grid.
 class IconPen {
@@ -138,10 +154,23 @@ void NuiPanelUI::OnDraw(ImGuiIO& io) {
     back_released_ = false;
     OnUncovered();
   }
+  // Of any panel. UI thread.
+  static std::chrono::steady_clock::time_point last_drawn;
+  const auto now = std::chrono::steady_clock::now();
   if (!has_opened_) {
     ImGui::OpenPopup(popup_id_.c_str());
     has_opened_ = true;
+    fade_ = 0.0f;
+    page_fade_ = 1.0f;
+    if (now - last_drawn < kNextPanelLimit) {
+      // The title stays dimmed from one panel to the next.
+      ImGui::GetCurrentContext()->DimBgRatio = 1.0f;
+    }
   }
+  last_drawn = now;
+  const float fade_step = std::min(io.DeltaTime, 0.05f) / kFadeSeconds;
+  fade_ = std::min(fade_ + fade_step, 1.0f);
+  page_fade_ = std::min(page_fade_ + fade_step, 1.0f);
 
   // Every frame, so the panel follows resizes.
   scale_ = std::min(io.DisplaySize.x / kLayoutSize.x,
@@ -188,6 +217,7 @@ void NuiPanelUI::OnDraw(ImGuiIO& io) {
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
     const ImVec2 min = origin_;
     const ImVec2 max(min.x + size.x, min.y + size.y);
+    const int panel_start = draw_list->VtxBuffer.Size;
     DrawPanelBack(draw_list, min, max, 3.0f * scale_, 10.0f * scale_);
 
     // The selected tile is gone, or can't be pressed any more: start over from
@@ -212,7 +242,10 @@ void NuiPanelUI::OnDraw(ImGuiIO& io) {
     }
     mouse_is_used_ |= io.MousePos.x != mouse_rests_at_->x ||
                       io.MousePos.y != mouse_rests_at_->y;
+    const int page_start = draw_list->VtxBuffer.Size;
     DrawPanel(io);
+    Fade(draw_list, panel_start, page_start, fade_);
+    Fade(draw_list, page_start, draw_list->VtxBuffer.Size, fade_ * page_fade_);
     const int32_t held = kinect_cursor_.EndFrame(44.0f * scale_);
     // Shown from the next frame on: what the hand is over, else the mouse,
     // else a controller's or the keyboard's choice.
@@ -910,6 +943,7 @@ void NuiPanelUI::DrawList(ImGuiIO& io, const Rect& rect,
     return ImGui::IsKeyPressed(key, ImGuiInputFlags_RepeatRateNavMove);
   };
   first_row_ = std::min(first_row_, last_first);
+  const size_t first_before = first_row_;
   const int32_t selected = selected_tile_ - first_id;
   const bool row_selected = selected >= 0 && size_t(selected) < rows.size();
   // Past the last row shown the focus would leave the list.
@@ -937,15 +971,42 @@ void NuiPanelUI::DrawList(ImGuiIO& io, const Rect& rect,
     }
   }
 
+  // Glides there, and never by more than a row. Faster with the direction held,
+  // or the focus would be out of sight before the rows are.
+  const float target = float(first_row_);
+  const float behind = std::abs(target - scroll_);
+  if (first_row_ != first_before) {
+    scrolls_fast_ = behind > 1.05f;
+  }
+  scroll_ = std::clamp(scroll_, target - 1.0f, target + 1.0f);
+  scroll_ += (target - scroll_) *
+             (1.0f - std::exp(-std::min(io.DeltaTime, 0.1f) /
+                              (scrolls_fast_ ? 0.02f : 0.05f)));
+  if (std::abs(target - scroll_) < 0.005f) {
+    scroll_ = target;
+    scrolls_fast_ = false;
+  }
+
   DrawRect(rect, IM_COL32(255, 255, 255, 115));
-  const size_t end = std::min(first_row_ + visible, rows.size());
-  for (size_t i = first_row_; i < end; ++i) {
+  // With room for the edge of the selected row.
+  constexpr float kEdge = 2.0f;
+  ImGui::PushClipRect(
+      At(rect.x - kEdge, rect.y - kEdge),
+      At(rect.x + rect.width + kEdge, rect.y + rect.height + kEdge), true);
+  const size_t end =
+      std::min(size_t(std::ceil(scroll_)) + visible, rows.size());
+  for (size_t i = size_t(scroll_); i < end; ++i) {
     const ListRow& row = rows[i];
     const int32_t id = first_id + int32_t(i);
-    const Rect place = {rect.x, rect.y + float(i - first_row_) * kListRowHeight,
+    const Rect place = {rect.x,
+                        rect.y + (float(i) - scroll_) * kListRowHeight,
                         rect.width, kListRowHeight};
-    const bool pressed = PlaceItem(id, place);
-    TrackHand(id, place);
+    // One on its way out is only drawn.
+    const bool stays = i >= first_row_ && i < first_row_ + visible;
+    const bool pressed = stays && PlaceItem(id, place);
+    if (stays) {
+      TrackHand(id, place);
+    }
     const bool marked = IsSelected(id) || row.lit;
     if (marked || row.lit) {
       DrawTileBack(place, IsSelected(id), true);
@@ -991,13 +1052,21 @@ void NuiPanelUI::DrawList(ImGuiIO& io, const Rect& rect,
       OnTile(id);
     }
   }
+  ImGui::PopClipRect();
+  // Stops at the ends, where a popup's focus would run round.
+  const ImGuiDir direction = ImGui::GetCurrentContext()->NavMoveDir;
+  if (row_selected &&
+      ((selected == 0 && direction == ImGuiDir_Up) ||
+       (size_t(selected) + 1 == rows.size() && direction == ImGuiDir_Down))) {
+    ImGui::NavMoveRequestCancel();
+  }
   if (last_first) {
     const float track = rect.height - 12.0f;
     const float bar =
         std::max(track * float(visible) / float(rows.size()), 24.0f);
     DrawRect(
         {rect.x + rect.width - 11.0f,
-         rect.y + 6.0f + (track - bar) * float(first_row_) / float(last_first),
+         rect.y + 6.0f + (track - bar) * scroll_ / float(last_first),
          6.0f, bar},
         IM_COL32(0x8A, 0x93, 0x99, 0xFF));
   }

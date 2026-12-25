@@ -236,9 +236,9 @@ class NuiPanelUI : public XamGamepadDialog {
   void DrawTileFace(const Rect& rect, const TileLook& look,
                     bool selected) const;
 
-  // A list as wide as the place, scrolled by the focus or the wheel; a panel
-  // has only one. A press on a row is one on the tile first_id and the row's
-  // number.
+  // A list as wide as the place, scrolled by the focus or the wheel, which it
+  // glides after; a panel has only one. A press on a row is one on the tile
+  // first_id and the row's number.
   void DrawList(ImGuiIO& io, const Rect& rect, std::span<const ListRow> rows,
                 int32_t first_id);
   static constexpr float kListRowHeight = 76.0f;
@@ -263,10 +263,14 @@ class NuiPanelUI : public XamGamepadDialog {
     starting_tile_ = first_tile_ = selected_tile_ = id;
   }
   // The same for the next page of a panel that is open: a controller's focus
-  // moves there too, which a hand leaves where it was.
-  void StartFromTile(int32_t id) {
+  // moves there too, which a hand leaves where it was. new_page: false if only
+  // the focus moves, and what is drawn stays.
+  void StartFromTile(int32_t id, bool new_page = true) {
     SetFirstTile(id);
     start_requested_ = true;
+    if (new_page) {
+      page_fade_ = 0.0f;
+    }
     mouse_rests_at_.reset();
     mouse_is_used_ = false;
   }
@@ -308,8 +312,15 @@ class NuiPanelUI : public XamGamepadDialog {
   bool starts_over_ = false;
   // It is to start over from starting_tile_.
   bool start_requested_ = false;
-  // Of the list.
+  // Of the list: the first row to show, and where the list is on its way there,
+  // in rows.
   size_t first_row_ = 0;
+  float scroll_ = 0.0f;
+  // Another row was asked for before it had arrived.
+  bool scrolls_fast_ = false;
+  // From 0 to 1 as the panel comes up, and as another page of it does.
+  float fade_ = 0.0f;
+  float page_fade_ = 1.0f;
 };
 
 }  // namespace ui

@@ -34,6 +34,9 @@ class NuiFriendsUI final : public NuiPanelUI {
                xe::hid::InputSystem* input_system, const LiveFriends* friends,
                uint32_t user_index);
 
+  // Closed by going to a friend's game.
+  bool joins() const { return joins_; }
+
  private:
   enum : int32_t {
     kBack,
@@ -68,6 +71,7 @@ class NuiFriendsUI final : public NuiPanelUI {
   // The one the tiles are for.
   uint64_t selected_ = 0;
   std::vector<Action> actions_;
+  bool joins_ = false;
 };
 
 // Picks who user user_index invites to the session they are in, starting with

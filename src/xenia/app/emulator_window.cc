@@ -35,6 +35,7 @@
 #include <sstream>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 #include <wx/timer.h>
 
@@ -2135,7 +2136,21 @@ void EmulatorWindow::ToggleContextMenu(bool use_cursor_position,
   context_menu->Show();
 }
 
-void EmulatorWindow::ToggleGuideMenu(uint32_t user_index) {
+void EmulatorWindow::ReturnToGuideMenu() {
+  if (!guide_return_) {
+    return;
+  }
+  // The screen is still closing.
+  app_context_.CallInUIThreadDeferred(
+      [this, to = *std::exchange(guide_return_, std::nullopt)]() {
+        if (!guide_menu_ && !emulator_->is_relaunching()) {
+          ToggleGuideMenu(to.user_index, to.chosen);
+        }
+      });
+}
+
+void EmulatorWindow::ToggleGuideMenu(uint32_t user_index,
+                                     std::string_view chosen) {
   using kernel::xam::ui::NuiMenuUI;
   using Icon = NuiMenuUI::Icon;
   if (guide_menu_) {
@@ -2148,6 +2163,8 @@ void EmulatorWindow::ToggleGuideMenu(uint32_t user_index) {
     return;
   }
 
+  guide_return_.reset();
+  const uint32_t asked_by = user_index;
   const bool dashboard = emulator_->title_id() == kernel::kDashboardID;
   bool has_achievements;
   const auto player =
@@ -2162,8 +2179,9 @@ void EmulatorWindow::ToggleGuideMenu(uint32_t user_index) {
                      });
                    }});
   if (has_achievements) {
-    items.push_back({Icon::kTrophy, "Achievements", [user_index]() {
-                       kernel::xam::xeXamShowAchievementsFromHost(user_index);
+    items.push_back({Icon::kTrophy, "Achievements", [this, user_index]() {
+                       kernel::xam::xeXamShowAchievementsFromHost(
+                           user_index, [this]() { ReturnToGuideMenu(); });
                      }});
   }
   items.push_back(
@@ -2179,8 +2197,10 @@ void EmulatorWindow::ToggleGuideMenu(uint32_t user_index) {
     items.push_back({Icon::kMusic, "Music", [this]() { ToggleMusicDialog(); }});
   }
   if (kernel::xam::xeXamCanShowTunerFromHost()) {
-    items.push_back({Icon::kSliders, "Kinect Tuner",
-                     []() { kernel::xam::xeXamShowTunerFromHost(); }});
+    items.push_back({Icon::kSliders, "Kinect Tuner", [this]() {
+                       kernel::xam::xeXamShowTunerFromHost(
+                           [this]() { ReturnToGuideMenu(); });
+                     }});
   }
 
   std::vector<NuiMenuUI::Item> more;
@@ -2227,11 +2247,20 @@ void EmulatorWindow::ToggleGuideMenu(uint32_t user_index) {
 
   guide_menu_ = new NuiMenuUI(imgui_drawer(), emulator_->input_system(),
                               std::move(items), std::move(more), player);
-  guide_menu_->set_close_callback([this, menu = guide_menu_]() {
+  guide_menu_->StartAt(chosen);
+  guide_menu_->set_close_callback([this, asked_by, menu = guide_menu_]() {
     guide_menu_ = nullptr;
-    if (menu->action()) {
-      app_context_.CallInUIThreadDeferred(menu->action());
+    if (!menu->action()) {
+      return;
     }
+    app_context_.CallInUIThreadDeferred(
+        [this, asked_by, chosen = menu->chosen(), action = menu->action()]() {
+          guide_return_ = {asked_by, chosen};
+          action();
+          if (!HasOpenDialogs()) {
+            guide_return_.reset();
+          }
+        });
   });
 }
 
@@ -2541,8 +2570,13 @@ ui::ImGuiDialog* EmulatorWindow::AskToLeaveWithKinect(
   question->set_close_callback([this, question, answer = std::move(answer)]() {
     if (question->choice() == Choice::kBack) {
       answer(false);
+      if (question->went_back()) {
+        ReturnToGuideMenu();
+      }
+      guide_return_.reset();
       return;
     }
+    guide_return_.reset();
     // Stopping the title takes all dialogs down, this one is still closing.
     app_context_.CallInUIThreadDeferred([answer]() { answer(true); });
   });
@@ -3411,8 +3445,10 @@ void EmulatorWindow::ToggleDisplayConfigDialog() {
 
   postprocessing_dialog_ = new ui::ImGuiPostProcessingDialog(
       imgui_drawer(), this, emulator()->input_system());
-  postprocessing_dialog_->SetOnCloseCallback(
-      [this]() { postprocessing_dialog_ = nullptr; });
+  postprocessing_dialog_->SetOnCloseCallback([this]() {
+    postprocessing_dialog_ = nullptr;
+    ReturnToGuideMenu();
+  });
 }
 
 void EmulatorWindow::TogglePerformanceTuningDialog() {
@@ -3424,8 +3460,10 @@ void EmulatorWindow::TogglePerformanceTuningDialog() {
 
   performance_dialog_ = new ui::ImGuiPerformanceDialog(
       imgui_drawer(), this, emulator()->input_system());
-  performance_dialog_->SetOnCloseCallback(
-      [this]() { performance_dialog_ = nullptr; });
+  performance_dialog_->SetOnCloseCallback([this]() {
+    performance_dialog_ = nullptr;
+    ReturnToGuideMenu();
+  });
 }
 
 void EmulatorWindow::ToggleDebugSettingsDialog() {
@@ -3437,7 +3475,10 @@ void EmulatorWindow::ToggleDebugSettingsDialog() {
 
   debug_dialog_ = new ui::ImGuiDebugDialog(imgui_drawer(), this,
                                            emulator()->input_system());
-  debug_dialog_->SetOnCloseCallback([this]() { debug_dialog_ = nullptr; });
+  debug_dialog_->SetOnCloseCallback([this]() {
+    debug_dialog_ = nullptr;
+    ReturnToGuideMenu();
+  });
 }
 
 void EmulatorWindow::RefreshProfileMenu() {
@@ -4048,7 +4089,10 @@ void EmulatorWindow::ToggleProfilesConfigDialog() {
     nui_profiles_ = new kernel::xam::ui::NuiProfilesUI(
         imgui_drawer(), emulator_->input_system(),
         emulator_->kernel_state()->xam_state()->profile_manager());
-    nui_profiles_->set_close_callback([this]() { nui_profiles_ = nullptr; });
+    nui_profiles_->set_close_callback([this]() {
+      nui_profiles_ = nullptr;
+      ReturnToGuideMenu();
+    });
     return;
   }
 
@@ -4063,9 +4107,16 @@ void EmulatorWindow::ToggleFriendsDialog() {
     return;
   }
   if (kernel::xam::ui::NuiFriendsUI::IsUsed()) {
-    new kernel::xam::ui::NuiFriendsUI(
+    auto* dialog = new kernel::xam::ui::NuiFriendsUI(
         imgui_drawer(), emulator()->input_system(), emulator()->live_friends(),
         XUserIndexAny);
+    dialog->set_close_callback([this, dialog]() {
+      // On to the game with a friend there to join.
+      if (dialog->joins()) {
+        guide_return_.reset();
+      }
+      ReturnToGuideMenu();
+    });
     return;
   }
 
@@ -4106,6 +4157,7 @@ void EmulatorWindow::ToggleAudioDialog() {
         config::SaveConfig();
       }
       RefreshAudioIcon();
+      ReturnToGuideMenu();
     });
     return;
   }
@@ -4127,8 +4179,9 @@ void EmulatorWindow::ToggleMusicDialog() {
     return;
   }
   if (kernel::xam::ui::NuiMusicUI::IsUsed()) {
-    new kernel::xam::ui::NuiMusicUI(imgui_drawer(), emulator()->input_system(),
-                                    emulator()->host_media_session());
+    (new kernel::xam::ui::NuiMusicUI(imgui_drawer(), emulator()->input_system(),
+                                     emulator()->host_media_session()))
+        ->set_close_callback([this]() { ReturnToGuideMenu(); });
     return;
   }
 
@@ -5173,6 +5226,7 @@ std::filesystem::path EmulatorWindow::GetFilePickerInitialDirectory() const {
 }
 
 void EmulatorWindow::ClearDialogs() {
+  guide_return_.reset();
   if (postprocessing_dialog_) {
     postprocessing_dialog_->CloseDialog();
     postprocessing_dialog_ = nullptr;

@@ -12,7 +12,9 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -296,7 +298,10 @@ class EmulatorWindow {
   void ToggleContextMenu(bool use_cursor_position = true,
                          uint32_t user_index = XUserIndexAny);
   // The menu with Kinect on, in the look of the Kinect Guide.
-  void ToggleGuideMenu(uint32_t user_index);
+  // chosen: the label of the entry it opens at.
+  void ToggleGuideMenu(uint32_t user_index, std::string_view chosen = {});
+  // The player closed a screen: that menu again if it was opened from there.
+  void ReturnToGuideMenu();
   // With Kinect on, asks in the look of the Kinect Guide whether to leave the
   // title, or to quit the emulator. Null without it, for the box to ask with.
   ui::ImGuiDialog* AskToLeaveWithKinect(
@@ -342,6 +347,13 @@ class EmulatorWindow {
   ProfileConfigDialog* profile_dialog_ = nullptr;
   kernel::xam::ui::NuiProfilesUI* nui_profiles_ = nullptr;
   kernel::xam::ui::NuiMenuUI* guide_menu_ = nullptr;
+  // While a screen opened from that menu is up: who the menu was opened for,
+  // and the entry.
+  struct GuideReturn {
+    uint32_t user_index;
+    std::string chosen;
+  };
+  std::optional<GuideReturn> guide_return_;
   kernel::xam::ui::FriendsUI* friends_dialog_ = nullptr;
   ui::ImGuiAudioDialog* audio_dialog_ = nullptr;
   ui::ImGuiMusicDialog* music_dialog_ = nullptr;

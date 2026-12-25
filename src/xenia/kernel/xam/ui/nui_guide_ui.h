@@ -53,13 +53,18 @@ class NuiGuideUI final : public NuiPanelUI {
              std::string text, std::vector<Tile> tiles);
 
   Choice choice() const { return tiles_[chosen_tile_].choice; }
+  // Closed without a choice.
+  bool went_back() const { return went_back_; }
 
  private:
   ~NuiGuideUI() override;
 
   void DrawPanel(ImGuiIO& io) override;
   void OnTile(int32_t id) override;
-  void OnBack() override { OnTile(0); }
+  void OnBack() override {
+    went_back_ = !IsClosing();
+    OnTile(0);
+  }
 
   std::string GetLogTitle() const override { return title_; }
   std::string GetLogText() const override;
@@ -76,6 +81,7 @@ class NuiGuideUI final : public NuiPanelUI {
   uint32_t gamerscore_ = 0;
   std::unique_ptr<xe::ui::ImmediateTexture> picture_;
   size_t chosen_tile_ = 0;
+  bool went_back_ = false;
 };
 
 }  // namespace ui

@@ -115,7 +115,7 @@ void NuiFriendsUI::OnTile(int32_t id) {
   }
   if (id >= kFirstFriend) {
     // On to what can be done about them.
-    StartFromTile(actions_.empty() ? kBack : actions_.front().id);
+    StartFromTile(actions_.empty() ? kBack : actions_.front().id, false);
     return;
   }
   const auto action = std::ranges::find(actions_, id, &Action::id);
@@ -123,9 +123,10 @@ void NuiFriendsUI::OnTile(int32_t id) {
     return;
   }
   if (action->act()) {
+    joins_ = true;
     ClosePanel();
   } else {
-    StartFromTile(kFirstFriend);
+    StartFromTile(kFirstFriend, false);
   }
 }
 
