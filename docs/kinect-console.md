@@ -204,6 +204,17 @@ There are eight saved player slots. The game compares the person with each and s
 - **"Use a controller"**: `XamShowNuiControllerRequiredUI` (0x816C21C8) waits until no other screen is up (0x816E0F60), then shows its box. The game waits until it is closed.
 - **The Kinect Guide**: `XamShowNuiGuideUI` (0x816C3590) loads a program of the console's (0x816CAC60) and hands it message 0x21030. The game runs on behind it.
 
+### The on-screen keyboard
+
+`XamShowKeyboardUI` (0x816C1F38) hands its arguments, as they are, to a program of the console's, `vk.xex` (0x917D....).
+
+- **No hand works it.** The program imports nothing of the Kinect's. Ours lets a hand press Cancel and Done, so that nobody is stuck in front of it without a controller.
+- **The controller's buttons:** A types the marked key, B and Back cancel, X erases, Y is a space, the shoulder buttons move the cursor, the left trigger changes to symbols and the right one to accents, the left stick pressed is Caps, Start is Done. The D-pad and the left stick move over the keys.
+- **A real keyboard types,** and its arrow keys move the cursor, not the marked key. Enter is Done, Escape cancels.
+- **The keys:** ten in a row. Letters at 0x917D1A98, with the digits above them. Symbols at 0x917D1B10 and accents at 0x917D1C20 have the digits as well, in a fifth row. Ours leaves the digits on the letters page.
+- **Flags of the call:** 0x20000000 marks the text it opens with, and the first thing typed takes its place; moving the cursor keeps it. 0x10000000 starts on Done. The rest (0x87FFFFFF, at 0x917D9600) picks the keys, and 0x80 among them shows dots for a password. Ours does these three. It has one set of keys for all the others.
+- **The answer:** the call is done with 0 either way, and the extended error is 0x4C7 (cancelled) when nothing was entered. That is Xenia Edge's answer, not read on the console.
+
 ### The dashboard by hand and voice
 
 Read in the dashboard of system 17559: `dash.xex` (0x92......), its Kinect library `dashnui.xex` (0x9E......) and xam (0x81......).

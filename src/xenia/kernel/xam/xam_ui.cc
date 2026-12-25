@@ -51,6 +51,7 @@
 #include "xenia/kernel/xam/ui/game_achievements_ui.h"
 #include "xenia/kernel/xam/ui/nui_achievements_ui.h"
 #include "xenia/kernel/xam/ui/nui_guide_ui.h"
+#include "xenia/kernel/xam/ui/nui_keyboard_ui.h"
 #include "xenia/kernel/xam/ui/nui_signin_ui.h"
 #include "xenia/kernel/xam/ui/nui_tuner_ui.h"
 #include "xenia/kernel/xam/ui/passcode_ui.h"
@@ -371,15 +372,14 @@ void KinectCursor::BeginFrame() {
   active_ = true;
 }
 
-void KinectCursor::TrackItem(int32_t id, bool careful) {
+void KinectCursor::TrackRect(int32_t id, const ImVec2& min, const ImVec2& max,
+                             bool careful) {
   if (!active_) {
     return;
   }
   if (held_ >= 0 && hovered_ == held_) {
     return;
   }
-  const ImVec2 min = ImGui::GetItemRectMin();
-  const ImVec2 max = ImGui::GetItemRectMax();
   // No hand is still: the item it is on keeps it for as long as the ring around
   // the hand touches it, even over the next one, so that a tremble doesn't
   // start the hold over, or count as having left the button the dialog opened
@@ -842,8 +842,8 @@ dword_result_t XamShowKeyboardUI_entry(
 
   assert_not_null(overlapped);
 
-  auto close = [buffer, buffer_length](KeyboardInputDialog* dialog,
-                                       uint32_t& extended_error,
+  // For either of the two boxes below.
+  auto close = [buffer, buffer_length](auto* dialog, uint32_t& extended_error,
                                        uint32_t& length) -> X_RESULT {
     if (dialog->cancelled()) {
       extended_error = X_ERROR_CANCELLED;
@@ -891,6 +891,27 @@ dword_result_t XamShowKeyboardUI_entry(
     }
   }
 
+  if (ui::NuiKeyboardUI::IsUsed()) {
+    // What the console's keyboard makes of the flags, which it gets as they
+    // are: xam.xex 0x816C1F38, vk.xex 0x917D9600 (17559).
+    constexpr uint32_t kHighlightText = 0x20000000;
+    constexpr uint32_t kStartOnDone = 0x10000000;
+    constexpr uint32_t kLayoutMask = 0x87FFFFFF;
+    constexpr uint32_t kPasswordLayout = 0x80;
+    return xeXamDispatchDialogEx<ui::NuiKeyboardUI>(
+        [&]() {
+          return new ui::NuiKeyboardUI(
+              imgui_drawer, input_system,
+              {.title = title_str,
+               .description = desc_str,
+               .text = def_text_str,
+               .max_units = buffer_length ? buffer_length - 1 : 0u,
+               .highlighted = (flags & kHighlightText) != 0,
+               .start_on_done = (flags & kStartOnDone) != 0,
+               .hidden = (flags & kLayoutMask) == kPasswordLayout});
+        },
+        close, overlapped);
+  }
   return xeXamDispatchDialogEx<KeyboardInputDialog>(
       [&]() {
         return new KeyboardInputDialog(imgui_drawer, input_system, title_str,
@@ -1593,6 +1614,16 @@ X_RESULT xeXamShowCreateProfileUIEx(uint32_t user_index, dword_t flag,
   }
 
   kernel_state()->xam_state()->is_xam_dialog_present_.store(true);
+
+  if (ui::NuiKeyboardUI::IsUsed()) {
+    return xeXamDispatchDialogAsync<ui::NuiKeyboardUI>(
+        [&]() {
+          return ui::NuiKeyboardUI::ForNewProfile(
+              imgui_drawer, emulator->input_system(),
+              kernel_state()->xam_state()->profile_manager(), true);
+        },
+        [](ui::NuiKeyboardUI* dialog) {});
+  }
 
   auto close = [](ui::CreateProfileUI* dialog) -> void {};
 

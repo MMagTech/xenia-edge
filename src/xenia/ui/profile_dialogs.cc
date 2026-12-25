@@ -20,6 +20,7 @@
 #include "xenia/ui/file_picker.h"
 
 #include "xenia/kernel/xam/ui/create_profile_ui.h"
+#include "xenia/kernel/xam/ui/nui_keyboard_ui.h"
 #include "xenia/kernel/xam/ui/signin_ui.h"
 
 namespace xe {
@@ -274,8 +275,15 @@ void ProfileConfigDialog::OnDraw(ImGuiIO& io) {
   ImGui::Spacing();
 
   if (ImGui::Button("Create Profile")) {
-    new kernel::xam::ui::CreateProfileUI(emulator_window_->imgui_drawer(),
-                                         emulator_window_->emulator());
+    Emulator* emulator = emulator_window_->emulator();
+    if (kernel::xam::ui::NuiKeyboardUI::IsUsed()) {
+      kernel::xam::ui::NuiKeyboardUI::ForNewProfile(
+          emulator_window_->imgui_drawer(), emulator->input_system(),
+          emulator->kernel_state()->xam_state()->profile_manager(), true);
+    } else {
+      new kernel::xam::ui::CreateProfileUI(emulator_window_->imgui_drawer(),
+                                           emulator);
+    }
   }
 
   ImGui::PopStyleVar(1);

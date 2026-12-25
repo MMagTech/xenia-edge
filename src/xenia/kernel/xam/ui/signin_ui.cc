@@ -9,6 +9,7 @@
 
 #include "xenia/kernel/xam/ui/signin_ui.h"
 
+#include "xenia/kernel/xam/ui/nui_keyboard_ui.h"
 #include "xenia/kernel/xam/xam_state.h"
 
 namespace xe {
@@ -27,6 +28,16 @@ SigninUI::SigninUI(xe::ui::ImGuiDrawer* imgui_drawer,
       title_("Sign In") {}
 
 void SigninUI::OnDraw(ImGuiIO& io) {
+  if (keyboard_open_) {
+    if (*keyboard_open_) {
+      return;
+    }
+    keyboard_open_.reset();
+    back_from_keyboard_ = true;
+    ImGui::OpenPopup(title_.c_str());
+    ReloadProfiles(false);
+  }
+
   bool first_draw = false;
   if (!has_opened_) {
     ImGui::OpenPopup(title_.c_str());
@@ -62,8 +73,15 @@ void SigninUI::OnDraw(ImGuiIO& io) {
 
   if (ImGui::BeginPopupModal(title_.c_str(), nullptr,
                              ImGuiWindowFlags_AlwaysAutoResize)) {
+    // The press that closed the keyboard isn't for this window too.
+    if (back_from_keyboard_) {
+      back_from_keyboard_ = ImGui::IsKeyDown(ImGuiKey_Escape) ||
+                            ImGui::IsKeyDown(ImGuiKey_GamepadFaceRight) ||
+                            ImGui::IsKeyDown(ImGuiKey_GamepadBack);
+    }
     // Handle keyboard escape or gamepad B/Back to cancel
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape) || ShouldCloseFromGamepad()) {
+    if (!back_from_keyboard_ &&
+        (ImGui::IsKeyPressed(ImGuiKey_Escape) || ShouldCloseFromGamepad())) {
       ImGui::CloseCurrentPopup();
       Close();
     }
@@ -166,9 +184,16 @@ void SigninUI::OnDraw(ImGuiIO& io) {
     ImGui::Spacing();
 
     if (ImGui::Button("Create Profile")) {
-      creating_profile_ = true;
-      ImGui::OpenPopup("Create Profile");
-      first_draw = true;
+      if (NuiKeyboardUI::IsUsed()) {
+        keyboard_open_ = std::make_shared<bool>(true);
+        NuiKeyboardUI::ForNewProfile(imgui_drawer(), input_system_,
+                                     profile_manager_, false)
+            ->set_close_callback([open = keyboard_open_]() { *open = false; });
+      } else {
+        creating_profile_ = true;
+        ImGui::OpenPopup("Create Profile");
+        first_draw = true;
+      }
     }
     ImGui::Spacing();
 

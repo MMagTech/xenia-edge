@@ -82,13 +82,23 @@ class KinectCursor {
   // Inside the dialog's window, before its buttons.
   void BeginFrame();
   // Right after a button. careful: no short move is enough for it.
-  void TrackItem(int32_t id, bool careful = false);
+  void TrackItem(int32_t id, bool careful = false) {
+    TrackRect(id, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), careful);
+  }
+  // The same for a place on the screen, such as a button and what is around it.
+  void TrackRect(int32_t id, const ImVec2& min, const ImVec2& max,
+                 bool careful = false);
   // After the buttons: draws the cursor, and returns the button held long
   // enough, else -1. radius: of the ring around the hand, 0 to go by the
   // font.
   int32_t EndFrame(float radius = 0.0f);
   // The button under the hand as of the last EndFrame, else -1.
   int32_t hovered() const { return held_; }
+  // Where the hand is on the screen. False when there is none.
+  bool GetPosition(ImVec2& position) const {
+    position = ImVec2(pos_x_, pos_y_);
+    return active_;
+  }
   // Whether a hand is there, but has yet to move before it can choose.
   bool waits_for_move() const { return active_ && waits_for_move_; }
   // Has the hand move again before it can choose, unless it could at once.

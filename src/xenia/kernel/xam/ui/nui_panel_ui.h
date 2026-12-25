@@ -128,6 +128,7 @@ class NuiPanelUI : public XamGamepadDialog {
                          float size) const;
   // The screen's name at the top right.
   void DrawTitle(std::string_view title) const;
+  static std::string ClockText();
   // A line of help for a hand, and the clock.
   void DrawFooter(std::string_view hand_help) const;
   // For a small panel: only the help for a hand that has yet to move.
@@ -136,6 +137,21 @@ class NuiPanelUI : public XamGamepadDialog {
   // Draws a tile and takes a press on it. The first tile a panel draws has a
   // controller's focus at first, and again when the one that had it is gone.
   void DrawTile(int32_t id, const Rect& rect, const TileLook& look);
+
+  // The parts of a tile, for a panel with a look of its own.
+  // Takes a press by a controller or the mouse. Returns whether there was one.
+  bool PlaceItem(int32_t id, const Rect& rect, bool enabled = true);
+  // Has a hand choose the tile while it is over the place.
+  void TrackHand(int32_t id, const Rect& rect, bool careful = false);
+  bool IsSelected(int32_t id) const { return selected_tile_ == id; }
+  // lit: green without being selected, for something switched on.
+  void DrawTileBack(const Rect& rect, bool selected, bool lit = false,
+                    float opacity = 1.0f) const;
+  // The one with a controller's focus at first, and again when the one that had
+  // it is gone or disabled, in place of the first drawn.
+  void SetFirstTile(int32_t id) {
+    starting_tile_ = first_tile_ = selected_tile_ = id;
+  }
 
   // "1250" as "1,250".
   static std::string WithSeparators(uint32_t number);
@@ -152,14 +168,19 @@ class NuiPanelUI : public XamGamepadDialog {
   KinectCursor kinect_cursor_;
   // Drawn as selected, -1 for none.
   int32_t selected_tile_ = -1;
-  // Whether this frame drew it, and whether the last one didn't.
+  // Whether this frame drew it as one to press, and whether the last one
+  // didn't.
   bool selected_is_drawn_ = false;
   bool selected_is_gone_ = false;
   // Of this frame: under the mouse, and with the focus; -1 for none.
   int32_t pointed_tile_ = -1;
   int32_t focused_tile_ = -1;
-  // The first one drawn since the selection started over, -1 before that.
+  // The one set to be first, -1 for the first one drawn.
+  int32_t starting_tile_ = -1;
+  // Has the focus when the selection starts over, -1 before it is drawn.
   int32_t first_tile_ = -1;
+  // The selection starts over in this frame.
+  bool starts_over_ = false;
 };
 
 }  // namespace ui

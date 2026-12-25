@@ -93,7 +93,7 @@ void NuiSigninUI::DrawPanel(ImGuiIO& io) {
   if (profiles_.empty()) {
     WriteTextWrapped(area.x, area.y, area.width, 22.0f, kQuietTextColor,
                      "There is no profile yet. Make one in the emulator's "
-                     "Profile menu, with a keyboard.");
+                     "Profile menu, with a controller or a keyboard.");
     DrawTile(kBack, {area.x, area.y + 190.0f, area.width, 190.0f},
              {.icon = Icon::kBack, .label = back_label_});
     DrawFooter("Hold your hand over a tile to choose it");

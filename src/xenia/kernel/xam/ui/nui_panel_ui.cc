@@ -28,16 +28,6 @@ namespace {
 constexpr ImVec2 kLayoutSize(1280.0f, 720.0f);
 constexpr float kPi = 3.14159265f;
 
-std::string ClockText() {
-  const std::time_t now =
-      std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-  std::string text = fmt::format("{:%I:%M %p}", *std::localtime(&now));
-  if (text.starts_with('0')) {
-    text.erase(0, 1);
-  }
-  return text;
-}
-
 // Line drawings on a 24x24 grid.
 class IconPen {
  public:
@@ -181,11 +171,12 @@ void NuiPanelUI::OnDraw(ImGuiIO& io) {
         IM_COL32(0xD8, 0xDC, 0xDF, 255), IM_COL32(0xB4, 0xBA, 0xBF, 255),
         IM_COL32(0xD2, 0xD6, 0xD9, 255));
 
-    // The selected tile is gone: start over from the first one.
-    if (selected_is_gone_ && ImGui::IsWindowFocused()) {
-      first_tile_ = -1;
-      selected_tile_ = -1;
-      ImGui::NavInitWindow(ImGui::GetCurrentWindow(), true);
+    // The selected tile is gone, or can't be pressed any more: start over from
+    // the first one.
+    starts_over_ = selected_is_gone_ && ImGui::IsWindowFocused();
+    if (starts_over_) {
+      first_tile_ = selected_tile_ != starting_tile_ ? starting_tile_ : -1;
+      selected_tile_ = first_tile_;
       ImGui::SetNavCursorVisible(true);
     }
     pointed_tile_ = -1;
@@ -383,6 +374,16 @@ void NuiPanelUI::DrawPlayerPicture(xe::ui::ImmediateTexture* picture, float x,
                      std::max(1.0f, scale_));
 }
 
+std::string NuiPanelUI::ClockText() {
+  const std::time_t now =
+      std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+  std::string text = fmt::format("{:%I:%M %p}", *std::localtime(&now));
+  if (text.starts_with('0')) {
+    text.erase(0, 1);
+  }
+  return text;
+}
+
 void NuiPanelUI::DrawTitle(std::string_view title) const {
   WriteTextRight(size_.x - kMargin, 26.0f, 32.0f, kTextColor, title);
 }
@@ -404,40 +405,58 @@ void NuiPanelUI::DrawMoveHelp() const {
   }
 }
 
-void NuiPanelUI::DrawTile(int32_t id, const Rect& rect, const TileLook& look) {
+bool NuiPanelUI::PlaceItem(int32_t id, const Rect& rect, bool enabled) {
   const ImVec2 position = At(rect.x, rect.y);
   const ImVec2 end = At(rect.x + rect.width, rect.y + rect.height);
   ImGui::SetCursorScreenPos(position);
   ImGui::PushID(id);
+  ImGui::BeginDisabled(!enabled);
   const bool pressed = ImGui::InvisibleButton(
       "##Tile", ImVec2(end.x - position.x, end.y - position.y),
       ImGuiButtonFlags_EnableNav);
+  ImGui::EndDisabled();
   ImGui::PopID();
-  if (first_tile_ < 0) {
+  if (first_tile_ < 0 && enabled) {
     first_tile_ = id;
     if (selected_tile_ < 0) {
       selected_tile_ = id;
     }
   }
   if (first_tile_ == id) {
-    ImGui::SetItemDefaultFocus();
+    if (starts_over_) {
+      ImGui::FocusItem();
+    } else {
+      ImGui::SetItemDefaultFocus();
+    }
   }
-  // Signing someone in by accident is worse than having to move once more.
-  kinect_cursor_.TrackItem(id, look.is_player);
   if (ImGui::IsItemHovered()) {
     pointed_tile_ = id;
   }
-  if (ImGui::IsItemFocused()) {
+  // A disabled one keeps the focus, but nothing presses it.
+  if (enabled && ImGui::IsItemFocused()) {
     focused_tile_ = id;
   }
-  const bool selected = selected_tile_ == id;
-  selected_is_drawn_ |= selected;
+  selected_is_drawn_ |= enabled && selected_tile_ == id;
+  return pressed && enabled && !IsClosing();
+}
 
+void NuiPanelUI::TrackHand(int32_t id, const Rect& rect, bool careful) {
+  kinect_cursor_.TrackRect(id, At(rect.x, rect.y),
+                           At(rect.x + rect.width, rect.y + rect.height),
+                           careful);
+}
+
+void NuiPanelUI::DrawTileBack(const Rect& rect, bool selected, bool lit,
+                              float opacity) const {
+  const ImVec2 position = At(rect.x, rect.y);
+  const ImVec2 end = At(rect.x + rect.width, rect.y + rect.height);
   ImDrawList* draw_list = ImGui::GetWindowDrawList();
-  const ImU32 top = selected ? IM_COL32(0x77, 0xB8, 0x2E, 0xFF)
-                             : IM_COL32(0x56, 0x5E, 0x65, 0xFF);
-  const ImU32 bottom = selected ? IM_COL32(0x54, 0x90, 0x18, 0xFF)
-                                : IM_COL32(0x43, 0x4A, 0x50, 0xFF);
+  const bool green = selected || lit;
+  const int32_t alpha = int32_t(opacity * 255.0f);
+  const ImU32 top = green ? IM_COL32(0x77, 0xB8, 0x2E, alpha)
+                          : IM_COL32(0x56, 0x5E, 0x65, alpha);
+  const ImU32 bottom = green ? IM_COL32(0x54, 0x90, 0x18, alpha)
+                             : IM_COL32(0x43, 0x4A, 0x50, alpha);
   if (selected) {
     const float edge = 2.0f * scale_;
     draw_list->AddRectFilled(ImVec2(position.x - edge, position.y - edge),
@@ -450,6 +469,13 @@ void NuiPanelUI::DrawTile(int32_t id, const Rect& rect, const TileLook& look) {
   } else {
     draw_list->AddRectFilledMultiColor(position, end, top, top, bottom, bottom);
   }
+}
+
+void NuiPanelUI::DrawTile(int32_t id, const Rect& rect, const TileLook& look) {
+  const bool pressed = PlaceItem(id, rect);
+  // Signing someone in by accident is worse than having to move once more.
+  TrackHand(id, rect, look.is_player);
+  DrawTileBack(rect, IsSelected(id));
 
   const float text_inset = 20.0f;
   const float text_width = rect.width - text_inset * 1.5f;
@@ -479,7 +505,7 @@ void NuiPanelUI::DrawTile(int32_t id, const Rect& rect, const TileLook& look) {
               look.note);
   }
 
-  if (pressed && !IsClosing()) {
+  if (pressed) {
     OnTile(id);
   }
 }

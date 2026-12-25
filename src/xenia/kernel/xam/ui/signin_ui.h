@@ -10,6 +10,8 @@
 #ifndef XENIA_KERNEL_XAM_UI_SIGNIN_UI_H_
 #define XENIA_KERNEL_XAM_UI_SIGNIN_UI_H_
 
+#include <memory>
+
 #include "xenia/kernel/xam/profile_manager.h"
 #include "xenia/kernel/xam/xam_ui.h"
 
@@ -44,6 +46,11 @@ class SigninUI final : public XamGamepadDialog {
   std::vector<std::pair<uint64_t, std::string>> profile_data_;
   uint8_t chosen_slots_[XUserMaxUserCount] = {};
   uint64_t chosen_xuids_[XUserMaxUserCount] = {};
+
+  // Set while the on-screen keyboard asks for a gamertag, and for as long as it
+  // is there: this window can't be open under it.
+  std::shared_ptr<bool> keyboard_open_;
+  bool back_from_keyboard_ = false;
 
   bool creating_profile_ = false;
   char gamertag_[16] = "";

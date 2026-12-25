@@ -52,7 +52,7 @@ Fruit Ninja Kinect, Kinect Sports, Kinect Joy Ride, Kinect Adventures!, Dance Ce
 - **Kinect ID setup** can fail at its last step, and games don't always know a face that was saved.
 - **Voice** hasn't been tried with loud music or other people talking.
 - **Two players signing in** as themselves hasn't been tried.
-- **No on-screen keyboard,** so making a profile needs a real one.
+- **Typing by hand.** The on-screen keyboard takes a controller or a real keyboard. A hand can only press its Cancel and Done.
 - **Unplugging the Kinect** during play isn't noticed. Restart the game.
 - **Dance Central 2 and 3** need a [title keys file](#title-keys-file) that you supply.
 
