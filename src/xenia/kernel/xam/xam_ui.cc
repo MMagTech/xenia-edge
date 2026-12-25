@@ -53,6 +53,7 @@
 #include "xenia/kernel/xam/ui/nui_guide_ui.h"
 #include "xenia/kernel/xam/ui/nui_keyboard_ui.h"
 #include "xenia/kernel/xam/ui/nui_message_box_ui.h"
+#include "xenia/kernel/xam/ui/nui_players_ui.h"
 #include "xenia/kernel/xam/ui/nui_profile_ui.h"
 #include "xenia/kernel/xam/ui/nui_signin_ui.h"
 #include "xenia/kernel/xam/ui/nui_tuner_ui.h"
@@ -1666,6 +1667,26 @@ X_RESULT xeXamShowSigninUI(uint32_t user_index, uint32_t users_needed,
           EnrollNuiSignin(kinect_tracking_id, dialog);
         },
         WaitForNuiSignin);
+  }
+
+  if (ui::NuiPanelUI::IsUsed()) {
+    ProfileManager* profile_manager =
+        kernel_state()->xam_state()->profile_manager();
+    if (users_needed > 1) {
+      return xeXamDispatchDialogAsync<ui::NuiPlayersUI>(
+          [&]() {
+            return new ui::NuiPlayersUI(imgui_drawer, emulator->input_system(),
+                                        profile_manager, users_needed);
+          },
+          [](ui::NuiPlayersUI* dialog) {});
+    }
+    return xeXamDispatchDialogAsync<ui::NuiSigninUI>(
+        [&]() {
+          return new ui::NuiSigninUI(
+              imgui_drawer, emulator->input_system(), profile_manager, "Cancel",
+              uint8_t(emulator->input_system()->GetLastUsedSlot()));
+        },
+        [](ui::NuiSigninUI* dialog) {});
   }
 
   auto close = [](ui::SigninUI* dialog) -> void {};

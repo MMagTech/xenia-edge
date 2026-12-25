@@ -149,6 +149,7 @@
 #include "xenia/kernel/xam/profile_manager.h"
 #include "xenia/kernel/xam/ui/friends_ui.h"
 #include "xenia/kernel/xam/ui/nui_guide_ui.h"
+#include "xenia/kernel/xam/ui/nui_profiles_ui.h"
 #include "xenia/kernel/xam/ui/system_update_ui.h"
 #include "xenia/kernel/xam/xam_live.h"
 #include "xenia/kernel/xam/xam_module.h"
@@ -3926,6 +3927,17 @@ void EmulatorWindow::ToggleProfilesConfigDialog() {
     profile_dialog_->CloseDialog();
     return;
   }
+  if (nui_profiles_) {
+    nui_profiles_->RequestClose();
+    return;
+  }
+  if (kernel::xam::ui::NuiProfilesUI::IsUsed() && emulator_->kernel_state()) {
+    nui_profiles_ = new kernel::xam::ui::NuiProfilesUI(
+        imgui_drawer(), emulator_->input_system(),
+        emulator_->kernel_state()->xam_state()->profile_manager());
+    nui_profiles_->set_close_callback([this]() { nui_profiles_ = nullptr; });
+    return;
+  }
 
   profile_dialog_ =
       new ProfileConfigDialog(imgui_drawer(), this, emulator()->input_system());
@@ -5046,6 +5058,7 @@ void EmulatorWindow::ClearDialogs() {
   }
   // Destroyed below without running its callback.
   stop_title_dialog_ = nullptr;
+  nui_profiles_ = nullptr;
 
   imgui_drawer_.get()->ClearDialogs();
   emulator_->kernel_state()->xam_state()->is_xam_dialog_present_.store(false);

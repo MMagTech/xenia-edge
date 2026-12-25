@@ -53,6 +53,7 @@ class DashMouse;
 struct JoinTicket;
 namespace ui {
 class FriendsUI;
+class NuiProfilesUI;
 }  // namespace ui
 }  // namespace xam
 }  // namespace kernel
@@ -334,6 +335,7 @@ class EmulatorWindow {
   ui::ImGuiPerformanceDialog* performance_dialog_ = nullptr;
   ui::ImGuiDebugDialog* debug_dialog_ = nullptr;
   ProfileConfigDialog* profile_dialog_ = nullptr;
+  kernel::xam::ui::NuiProfilesUI* nui_profiles_ = nullptr;
   kernel::xam::ui::FriendsUI* friends_dialog_ = nullptr;
   ui::ImGuiAudioDialog* audio_dialog_ = nullptr;
   ui::ImGuiMusicDialog* music_dialog_ = nullptr;

@@ -14,6 +14,7 @@
 #include <algorithm>
 
 #include "third_party/fmt/include/fmt/format.h"
+#include "xenia/kernel/xam/ui/nui_keyboard_ui.h"
 
 namespace xe {
 namespace kernel {
@@ -29,10 +30,26 @@ constexpr size_t kMaxTiles = 6;
 NuiSigninUI::NuiSigninUI(xe::ui::ImGuiDrawer* imgui_drawer,
                          xe::hid::InputSystem* input_system,
                          ProfileManager* profile_manager,
-                         std::string back_label)
+                         std::string back_label, uint8_t user_index)
     : NuiPanelUI(imgui_drawer, input_system, kWideSize),
       profile_manager_(profile_manager),
-      back_label_(std::move(back_label)) {
+      back_label_(std::move(back_label)),
+      user_index_(user_index) {
+  LoadProfiles();
+}
+
+NuiSigninUI::~NuiSigninUI() {
+  for (Profile& profile : profiles_) {
+    ReleasePicture(std::move(profile.picture));
+  }
+}
+
+void NuiSigninUI::LoadProfiles() {
+  for (Profile& profile : profiles_) {
+    ReleasePicture(std::move(profile.picture));
+  }
+  profiles_.clear();
+  first_shown_ = 0;
   for (const auto& [xuid, account] : *profile_manager_->GetAccounts()) {
     Profile& profile = profiles_.emplace_back();
     profile.xuid = xuid;
@@ -40,12 +57,6 @@ NuiSigninUI::NuiSigninUI(xe::ui::ImGuiDrawer* imgui_drawer,
     profile.signed_in = profile_manager_->GetUserIndexAssignedToProfile(xuid) <
                         XUserMaxUserCount;
     profile.picture = LoadPicture(profile_manager_->GetAccountIcon(xuid));
-  }
-}
-
-NuiSigninUI::~NuiSigninUI() {
-  for (Profile& profile : profiles_) {
-    ReleasePicture(std::move(profile.picture));
   }
 }
 
@@ -57,8 +68,9 @@ std::string NuiSigninUI::GetLogResult() const {
 
 void NuiSigninUI::SignIn(uint64_t xuid) {
   uint8_t user_index = profile_manager_->GetUserIndexAssignedToProfile(xuid);
-  if (user_index >= XUserMaxUserCount) {
-    profile_manager_->Login(xuid);
+  if (user_index >= XUserMaxUserCount ||
+      (user_index_ < XUserMaxUserCount && user_index != user_index_)) {
+    profile_manager_->Login(xuid, user_index_);
     user_index = profile_manager_->GetUserIndexAssignedToProfile(xuid);
   }
   if (user_index < XUserMaxUserCount) {
@@ -73,8 +85,11 @@ void NuiSigninUI::OnTile(int32_t id) {
   }
   if (id == kBack) {
     ClosePanel();
+  } else if (id == kCreate) {
+    Cover(NuiKeyboardUI::ForNewProfile(imgui_drawer(), input_system_,
+                                       profile_manager_, false));
   } else if (id == kMore) {
-    first_shown_ += kMaxTiles - 2;
+    first_shown_ += kMaxTiles - 2 - (CanCreate() ? 1 : 0);
     if (first_shown_ >= profiles_.size()) {
       first_shown_ = 0;
     }
@@ -90,7 +105,8 @@ void NuiSigninUI::DrawPanel(ImGuiIO& io) {
   WriteText(kMargin, 28.0f, 28.0f, kTextColor, "Who is playing?");
 
   const Rect area = {kMargin, 96.0f, panel_size().x - 2.0f * kMargin, 380.0f};
-  if (profiles_.empty()) {
+  const bool can_create = CanCreate();
+  if (profiles_.empty() && !can_create) {
     WriteTextWrapped(area.x, area.y, area.width, 22.0f, kQuietTextColor,
                      "There is no profile yet. Make one in the emulator's "
                      "Profile menu, with a controller or a keyboard.");
@@ -100,11 +116,12 @@ void NuiSigninUI::DrawPanel(ImGuiIO& io) {
     return;
   }
 
-  const bool paged = profiles_.size() > kMaxTiles - 1;
-  const size_t shown_end = std::min(
-      profiles_.size(), first_shown_ + (paged ? kMaxTiles - 2 : kMaxTiles - 1));
+  const size_t room = kMaxTiles - 1 - (can_create ? 1 : 0);
+  const bool paged = profiles_.size() > room;
+  const size_t shown_end =
+      std::min(profiles_.size(), first_shown_ + (paged ? room - 1 : room));
   const size_t shown = shown_end - first_shown_;
-  const size_t count = shown + (paged ? 1 : 0) + 1;
+  const size_t count = shown + (paged ? 1 : 0) + (can_create ? 1 : 0) + 1;
   const size_t top_count = count <= 3 ? count : (count + 1) / 2;
   const bool two_rows = count > top_count;
   const float row_height =
@@ -125,8 +142,11 @@ void NuiSigninUI::DrawPanel(ImGuiIO& io) {
                 .note = profile.signed_in ? "Signed in" : "",
                 .is_player = true,
                 .picture = profile.picture.get()});
-    } else if (i + 1 < count) {
+    } else if (paged && i == shown) {
       DrawTile(kMore, rect, {.icon = Icon::kMore, .label = "More"});
+    } else if (i + 1 < count) {
+      DrawTile(kCreate, rect,
+               {.icon = Icon::kPersonAdd, .label = "Create profile"});
     } else {
       DrawTile(kBack, rect, {.icon = Icon::kBack, .label = back_label_});
     }
