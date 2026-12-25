@@ -8,9 +8,9 @@ Names in `code` are settings in the config file, or the console's own calls. "xa
 
 ## 2026-12-25: Settings for front ends
 
-Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/c92041d79...0ea82a095)
 
-**Not played on a TV yet.**
+The first player signed in without the names was tried on a TV with a real Kinect, in Fruit Ninja Kinect. The other three were checked in runs without a screen.
 
 ### What you'll notice
 
@@ -27,6 +27,10 @@ Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26
 ### Fixed
 
 - `kinect_dialog_auto_buttons = 0`, for tests, keeps whoever is signed in again. Since 2026-12-24 it pressed "More" on the sign-in screen, over and over.
+
+### Known problems
+
+- Not confirmed yet: a second person after the first, who should get the names, and putting a wrong first player right in the Kinect Guide.
 
 ## 2026-12-25: The menus in one look
 
