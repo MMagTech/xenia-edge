@@ -43,8 +43,9 @@ class NuiSigninUI final : public NuiPanelUI {
   uint8_t signed_in_user() const { return signed_in_user_; }
 
  private:
-  // As kinect_dialog_auto_buttons has them: 1 closes, 2 on are the profiles.
-  enum : int32_t { kMore, kBack, kFirstProfile, kCreate = 1000 };
+  // As kinect_dialog_auto_buttons has them: 0, which is no tile, keeps whoever
+  // is signed in, 1 closes, 2 on are the profiles.
+  enum : int32_t { kKeep, kBack, kFirstProfile, kCreate = 1000, kMore };
 
   struct Profile {
     uint64_t xuid;

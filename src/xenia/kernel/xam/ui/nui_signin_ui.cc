@@ -83,7 +83,14 @@ void NuiSigninUI::OnTile(int32_t id) {
   if (IsClosing()) {
     return;
   }
-  if (id == kBack) {
+  if (id == kKeep) {
+    const auto* profile = profile_manager_->GetProfile(uint8_t(0));
+    if (profile) {
+      SignIn(profile->xuid());
+    } else {
+      ClosePanel();
+    }
+  } else if (id == kBack) {
     ClosePanel();
   } else if (id == kCreate) {
     Cover(NuiKeyboardUI::ForNewProfile(imgui_drawer(), input_system_,
