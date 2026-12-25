@@ -1,14 +1,16 @@
 # Changelog
 
-What this copy adds to and changes in [Xenia Edge](https://github.com/has207/xenia-edge), newest first. Each entry is one state of the `kinect` branch that was played on a TV with a real Kinect. Edge's own changes are not listed: "Based on" says which of its commits an entry stands on.
+What this copy adds to and changes in [Xenia Edge](https://github.com/has207/xenia-edge), newest first. Each entry is one state of the `kinect` branch that was played on a TV with a real Kinect, unless it says otherwise. Edge's own changes are not listed: "Based on" says which of its commits an entry stands on.
 
 Each entry opens with what a player notices, and the technical part comes under it.
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
-## Next: The dashboard's Profile page
+## 2026-12-25: The dashboard's Profile page
 
-Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/a7a27e401...a1ed33da8)
+
+**Not played on a TV yet.** It was checked in runs without a screen, with a made-up controller and a drawn person.
 
 ### What you'll notice
 
@@ -22,6 +24,11 @@ Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26
 
 - **The Profile page** (`nui_profile_ui`): opens for `XamShowGamerCardUI` and `XamShowEditProfileUI`. With `allow_nui_initialization` off, both answer as Edge does. The Avatar tile is there only with the system update installed and `allow_avatar_initialization` on.
 - **`XamLaunchAvatarEditor`**: starts the installed Avatar Editor for one user, with the launch data xam gives it.
+
+### Known problems
+
+- Not confirmed yet: a real Kinect, a real controller, and opening the page by hand from the dashboard, where the plain "Controller needed" box comes first.
+- The Preferences tile beside it still opens nothing.
 
 ## 2026-12-25: An on-screen keyboard
 
