@@ -171,6 +171,14 @@ DEFINE_bool(quit_on_title_exit, false,
             "title at a time.",
             "General");
 
+DEFINE_bool(kinect_when_required, false,
+            "Switch Kinect and avatars on (allow_nui_initialization and "
+            "allow_avatar_initialization) by themselves for a title that says "
+            "it needs a Kinect, so that it needs no config of its own. Other "
+            "titles, those that can also use a Kinect among them, stay as "
+            "they are. A value given on the command line still counts.",
+            "Kernel");
+
 DEFINE_path(xefu_path, "",
             "Folder with XeFu, the Xbox 360's original Xbox emulator: xbox.xex "
             "and the xefu*.xex builds it picks from, as the console's system "
@@ -2515,6 +2523,19 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
                                   const std::string_view module_path) {
   const bool boot_animation = std::exchange(boot_animation_requested_, false);
   launch_declined_ = false;
+  if (cvars::kinect_when_required && RequiresKinect(module_path)) {
+    XELOGI("The title needs a Kinect, switching Kinect and avatars on");
+    // Until the next title's config is loaded.
+    for (const char* name :
+         {"allow_nui_initialization", "allow_avatar_initialization"}) {
+      // Defined elsewhere, out of reach for OVERRIDE_bool.
+      auto* var =
+          dynamic_cast<cvar::ConfigVar<bool>*>(cvar::ConfigVars->at(name));
+      if (var) {
+        var->SetGameConfigValue(true);
+      }
+    }
+  }
   // Before PrepareLaunch mounts the system files.
   if (on_kinect_system_files_missing_ && !HasKinectSystemFiles() &&
       RequiresKinect(module_path) && !on_kinect_system_files_missing_()) {
