@@ -6,7 +6,9 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
-## Not released yet
+## 2026-12-24: One download for avatars and voice
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/7655efa3e...f47a3f98e)
 
 ### What you'll notice
 
@@ -28,6 +30,10 @@ Names in `code` are settings in the config file, or the console's own calls. "xa
 
 - Random avatars are put together the way the console does it: a hat no longer swaps the hairstyle for the short one that goes under hats, and only items that take a single place are handed out, so no dresses, suits or gloves.
 - When a screen of the Guide's kind puts other tiles in place of the marked one, the first is marked again, so A and Return go on working.
+
+### Known problems
+
+- Not tried yet on a TV: the player's own avatar in Kinect Sports and Kinect Joy Ride with the avatars from the update.
 
 ## 2026-12-24: The Kinect Guide
 
