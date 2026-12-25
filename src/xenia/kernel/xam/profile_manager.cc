@@ -34,6 +34,12 @@ DEFINE_string(logged_profile_slot_2_xuid, "",
               "XUID of the profile to load on boot in slot 2", "Profiles");
 DEFINE_string(logged_profile_slot_3_xuid, "",
               "XUID of the profile to load on boot in slot 3", "Profiles");
+DEFINE_string(first_profile_name, "",
+              "The gamertag (up to 15 letters and digits, a letter first) of "
+              "the profile to make and sign in when there is none at all, "
+              "instead of asking for one. For front ends, and where there is "
+              "no keyboard. Empty asks.",
+              "Kernel");
 DEFINE_string(kinect_test_profiles, "",
               "For tests only: gamertags (up to 15 letters), comma-separated, "
               "of profiles to make at the start where the storage has none by "
@@ -147,9 +153,26 @@ ProfileManager::ProfileManager(KernelState* kernel_state,
           3, false);
   }
 
+  if (accounts_.empty() && !cvars::first_profile_name.empty()) {
+    MakeFirstProfile();
+  }
+
   if (!cvars::kinect_test_profiles.empty()) {
     MakeTestProfiles();
   }
+}
+
+void ProfileManager::MakeFirstProfile() {
+  if (!IsGamertagValid(cvars::first_profile_name)) {
+    XELOGE("first_profile_name: not a valid gamertag, no profile made");
+    return;
+  }
+  if (!CreateProfile(cvars::first_profile_name, false) || accounts_.empty()) {
+    XELOGE("first_profile_name: the profile couldn't be made");
+    return;
+  }
+  XELOGI("first_profile_name: made the first profile");
+  Login(accounts_.begin()->first, 0, false);
 }
 
 void ProfileManager::MakeTestProfiles() {
