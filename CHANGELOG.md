@@ -6,6 +6,28 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## 2026-12-25: Settings for front ends
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).
+
+**Not played on a TV yet.**
+
+### What you'll notice
+
+- **Nothing, until you switch one of them on.** They are for launchers and front ends, and for a machine without a keyboard.
+- **The system update can be installed without the box**, from a copy of Microsoft's file on the computer.
+- **The first Kinect player can be the person who pressed Play**, without picking a name.
+- **Kinect can switch itself on** for the games that need one.
+- **A first profile can be made without typing a name.**
+
+### Added
+
+- **`system_update_file`**, **`kinect_first_player_signed_in`**, **`kinect_when_required`**, **`first_profile_name`**: what each does, and the exit codes, is in [docs/kinect.md, For front ends](docs/kinect.md#for-front-ends).
+
+### Fixed
+
+- `kinect_dialog_auto_buttons = 0`, for tests, keeps whoever is signed in again. Since 2026-12-24 it pressed "More" on the sign-in screen, over and over.
+
 ## 2026-12-25: The menus in one look
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/450d7a682...16d86d95f)
