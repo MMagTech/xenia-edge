@@ -72,18 +72,20 @@ void NuiGuideUI::DrawPanel(ImGuiIO& io) {
   if (!text_.empty()) {
     WriteText(kMargin, 28.0f, 32.0f, kTextColor, title_);
     WriteText(kMargin, 78.0f, 22.0f, kQuietTextColor, text_);
-    DrawTiles({kMargin, 156.0f, panel_size().x - 2.0f * kMargin, 190.0f});
-    DrawMoveHelp();
+    if (kinect_cursor().enabled()) {
+      DrawTiles({kMargin, 156.0f, panel_size().x - 2.0f * kMargin, 190.0f});
+      DrawMoveHelp();
+    } else {
+      DrawTiles({kMargin, 132.0f, panel_size().x - 2.0f * kMargin, 176.0f});
+      DrawButtonHelp(334.0f, {{"A", "Choose"}, {"B", "Back"}});
+    }
     return;
   }
   DrawTitle(title_);
   float tiles_left = kMargin;
   if (has_player_) {
-    DrawPlayerPicture(picture_.get(), kMargin, 96.0f, 140.0f);
-    WriteText(kMargin, 250.0f, 24.0f, kTextColor, gamertag_);
-    WriteText(kMargin, 282.0f, 20.0f, kQuietTextColor,
-              WithSeparators(gamerscore_) + " G");
-    tiles_left = 250.0f;
+    DrawPlayer(picture_.get(), gamertag_, gamerscore_);
+    tiles_left = kPlayerWidth;
   }
   DrawTiles({tiles_left, 96.0f, panel_size().x - tiles_left - kMargin, 380.0f});
   DrawFooter("Hold your hand over a tile to choose it");
@@ -136,6 +138,9 @@ void NuiGuideUI::DrawTileAt(size_t index, const Rect& rect) {
       break;
     case Choice::kTuner:
       look.icon = Icon::kSliders;
+      break;
+    case Choice::kQuit:
+      look.icon = Icon::kPower;
       break;
   }
   DrawTile(int32_t(index), rect, look);

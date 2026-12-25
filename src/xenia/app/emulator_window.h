@@ -291,6 +291,10 @@ class EmulatorWindow {
   void TogglePerformanceTuningDialog();
   void ToggleDebugSettingsDialog();
   void ToggleContextMenu(bool use_cursor_position = true);
+  // With Kinect on, asks in the look of the Kinect Guide whether to leave the
+  // title, or to quit the emulator. Null without it, for the box to ask with.
+  ui::ImGuiDialog* AskToLeaveWithKinect(
+      bool quit, std::function<void(bool confirmed)> answer);
   void ShowCompatibility();
   void ShowLiveSessions();
   void ShowFAQ();
@@ -333,7 +337,7 @@ class EmulatorWindow {
   kernel::xam::ui::FriendsUI* friends_dialog_ = nullptr;
   ui::ImGuiAudioDialog* audio_dialog_ = nullptr;
   ui::ImGuiMusicDialog* music_dialog_ = nullptr;
-  ui::ImGuiConfirmDialog* stop_title_dialog_ = nullptr;
+  ui::ImGuiDialog* stop_title_dialog_ = nullptr;
   ui::ImGuiContextMenu* context_menu_ = nullptr;
   // Wheel turns toward the next detent sent to the dashboard.
   int32_t dash_mouse_wheel_ = 0;

@@ -34,17 +34,11 @@ class NuiGuideUI final : public NuiPanelUI {
     kAchievements,
     kSignIn,
     kTuner,
+    kQuit,
   };
   struct Tile {
     Choice choice;
     std::string label;
-  };
-  // Who is shown beside the tiles.
-  struct Player {
-    std::string gamertag;
-    uint32_t gamerscore = 0;
-    // PNG, may be empty.
-    std::span<const uint8_t> picture;
   };
 
   // The first tile is the one selected at first, and the answer when the
@@ -52,7 +46,8 @@ class NuiGuideUI final : public NuiPanelUI {
   NuiGuideUI(xe::ui::ImGuiDrawer* imgui_drawer,
              xe::hid::InputSystem* input_system, std::string title,
              std::vector<Tile> tiles, const std::optional<Player>& player);
-  // A question: smaller, with a line of text over the tiles.
+  // A question: smaller, with a line of text over the tiles. Without a hand to
+  // choose it says which buttons of a controller do.
   NuiGuideUI(xe::ui::ImGuiDrawer* imgui_drawer,
              xe::hid::InputSystem* input_system, std::string title,
              std::string text, std::vector<Tile> tiles);

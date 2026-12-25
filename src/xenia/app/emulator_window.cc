@@ -148,6 +148,7 @@
 #include "xenia/kernel/xam/live_friends.h"
 #include "xenia/kernel/xam/profile_manager.h"
 #include "xenia/kernel/xam/ui/friends_ui.h"
+#include "xenia/kernel/xam/ui/nui_guide_ui.h"
 #include "xenia/kernel/xam/ui/system_update_ui.h"
 #include "xenia/kernel/xam/xam_live.h"
 #include "xenia/kernel/xam/xam_module.h"
@@ -2391,16 +2392,47 @@ void EmulatorWindow::FileClose() {
   }
   // Render the confirmation through ImGui so it stacks correctly with any
   // open ImGui dialogs and doesn't deadlock the render panel's paint loop.
-  stop_title_dialog_ = new ui::ImGuiConfirmDialog(
-      imgui_drawer(), "Stop title",
-      "Really stop title? Unsaved progress will be lost.",
-      [this](bool confirmed) {
-        stop_title_dialog_ = nullptr;
-        if (confirmed) {
-          StopTitleAndReturnToList();
-        }
-      },
-      emulator_->input_system());
+  auto answer = [this](bool confirmed) {
+    stop_title_dialog_ = nullptr;
+    if (confirmed) {
+      StopTitleAndReturnToList();
+    }
+  };
+  stop_title_dialog_ = AskToLeaveWithKinect(false, answer);
+  if (!stop_title_dialog_) {
+    stop_title_dialog_ = new ui::ImGuiConfirmDialog(
+        imgui_drawer(), "Stop title",
+        "Really stop title? Unsaved progress will be lost.", answer,
+        emulator_->input_system());
+  }
+}
+
+ui::ImGuiDialog* EmulatorWindow::AskToLeaveWithKinect(
+    bool quit, std::function<void(bool confirmed)> answer) {
+  using NuiGuideUI = kernel::xam::ui::NuiGuideUI;
+  using Choice = NuiGuideUI::Choice;
+  if (!NuiGuideUI::IsUsed()) {
+    return nullptr;
+  }
+  const bool dashboard = emulator_->title_id() == kernel::kDashboardID;
+  auto* question = new NuiGuideUI(
+      imgui_drawer(), emulator_->input_system(),
+      quit        ? "Quit Xenia?"
+      : dashboard ? "Leave the dashboard?"
+                  : "Leave game?",
+      "Anything you haven't saved will be lost.",
+      {{Choice::kBack, dashboard ? "No, stay" : "No, keep playing"},
+       {quit ? Choice::kQuit : Choice::kLeave,
+        quit ? "Yes, quit" : "Yes, leave"}});
+  question->set_close_callback([this, question, answer = std::move(answer)]() {
+    if (question->choice() == Choice::kBack) {
+      answer(false);
+      return;
+    }
+    // Stopping the title takes all dialogs down, this one is still closing.
+    app_context_.CallInUIThreadDeferred([answer]() { answer(true); });
+  });
+  return question;
 }
 
 bool EmulatorWindow::QuitOnTitleExit() {
