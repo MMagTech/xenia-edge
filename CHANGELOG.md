@@ -6,6 +6,27 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## 2026-12-25: Menus that lead back
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/3079a17c8...cc9d34d82)
+
+Checked in runs without a screen, with a keyboard, a mouse and a made-up controller. Not tried on a TV yet.
+
+### What you'll notice
+
+- **Back goes one step back.** In a screen opened from the Guide button's menu it leads to that menu again, on the same tile, and no longer to the game. "No, keep playing" still goes to the game.
+- **Lists glide** to the next row and stop at their ends.
+- **Menus fade in**, over about a tenth of a second.
+
+### Changed
+
+- **`EmulatorWindow::ToggleGuideMenu`** remembers the entry a screen was opened from. A screen opened with its own key goes back to the game, as before.
+- **`NuiPanelUI`** has the fade and the glide, so every screen in this look has them. Picture settings, Performance and Debug stay without a fade.
+
+### Known problems
+
+- Not confirmed yet: Friends opened from the menu, joining a friend's game from there, and Music, which is only there on Windows.
+
 ## 2026-12-25: Settings for front ends
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/c92041d79...0ea82a095)
