@@ -124,6 +124,22 @@ void NuiAchievementsUI::DrawPanel(ImGuiIO& io) {
   WriteText(kMargin, 24.0f, 24.0f, kTextColor, title_name_);
   WriteText(kMargin, 56.0f, 18.0f, kQuietTextColor, summary_);
 
+  if (!kinect_cursor().enabled()) {
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_Y, false)) {
+      show_locked_ = !show_locked_;
+    }
+    std::vector<ListRow> rows;
+    for (const Achievement& entry : achievements_) {
+      rows.push_back(GetRow(entry));
+    }
+    DrawList(io, {kMargin, kTop, panel_size().x - 2.0f * kMargin, kHeight},
+             rows, kFirstRow);
+    DrawFooter({}, {{"Y", show_locked_ ? "Hide locked" : "Show locked"},
+                    {"B", "Back"}});
+    return;
+  }
+
   const float list_x = kMargin + kSideWidth + kTileGap;
   const float list_width = panel_size().x - 2.0f * list_x;
   Scroll(io, kHeight);
@@ -163,54 +179,59 @@ void NuiAchievementsUI::DrawPanel(ImGuiIO& io) {
   DrawFooter("Hold your hand over Up or Down to move the list");
 }
 
-void NuiAchievementsUI::DrawEntry(const Achievement& entry, float x, float y,
-                                  float width) {
+NuiPanelUI::ListRow NuiAchievementsUI::GetRow(const Achievement& entry) const {
   const bool unlocked = entry.IsUnlocked();
   const bool shown = unlocked || show_locked_;
   const bool secret =
       !shown &&
       !(entry.flags & static_cast<uint32_t>(AchievementFlags::kShowUnachieved));
-  std::string title =
+  ListRow row;
+  row.label =
       secret ? "Secret achievement" : xe::to_utf8(entry.achievement_name);
-  std::string description = secret
-                                ? "Keep playing to find out."
-                                : xe::to_utf8(shown ? entry.unlocked_description
-                                                    : entry.locked_description);
-  std::erase(title, '\0');
-  std::erase(description, '\0');
-
-  constexpr float kIconSize = 64.0f;
-  xe::ui::ImmediateTexture* icon = nullptr;
+  row.note = secret ? "Keep playing to find out."
+                    : xe::to_utf8(shown ? entry.unlocked_description
+                                        : entry.locked_description);
+  std::erase(row.label, '\0');
+  std::erase(row.note, '\0');
+  row.state = fmt::format("{} G", entry.gamerscore);
+  row.quiet = !unlocked;
+  row.icon = Icon::kTrophy;
   if (shown) {
     const auto it = icons_.find(entry.image_id);
-    icon = it != icons_.end() ? it->second.get() : nullptr;
+    row.picture = it != icons_.end() ? it->second.get() : nullptr;
   }
-  if (!icon && !unlocked) {
-    icon = imgui_drawer()->GetLockedAchievementIcon();
+  if (!row.picture && !unlocked) {
+    row.picture = imgui_drawer()->GetLockedAchievementIcon();
   }
+  return row;
+}
+
+void NuiAchievementsUI::DrawEntry(const Achievement& entry, float x, float y,
+                                  float width) {
+  const ListRow row = GetRow(entry);
+  constexpr float kIconSize = 64.0f;
   const float icon_x = x + 12.0f;
   const float icon_y = y + (kRowHeight - kIconSize) * 0.5f;
-  if (icon) {
+  if (row.picture) {
     ImGui::GetWindowDrawList()->AddImage(
-        reinterpret_cast<ImTextureID>(icon), At(icon_x, icon_y),
+        reinterpret_cast<ImTextureID>(row.picture), At(icon_x, icon_y),
         At(icon_x + kIconSize, icon_y + kIconSize), ImVec2(0.0f, 0.0f),
         ImVec2(1.0f, 1.0f),
-        unlocked ? IM_COL32_WHITE : IM_COL32(255, 255, 255, 150));
+        row.quiet ? IM_COL32(255, 255, 255, 150) : IM_COL32_WHITE);
   } else {
     DrawRect({icon_x, icon_y, kIconSize, kIconSize}, kGreen);
-    DrawIcon(Icon::kTrophy, icon_x + kIconSize * 0.5f,
-             icon_y + kIconSize * 0.5f, 38.0f, IM_COL32_WHITE);
+    DrawIcon(row.icon, icon_x + kIconSize * 0.5f, icon_y + kIconSize * 0.5f,
+             38.0f, IM_COL32_WHITE);
   }
 
-  const ImU32 color = unlocked ? kTextColor : IM_COL32(0x62, 0x6B, 0x71, 0xFF);
+  const ImU32 color = row.quiet ? IM_COL32(0x62, 0x6B, 0x71, 0xFF) : kTextColor;
   const float text_x = icon_x + kIconSize + 16.0f;
   constexpr float kPointsWidth = 96.0f;
   WriteTextWrapped(text_x, y + 11.0f, x + width - kPointsWidth - text_x, 22.0f,
-                   color, title, 1);
+                   color, row.label, 1);
   WriteTextWrapped(text_x, y + 40.0f, x + width - kPointsWidth - text_x, 17.0f,
-                   kQuietTextColor, description, 2);
-  WriteTextRight(x + width - 26.0f, y + 33.0f, 22.0f, color,
-                 fmt::format("{} G", entry.gamerscore));
+                   kQuietTextColor, row.note, 2);
+  WriteTextRight(x + width - 26.0f, y + 33.0f, 22.0f, color, row.state);
   DrawRect({x, y + kRowHeight - 1.0f, width, 1.0f}, IM_COL32(60, 70, 76, 56));
 }
 

@@ -1788,13 +1788,15 @@ static X_RESULT xeXamShowAchievementsUI(uint32_t user_index, uint32_t title_id,
   xe::hid::InputSystem* input_system =
       kernel_state()->emulator()->input_system();
 
-  if (kinect_tracking_id) {
+  if (kinect_tracking_id || ui::NuiAchievementsUI::IsUsed()) {
     return xeXamDispatchDialogAsync<ui::NuiAchievementsUI>(
         [&]() {
           auto* dialog = new ui::NuiAchievementsUI(imgui_drawer, input_system,
                                                    *info, user);
-          dialog->EnableKinectCursor(kinect_tracking_id,
-                                     KinectCursor::Start::kAfterMove);
+          if (kinect_tracking_id) {
+            dialog->EnableKinectCursor(kinect_tracking_id,
+                                       KinectCursor::Start::kAfterMove);
+          }
           return dialog;
         },
         [](ui::NuiAchievementsUI* dialog) {});

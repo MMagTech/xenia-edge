@@ -25,9 +25,9 @@ namespace kernel {
 namespace xam {
 namespace ui {
 
-// A title's achievements for a Kinect player: the list in the middle, what
+// A title's achievements. For a Kinect player: the list in the middle, what
 // moves it to the sides, away from where a hand is in front of the body, which
-// is where tracking shakes most.
+// is where tracking shakes most. By controller only: the list alone.
 class NuiAchievementsUI final : public NuiPanelUI {
  public:
   NuiAchievementsUI(xe::ui::ImGuiDrawer* imgui_drawer,
@@ -35,7 +35,7 @@ class NuiAchievementsUI final : public NuiPanelUI {
                     const TitleInfo& title_info, const UserProfile* profile);
 
  private:
-  enum : int32_t { kBack, kShowLocked, kUp, kDown };
+  enum : int32_t { kBack, kShowLocked, kUp, kDown, kFirstRow };
 
   ~NuiAchievementsUI() override;
 
@@ -47,6 +47,8 @@ class NuiAchievementsUI final : public NuiPanelUI {
   // Moves the list for the frame, for a hand, a wheel or a controller's stick.
   void Scroll(ImGuiIO& io, float view_height);
   void DrawEntry(const Achievement& entry, float x, float y, float width);
+  // What a player may see of it now.
+  ListRow GetRow(const Achievement& entry) const;
 
   std::string title_name_;
   std::string summary_;
