@@ -673,6 +673,7 @@ constexpr uint16_t kChipGreen2Gain = 0x02E;
 constexpr uint16_t kChipReadModeA = 0x021;
 constexpr uint16_t kChipMode = 0x106;
 constexpr uint16_t kChipModeAutoExposure = 0x4000;
+constexpr uint16_t kChipModeAutoWhiteBalance = 0x0002;
 constexpr uint16_t kChipConsoleMode = 0x7482;
 constexpr uint16_t kChipExposureLimits = 0x237;
 // The part of the picture the chip's own exposure measures, which the chip's
@@ -1870,7 +1871,14 @@ class KinectCameraLinux : public KinectCamera {
       return FloatToChipGain(exposure.gains[color] * scale / left);
     };
     WriteChip(kChipSync, kChipSyncStock | kChipSyncHold);
-    WriteChip(kChipMode, kChipConsoleMode & ~kChipModeAutoExposure);
+    // The chip's own white balance goes off with its own exposure. Left on at a
+    // full detail view, the chip had its own shutter and gains back within a
+    // second after 10 of 10 changes to 66.7 ms, and after none of 9 with it
+    // off (measured on a Kinect for Xbox 360, model 1414). A title's three
+    // gains are the white balance then. Not known: what the console's driver
+    // leaves in the mode for an exposure set by hand.
+    WriteChip(kChipMode, kChipConsoleMode & ~(kChipModeAutoExposure |
+                                              kChipModeAutoWhiteBalance));
     exposure_manual_ = true;
     WriteChip(kChipShutter, shutter);
     WriteChip(kChipGreen1Gain, chip_gain(1));
