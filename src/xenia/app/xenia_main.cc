@@ -34,6 +34,7 @@
 #include "xenia/ui/file_picker.h"
 #include "xenia/ui/http_download.h"
 #include "xenia/ui/redist_installer_wx.h"
+#include "xenia/ui/system_files_installer_wx.h"
 #include "xenia/ui/window.h"
 #include "xenia/ui/window_listener.h"
 #include "xenia/ui/windowed_app.h"
@@ -103,6 +104,16 @@ DEFINE_transient_bool(portable, false,
                       "General");
 
 DECLARE_bool(disable_ui);
+
+DEFINE_path(
+    system_update_file, "",
+    "The Xbox 360 system update as Microsoft offers it for USB drives "
+    "(SystemUpdate_17559_USB.zip), on this computer. If the system files that "
+    "Kinect titles need aren't installed, they are installed from it at the "
+    "start, without asking. The file itself is left as it is. If that fails, "
+    "the emulator logs why and closes with exit code 66 (no such file), 65 "
+    "(not that update, or damaged) or 73 (can't be written). For front ends.",
+    "Kernel");
 
 DEFINE_bool(discord, true, "Enable Discord rich presence", "General");
 
@@ -324,6 +335,9 @@ class EmulatorApp final : public xe::ui::WindowedApp {
       ui::Window* window);
 
   void EmulatorThread();
+  // Installs system_update_file if it's needed. False if that failed, with the
+  // exit code set.
+  bool InstallSystemUpdateFile();
   void ShutdownEmulatorThreadFromUIThread();
 
   // What the emulator downloads through, for one thread at a time.
@@ -334,6 +348,7 @@ class EmulatorApp final : public xe::ui::WindowedApp {
   std::unique_ptr<EmulatorWindow> emulator_window_;
 
   // Refreshing the emulator - placed after its dependencies.
+  std::atomic<int> exit_code_{EXIT_SUCCESS};
   std::atomic<bool> emulator_thread_quit_requested_;
   std::unique_ptr<xe::threading::Event> emulator_thread_event_;
   std::thread emulator_thread_;
@@ -551,7 +566,8 @@ void EmulatorApp::OnDestroy() {
   // Title exits and crashes end an unattended run before this, any other quit
   // is a failure to run it.
   if (xe::IsUnattended()) {
-    xe::ExitUnattended(EXIT_FAILURE, "emulator quit");
+    xe::ExitUnattended(exit_code_ ? exit_code_.load() : EXIT_FAILURE,
+                       "emulator quit");
   }
 
   ShutdownEmulatorThreadFromUIThread();
@@ -577,7 +593,64 @@ void EmulatorApp::OnDestroy() {
   // TODO(DrChat): Remove this code and do a proper exit.
   XELOGI("Cheap-skate exit!");
   xe::FlushLog();
-  std::quick_exit(EXIT_SUCCESS);
+  std::quick_exit(exit_code_);
+}
+
+bool EmulatorApp::InstallSystemUpdateFile() {
+  const std::filesystem::path& zip_path = cvars::system_update_file;
+  if (zip_path.empty() || emulator_->HasKinectSystemFiles()) {
+    return true;
+  }
+  // As sysexits.h numbers them, for a front end to tell them apart.
+  constexpr int kExitBadFile = 65;
+  constexpr int kExitNoFile = 66;
+  constexpr int kExitCantWrite = 73;
+
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(zip_path, ec)) {
+    XELOGE("system_update_file: there is no such file");
+    exit_code_ = kExitNoFile;
+    return false;
+  }
+  if (!ui::IsSystemUpdateFile(zip_path)) {
+    XELOGE(
+        "system_update_file: the file isn't Microsoft's "
+        "SystemUpdate_17559_USB.zip, or it is damaged. Nothing was installed");
+    exit_code_ = kExitBadFile;
+    return false;
+  }
+  XELOGI("system_update_file: installing the system files");
+  const auto result =
+      ui::InstallSystemFiles(zip_path, emulator_->system_files_path(),
+                             [](size_t done, size_t total) { return true; });
+  switch (result) {
+    case ui::SystemFilesResult::kSuccess:
+      if (emulator_->HasKinectSystemFiles()) {
+        XELOGI("system_update_file: the system files are installed");
+        return true;
+      }
+      [[fallthrough]];
+    case ui::SystemFilesResult::kNotSystemUpdate:
+    case ui::SystemFilesResult::kReadFailed:
+      XELOGE("system_update_file: the update couldn't be read ({})",
+             int(result));
+      exit_code_ = kExitBadFile;
+      return false;
+    case ui::SystemFilesResult::kRestoreFailed:
+      XELOGE(
+          "system_update_file: an earlier install couldn't be put back. It is "
+          "in the folder \"unrestored\" with the system files, and nothing is "
+          "installed until that is gone");
+      break;
+    case ui::SystemFilesResult::kCancelled:
+    case ui::SystemFilesResult::kWriteFailed:
+      XELOGE(
+          "system_update_file: the system files couldn't be written. Is there "
+          "room on the disk?");
+      break;
+  }
+  exit_code_ = kExitCantWrite;
+  return false;
 }
 
 void EmulatorApp::EmulatorThread() {
@@ -598,6 +671,12 @@ void EmulatorApp::EmulatorThread() {
       CreateAudioSystem, CreateGraphicsSystem, CreateInputDrivers);
   if (XFAILED(result)) {
     XELOGE("Failed to setup emulator: {:08X}", result);
+    app_context().RequestDeferredQuit();
+    return;
+  }
+
+  // Before a title, or anything the player could be asked.
+  if (!InstallSystemUpdateFile()) {
     app_context().RequestDeferredQuit();
     return;
   }

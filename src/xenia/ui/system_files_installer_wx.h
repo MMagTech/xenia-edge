@@ -63,6 +63,9 @@ SystemFilesResult InstallSystemFiles(
     const std::filesystem::path& system_path,
     const std::function<bool(size_t done, size_t total)>& progress);
 
+// Whether |zip_path| is the update DownloadSystemUpdate downloads, unchanged.
+bool IsSystemUpdateFile(const std::filesystem::path& zip_path);
+
 // Whether InstallSystemFiles has installed files in |system_path|.
 bool HasSystemFiles(const std::filesystem::path& system_path);
 

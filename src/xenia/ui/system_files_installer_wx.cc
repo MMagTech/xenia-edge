@@ -353,6 +353,12 @@ SystemUpdateDownload DownloadSystemUpdate(
   return SystemUpdateDownload::kDownloaded;
 }
 
+bool IsSystemUpdateFile(const std::filesystem::path& zip_path) {
+  std::error_code ec;
+  return std::filesystem::file_size(zip_path, ec) == kSystemUpdateSize &&
+         FileHasSha256(zip_path, kSystemUpdateSha256);
+}
+
 SystemFilesResult InstallSystemFiles(
     const std::filesystem::path& zip_path,
     const std::filesystem::path& system_path,
