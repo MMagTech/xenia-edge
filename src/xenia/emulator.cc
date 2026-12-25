@@ -51,6 +51,7 @@
 #include "xenia/kernel/xam/system_manifest.h"
 #include "xenia/kernel/xam/title_image_device.h"
 #include "xenia/kernel/xam/ui/disc_swap_ui.h"
+#include "xenia/kernel/xam/ui/nui_disc_ui.h"
 #include "xenia/kernel/xam/xam_content_device.h"
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/kernel/xam/xam_state.h"
@@ -1833,8 +1834,8 @@ void Emulator::EmptyTitleCache() {
   }
 }
 
-const std::filesystem::path Emulator::GetNewDiscPath(
-    std::string window_message) {
+const std::filesystem::path Emulator::GetNewDiscPath(std::string window_message,
+                                                     uint32_t disc_number) {
   std::filesystem::path path = "";
 
   uint32_t current_title_id = !title_id_.has_value() ? 0 : title_id_.value();
@@ -1889,14 +1890,22 @@ const std::filesystem::path Emulator::GetNewDiscPath(
     // Create the dialog and set up the close callback to capture results
     xe::threading::Fence fence;
     display_window_->app_context().CallInUIThreadSynchronous([&, this]() {
-      auto* dialog = new kernel::xam::ui::DiscSwapUI(
-          imgui_drawer_, input_system_.get(), window_message, disc_infos,
-          show_error);
-      dialog->set_close_callback([&result, &selected_path, dialog]() {
-        result = dialog->result();
-        selected_path = dialog->selected_path();
-      });
-      dialog->Then(&fence);
+      auto show = [&](auto* dialog) {
+        dialog->set_close_callback([&result, &selected_path, dialog]() {
+          result = dialog->result();
+          selected_path = dialog->selected_path();
+        });
+        dialog->Then(&fence);
+      };
+      if (kernel::xam::ui::NuiDiscUI::IsUsed()) {
+        show(new kernel::xam::ui::NuiDiscUI(imgui_drawer_, input_system_.get(),
+                                            window_message, disc_infos,
+                                            disc_number));
+        return;
+      }
+      show(new kernel::xam::ui::DiscSwapUI(imgui_drawer_, input_system_.get(),
+                                           window_message, disc_infos,
+                                           show_error));
     });
 
     // Wait for the dialog to close. Parks the fiber the way every other xam

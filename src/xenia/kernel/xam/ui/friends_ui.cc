@@ -73,8 +73,8 @@ void PlaceGuidePage() {
   ImGui::SetNextWindowSizeConstraints(ImVec2(480, 160), ImVec2(480, 500));
 }
 
-// The user a guide page acts for: |user_index| when signed in to Live, else
-// the first user who is.
+}  // namespace
+
 uint32_t GuideUser(uint32_t user_index) {
   auto* state = kernel_state();
   if (!state) {
@@ -95,23 +95,7 @@ uint32_t GuideUser(uint32_t user_index) {
   return XUserIndexNone;
 }
 
-}  // namespace
-
-FriendsUI::FriendsUI(xe::ui::ImGuiDrawer* imgui_drawer,
-                     xe::hid::InputSystem* input_system,
-                     const LiveFriends* friends, uint32_t user_index)
-    : XamGamepadDialog(imgui_drawer, input_system),
-      friends_(friends),
-      user_index_(user_index),
-      window_id_(GetWindowId()) {}
-
-// The game as this console knows it: the one running or one a signed-in user
-// played, else its ID.
-const std::string& FriendsUI::TitleName(uint32_t title_id) {
-  auto [found, added] = title_names_.try_emplace(title_id);
-  if (!added) {
-    return found->second;
-  }
+std::string FriendTitleName(uint32_t title_id) {
   std::string name;
   if (auto* state = kernel_state()) {
     if (title_id == state->emulator()->game_title_id()) {
@@ -130,7 +114,22 @@ const std::string& FriendsUI::TitleName(uint32_t title_id) {
       }
     }
   }
-  found->second = name.empty() ? fmt::format("{:08X}", title_id) : name;
+  return name.empty() ? fmt::format("{:08X}", title_id) : name;
+}
+
+FriendsUI::FriendsUI(xe::ui::ImGuiDrawer* imgui_drawer,
+                     xe::hid::InputSystem* input_system,
+                     const LiveFriends* friends, uint32_t user_index)
+    : XamGamepadDialog(imgui_drawer, input_system),
+      friends_(friends),
+      user_index_(user_index),
+      window_id_(GetWindowId()) {}
+
+const std::string& FriendsUI::TitleName(uint32_t title_id) {
+  auto [found, added] = title_names_.try_emplace(title_id);
+  if (added) {
+    found->second = FriendTitleName(title_id);
+  }
   return found->second;
 }
 

@@ -26,6 +26,13 @@ class LiveFriends;
 
 namespace ui {
 
+// The user a guide page acts for: |user_index| when signed in to Live, else
+// the first user who is.
+uint32_t GuideUser(uint32_t user_index);
+// The game as this console knows it: the one running or one a signed-in user
+// played, else its ID.
+std::string FriendTitleName(uint32_t title_id);
+
 // The guide's friends list: everyone seen on the LAN, with what they're doing,
 // their invites and the sessions user |user_index| may join. Any user signed
 // in to Live acts for XUSER_INDEX_ANY.

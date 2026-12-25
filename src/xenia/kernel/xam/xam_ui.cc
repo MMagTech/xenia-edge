@@ -50,10 +50,12 @@
 #include "xenia/kernel/xam/ui/friends_ui.h"
 #include "xenia/kernel/xam/ui/game_achievements_ui.h"
 #include "xenia/kernel/xam/ui/nui_achievements_ui.h"
+#include "xenia/kernel/xam/ui/nui_friends_ui.h"
 #include "xenia/kernel/xam/ui/nui_guide_ui.h"
 #include "xenia/kernel/xam/ui/nui_keyboard_ui.h"
 #include "xenia/kernel/xam/ui/nui_menu_ui.h"
 #include "xenia/kernel/xam/ui/nui_message_box_ui.h"
+#include "xenia/kernel/xam/ui/nui_passcode_ui.h"
 #include "xenia/kernel/xam/ui/nui_players_ui.h"
 #include "xenia/kernel/xam/ui/nui_profile_ui.h"
 #include "xenia/kernel/xam/ui/nui_signin_ui.h"
@@ -732,8 +734,7 @@ static dword_result_t XamShowMessageBoxUi(
 
   if (!controller_required &&
       (flags & XMBox_PASSCODEMODE || flags & XMBox_VERIFYPASSCODEMODE)) {
-    auto close = [result_ptr,
-                  active_button](ui::ProfilePasscodeUI* dialog) -> X_RESULT {
+    auto close = [result_ptr, active_button](auto* dialog) -> X_RESULT {
       if (dialog->SelectedSignedIn()) {
         // Logged in
         return X_ERROR_SUCCESS;
@@ -742,12 +743,20 @@ static dword_result_t XamShowMessageBoxUi(
       }
     };
 
-    result = xeXamDispatchDialog<ui::ProfilePasscodeUI>(
-        [&]() {
-          return new ui::ProfilePasscodeUI(imgui_drawer, input_system, title,
-                                           text, result_ptr);
-        },
-        close, overlapped);
+    result =
+        ui::NuiPanelUI::IsUsed()
+            ? xeXamDispatchDialog<ui::NuiPasscodeUI>(
+                  [&]() {
+                    return new ui::NuiPasscodeUI(imgui_drawer, input_system,
+                                                 title, text, result_ptr);
+                  },
+                  close, overlapped)
+            : xeXamDispatchDialog<ui::ProfilePasscodeUI>(
+                  [&]() {
+                    return new ui::ProfilePasscodeUI(imgui_drawer, input_system,
+                                                     title, text, result_ptr);
+                  },
+                  close, overlapped);
   } else {
     auto close = [result_ptr](auto* dialog, uint32_t& extended_error,
                               uint32_t& length) -> X_RESULT {
@@ -1871,13 +1880,29 @@ static bool LiveGuideAvailable(uint32_t user_index) {
   return live && !xam->IsUIActive();
 }
 
-dword_result_t XamShowFriendsUI_entry(dword_t user_index) {
+// kinect_tracking_id: whose hand works it too, 0 for nobody's.
+static dword_result_t ShowFriends(uint32_t user_index,
+                                  uint32_t kinect_tracking_id) {
   if (!LiveGuideAvailable(user_index)) {
     return X_ERROR_ACCESS_DENIED;
   }
   kernel_state()->xam_state()->is_xam_dialog_present_.store(true);
 
   auto* emulator = kernel_state()->emulator();
+  if (ui::NuiPanelUI::IsUsed()) {
+    return xeXamDispatchDialogAsync<ui::NuiFriendsUI>(
+        [&]() {
+          auto* dialog = new ui::NuiFriendsUI(
+              emulator->imgui_drawer(), emulator->input_system(),
+              emulator->live_friends(), user_index);
+          if (kinect_tracking_id) {
+            dialog->EnableKinectCursor(kinect_tracking_id,
+                                       KinectCursor::Start::kAfterMove);
+          }
+          return dialog;
+        },
+        [](ui::NuiFriendsUI*) {});
+  }
   return xeXamDispatchDialogAsync<ui::FriendsUI>(
       [&]() {
         return new ui::FriendsUI(emulator->imgui_drawer(),
@@ -1885,6 +1910,10 @@ dword_result_t XamShowFriendsUI_entry(dword_t user_index) {
                                  emulator->live_friends(), user_index);
       },
       [](ui::FriendsUI*) {});
+}
+
+dword_result_t XamShowFriendsUI_entry(dword_t user_index) {
+  return ShowFriends(user_index, 0);
 }
 DECLARE_XAM_EXPORT1(XamShowFriendsUI, kUserProfiles, kImplemented);
 
@@ -1904,7 +1933,7 @@ dword_result_t XamShowNuiFriendsUI_entry(dword_t tracking_id,
   if (auto result = CheckNuiLiveUser(user_index)) {
     return result;
   }
-  return XamShowFriendsUI_entry(user_index);
+  return ShowFriends(user_index, tracking_id);
 }
 DECLARE_XAM_EXPORT1(XamShowNuiFriendsUI, kUserProfiles, kImplemented);
 
@@ -1943,6 +1972,15 @@ dword_result_t XamShowGameInviteUI_entry(dword_t user_index,
   std::vector<uint64_t> xuids(recipients, recipients + recipient_count);
   std::u16string text = text_ptr ? text_ptr.value() : std::u16string();
   auto* emulator = kernel_state()->emulator();
+  if (ui::NuiPanelUI::IsUsed()) {
+    return xeXamDispatchDialogAsync<ui::NuiInviteUI>(
+        [&]() {
+          return new ui::NuiInviteUI(
+              emulator->imgui_drawer(), emulator->input_system(),
+              emulator->live_friends(), user_index, xuids, std::move(text));
+        },
+        [](ui::NuiInviteUI*) {});
+  }
   return xeXamDispatchDialogAsync<ui::GameInviteUI>(
       [&]() {
         return new ui::GameInviteUI(emulator->imgui_drawer(),

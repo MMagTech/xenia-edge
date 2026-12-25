@@ -544,7 +544,9 @@ class Emulator {
   }
 
   // The game can request another title to be loaded.
-  const std::filesystem::path GetNewDiscPath(std::string window_message = "");
+  // disc_number: the one the title wants, 0 if that isn't known.
+  const std::filesystem::path GetNewDiscPath(std::string window_message = "",
+                                             uint32_t disc_number = 0);
 
   // The disc a system title finds in the drive, which goes in through its open
   // tray. A launch starts with the drive empty.

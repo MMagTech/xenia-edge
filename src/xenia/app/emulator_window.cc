@@ -148,6 +148,7 @@
 #include "xenia/kernel/xam/live_friends.h"
 #include "xenia/kernel/xam/profile_manager.h"
 #include "xenia/kernel/xam/ui/friends_ui.h"
+#include "xenia/kernel/xam/ui/nui_friends_ui.h"
 #include "xenia/kernel/xam/ui/nui_guide_ui.h"
 #include "xenia/kernel/xam/ui/nui_menu_ui.h"
 #include "xenia/kernel/xam/ui/nui_profiles_ui.h"
@@ -4054,6 +4055,12 @@ void EmulatorWindow::ToggleProfilesConfigDialog() {
 void EmulatorWindow::ToggleFriendsDialog() {
   if (friends_dialog_) {
     friends_dialog_->CloseDialog();
+    return;
+  }
+  if (kernel::xam::ui::NuiFriendsUI::IsUsed()) {
+    new kernel::xam::ui::NuiFriendsUI(
+        imgui_drawer(), emulator()->input_system(), emulator()->live_friends(),
+        XUserIndexAny);
     return;
   }
 
