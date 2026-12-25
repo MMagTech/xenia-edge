@@ -6,6 +6,30 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## 2026-12-25: An on-screen keyboard
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/d1983a02c...b9d65c143)
+
+### What you'll notice
+
+- **You can type a name from the couch.** Wherever a game or the emulator asks for a name, a keyboard fills the screen: for a new profile, or an outfit in the Avatar Editor.
+- **It works with a controller.** A types the marked letter, X erases, Y is a space, Start is Done and B is Cancel. Press the left stick in for capitals; LT has the symbols and RT the accents. A real keyboard and the mouse type too.
+- **By hand you can press only Cancel and Done**, so nobody without a controller gets stuck there. The letters are too small for a hand.
+
+### Added
+
+- **The on-screen keyboard** (`nui_keyboard_ui`): opens for `XamShowKeyboardUI`, for a title that asks for a new profile, and for "Create Profile" in the Sign In and Profiles windows. With `allow_nui_initialization` off, Edge's own boxes come up as before. Three flags of the call do what they do in the console's `vk.xex`: 0x20000000 marks the starting text, 0x10000000 starts on Done, and 0x80 shows dots for a password.
+
+### Changed
+
+- When the marked key can't be pressed any more, as Done once the last letter is erased, the mark goes back to the key the keyboard opened on.
+- For ten seconds after a controller or a real keyboard was used, no hand can press anything on the keyboard.
+
+### Known problems
+
+- One set of keys for every box. A game can ask the console for others, those of other languages among them.
+- Not confirmed yet with a real Kinect: Cancel and Done by hand.
+
 ## 2026-12-24: One download for avatars and voice
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/7655efa3e...f47a3f98e)
