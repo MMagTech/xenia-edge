@@ -151,7 +151,9 @@
 #include "xenia/kernel/xam/ui/nui_friends_ui.h"
 #include "xenia/kernel/xam/ui/nui_guide_ui.h"
 #include "xenia/kernel/xam/ui/nui_menu_ui.h"
+#include "xenia/kernel/xam/ui/nui_music_ui.h"
 #include "xenia/kernel/xam/ui/nui_profiles_ui.h"
+#include "xenia/kernel/xam/ui/nui_volume_ui.h"
 #include "xenia/kernel/xam/ui/system_update_ui.h"
 #include "xenia/kernel/xam/xam_live.h"
 #include "xenia/kernel/xam/xam_module.h"
@@ -4088,6 +4090,22 @@ void EmulatorWindow::ToggleAudioDialog() {
     audio_dialog_ = nullptr;
     return;
   }
+  if (kernel::xam::ui::NuiVolumeUI::IsUsed() && emulator_->is_title_open()) {
+    auto* dialog = new kernel::xam::ui::NuiVolumeUI(
+        imgui_drawer(), emulator()->input_system(),
+        []() { return cvars::volume; },
+        [this](uint32_t volume) {
+          apu::SetVolumePersistent(volume);
+          RefreshAudioIcon();
+        });
+    dialog->set_close_callback([this, dialog]() {
+      if (dialog->changed()) {
+        config::SaveConfig();
+      }
+      RefreshAudioIcon();
+    });
+    return;
+  }
 
   audio_dialog_ =
       new ui::ImGuiAudioDialog(imgui_drawer(), emulator()->input_system());
@@ -4103,6 +4121,11 @@ void EmulatorWindow::ToggleMusicDialog() {
   if (music_dialog_) {
     music_dialog_->CloseDialog();
     music_dialog_ = nullptr;
+    return;
+  }
+  if (kernel::xam::ui::NuiMusicUI::IsUsed()) {
+    new kernel::xam::ui::NuiMusicUI(imgui_drawer(), emulator()->input_system(),
+                                    emulator()->host_media_session());
     return;
   }
 
