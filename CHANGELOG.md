@@ -6,6 +6,41 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## 2026-12-25: The menus in one look
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/450d7a682...16d86d95f)
+
+**Not played on a TV yet.** It was checked in runs without a screen, with a made-up controller and a drawn person.
+
+### What you'll notice
+
+- **Everything that comes up over a game looks like the Kinect Guide now:** a game's own questions, signing in, Profiles, Achievements, Friends, changing the disc, the pass code, Volume and Music.
+- **The Guide button on a controller opens a menu with large tiles**, made to be read from the couch. "More" has full screen, vibration, screenshots, the settings and "Quit Xenia".
+- **Every screen shows which button does what.** All of them work with a controller, a keyboard and the mouse.
+- **Two or four players can sign in on one screen**, each with their own controller.
+- **The pop-up notices match**, for achievements, a game's own messages, screenshots and vibration.
+- **Picture settings, Performance and Debug** are the same windows as before, in the new colors.
+- **The Guide button closes the menu again**, and a mouse that lies still marks nothing, so "Quit Xenia?" always starts on "No".
+- **A hand works a screen only where the game opened it for a Kinect player**, or where you opened it by hand.
+
+### Added
+
+- **`nui_message_box_ui`, `nui_passcode_ui`**: `XamShowMessageBoxUI` and what stands on it, such as the storage and store boxes.
+- **`nui_menu_ui`**: the menu on the Guide button. Its actions are the ones of Edge's menu.
+- **`nui_profiles_ui`, `nui_players_ui`**: Profiles, and `XamShowSigninUI` for two or four.
+- **`nui_friends_ui`, `nui_disc_ui`, `nui_volume_ui`, `nui_music_ui`**: friends and invites, the disc, volume and music.
+- **`nui_notice_ui`**: draws Edge's notifications, through a hook in `ImGuiNotification`.
+
+### Changed
+
+- With `allow_nui_initialization` off, Edge's own windows come up as before.
+- The box for changing the disc says which disc the game asked for, and starts on it.
+- `XamShowNuiFriendsUI` opens Friends for the player's hand too.
+
+### Known problems
+
+- Not confirmed yet: a TV, a real controller, a real Kinect, two controllers at once, and Music, which only runs on Windows.
+
 ## 2026-12-25: The dashboard's Profile page
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/a7a27e401...a1ed33da8)
