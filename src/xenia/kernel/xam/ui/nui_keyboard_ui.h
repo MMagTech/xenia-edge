@@ -65,8 +65,6 @@ class NuiKeyboardUI final : public NuiPanelUI {
   NuiKeyboardUI(xe::ui::ImGuiDrawer* imgui_drawer,
                 xe::hid::InputSystem* input_system, Request request);
 
-  // Whether it takes the place of the emulator's own boxes.
-  static bool IsUsed();
   // Asks for a gamertag and makes a profile of it. sign_in_first: signs the
   // profile in if it is the only one.
   static NuiKeyboardUI* ForNewProfile(xe::ui::ImGuiDrawer* imgui_drawer,

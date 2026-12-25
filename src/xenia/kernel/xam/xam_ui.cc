@@ -52,6 +52,7 @@
 #include "xenia/kernel/xam/ui/nui_achievements_ui.h"
 #include "xenia/kernel/xam/ui/nui_guide_ui.h"
 #include "xenia/kernel/xam/ui/nui_keyboard_ui.h"
+#include "xenia/kernel/xam/ui/nui_message_box_ui.h"
 #include "xenia/kernel/xam/ui/nui_profile_ui.h"
 #include "xenia/kernel/xam/ui/nui_signin_ui.h"
 #include "xenia/kernel/xam/ui/nui_tuner_ui.h"
@@ -270,6 +271,41 @@ X_RESULT xeXamDispatchDialogAsync(std::function<T*()> create_dialog,
   }
 
   return X_ERROR_SUCCESS;
+}
+
+// Calls show with the class of the message box to use: with Kinect on the one
+// in the look of our other screens, which a player can read from where they
+// stand, else the emulator's own. Both are made and answer alike.
+template <typename Show>
+static auto WithMessageBox(Show show) {
+  if (ui::NuiMessageBoxUI::IsUsed()) {
+    return show.template operator()<ui::NuiMessageBoxUI>();
+  }
+  return show.template operator()<MessageBoxDialog>();
+}
+
+// For a box whose first button is the default, as a request of a title's.
+// kinect_player: the tracking ID of the Kinect player whose hand can choose.
+template <typename Close>
+static X_RESULT ShowMessageBox(xe::ui::ImGuiDrawer* imgui_drawer,
+                               xe::hid::InputSystem* input_system,
+                               const std::string& title,
+                               const std::string& text,
+                               const std::vector<std::string>& buttons,
+                               std::optional<uint32_t> kinect_player,
+                               Close close, uint32_t overlapped) {
+  return WithMessageBox([&]<typename Box>() {
+    return xeXamDispatchDialog<Box>(
+        [&]() {
+          auto* dialog =
+              new Box(imgui_drawer, input_system, title, text, buttons, 0);
+          if (kinect_player) {
+            dialog->EnableKinectCursor(*kinect_player);
+          }
+          return dialog;
+        },
+        close, overlapped);
+  });
 }
 
 std::string MessageBoxDialog::GetLogText() const {
@@ -633,7 +669,7 @@ void KeyboardInputDialog::OnDraw(ImGuiIO& io) {
 
 static constexpr char kControllerRequiredTitle[] = "Controller needed";
 static constexpr char kControllerRequiredDescription[] =
-    "Use a controller for this part.";
+    "Pick up a controller for this part.";
 
 // kinect: for the Kinect player with the tracking ID, choosing with their
 // hand.
@@ -711,8 +747,7 @@ static dword_result_t XamShowMessageBoxUi(
         },
         close, overlapped);
   } else {
-    auto close = [result_ptr](MessageBoxDialog* dialog,
-                              uint32_t& extended_error,
+    auto close = [result_ptr](auto* dialog, uint32_t& extended_error,
                               uint32_t& length) -> X_RESULT {
       length = 0;
       // B fails the request, with no button and the cancel in the extended
@@ -727,17 +762,19 @@ static dword_result_t XamShowMessageBoxUi(
       return X_ERROR_SUCCESS;
     };
 
-    result = xeXamDispatchDialogEx<MessageBoxDialog>(
-        [&]() {
-          auto* dialog = new MessageBoxDialog(
-              imgui_drawer, input_system, title, text, buttons,
-              static_cast<uint32_t>(active_button));
-          if (kinect) {
-            dialog->EnableKinectCursor(kinect_tracking_id);
-          }
-          return dialog;
-        },
-        close, overlapped);
+    result = WithMessageBox([&]<typename Box>() {
+      return xeXamDispatchDialogEx<Box>(
+          [&]() {
+            auto* dialog =
+                new Box(imgui_drawer, input_system, title, text, buttons,
+                        static_cast<uint32_t>(active_button));
+            if (kinect) {
+              dialog->EnableKinectCursor(kinect_tracking_id);
+            }
+            return dialog;
+          },
+          close, overlapped);
+    });
   }
 
   return result;
@@ -923,10 +960,11 @@ dword_result_t XamShowKeyboardUI_entry(
 }
 DECLARE_XAM_EXPORT1(XamShowKeyboardUI, kUI, kImplemented);
 
-dword_result_t XamShowDeviceSelectorUI_entry(
-    dword_t user_index, dword_t content_type, dword_t content_flags,
-    qword_t total_requested, lpdword_t device_id_ptr,
-    pointer_t<XAM_OVERLAPPED> overlapped) {
+// kinect_player: the tracking ID of the Kinect player whose hand can choose.
+static dword_result_t XamShowDeviceSelectorUi(
+    dword_t user_index, dword_t content_flags, lpdword_t device_id_ptr,
+    pointer_t<XAM_OVERLAPPED> overlapped,
+    std::optional<uint32_t> kinect_player = std::nullopt) {
   if (!overlapped) {
     return X_ERROR_INVALID_PARAMETER;
   }
@@ -954,7 +992,7 @@ dword_result_t XamShowDeviceSelectorUI_entry(
         overlapped);
   }
 
-  auto close = [device_id_ptr, devices](MessageBoxDialog* dialog) -> X_RESULT {
+  auto close = [device_id_ptr, devices](auto* dialog) -> X_RESULT {
     uint32_t button = dialog->chosen_button();
     if (dialog->cancelled() || button >= devices.size()) {
       return X_ERROR_CANCELLED;
@@ -983,12 +1021,16 @@ dword_result_t XamShowDeviceSelectorUI_entry(
   const Emulator* emulator = kernel_state()->emulator();
   xe::ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
   xe::hid::InputSystem* input_system = emulator->input_system();
-  return xeXamDispatchDialog<MessageBoxDialog>(
-      [&]() {
-        return new MessageBoxDialog(imgui_drawer, input_system, title, desc,
-                                    buttons, 0);
-      },
-      close, overlapped);
+  return ShowMessageBox(imgui_drawer, input_system, title, desc, buttons,
+                        kinect_player, close, overlapped);
+}
+
+dword_result_t XamShowDeviceSelectorUI_entry(
+    dword_t user_index, dword_t content_type, dword_t content_flags,
+    qword_t total_requested, lpdword_t device_id_ptr,
+    pointer_t<XAM_OVERLAPPED> overlapped) {
+  return XamShowDeviceSelectorUi(user_index, content_flags, device_id_ptr,
+                                 overlapped);
 }
 DECLARE_XAM_EXPORT1(XamShowDeviceSelectorUI, kUI, kImplemented);
 
@@ -1005,9 +1047,8 @@ dword_result_t XamShowNuiDeviceSelectorUI_entry(
   if (result) {
     return result;
   }
-  return XamShowDeviceSelectorUI_entry(user_index, content_type, content_flags,
-                                       total_requested, device_id_ptr,
-                                       overlapped);
+  return XamShowDeviceSelectorUi(user_index, content_flags, device_id_ptr,
+                                 overlapped, uint32_t(tracking_id));
 }
 DECLARE_XAM_EXPORT1(XamShowNuiDeviceSelectorUI, kUI, kSketchy);
 
@@ -1016,21 +1057,24 @@ const char kDiscReadErrorDescription[] =
     "There's been an issue reading content from the game disc.\nThis is "
     "likely caused by bad or unimplemented file IO calls.";
 
+// Waits until the player closes it. kinect_player: whose hand can.
+static void ShowDirtyDiscError(
+    const char* kinect_text,
+    std::optional<uint32_t> kinect_player = std::nullopt) {
+  const Emulator* emulator = kernel_state()->emulator();
+  ShowMessageBox(
+      emulator->imgui_drawer(), emulator->input_system(), kDiscReadErrorTitle,
+      ui::NuiMessageBoxUI::IsUsed() ? kinect_text : kDiscReadErrorDescription,
+      {"OK"}, kinect_player, [](auto*) -> X_RESULT { return X_ERROR_SUCCESS; },
+      0);
+}
+
 void XamShowDirtyDiscErrorUI_entry(dword_t user_index,
                                    const ppc_context_t& context) {
   XELOGE("XamShowDirtyDiscErrorUI: title reported a disc read error, lr {:08X}",
          uint32_t(context->lr));
 
-  const Emulator* emulator = kernel_state()->emulator();
-  xe::ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
-  xe::hid::InputSystem* input_system = emulator->input_system();
-  xeXamDispatchDialog<MessageBoxDialog>(
-      [&]() {
-        return new MessageBoxDialog(imgui_drawer, input_system,
-                                    kDiscReadErrorTitle,
-                                    kDiscReadErrorDescription, {"OK"}, 0);
-      },
-      [](MessageBoxDialog*) -> X_RESULT { return X_ERROR_SUCCESS; }, 0);
+  ShowDirtyDiscError("The game couldn't read its files. It will close now.");
   // Does not return.
   kernel_state()->ExitToDashboard();
 }
@@ -1043,16 +1087,8 @@ dword_result_t XamShowNuiDirtyDiscErrorUI_entry(dword_t tracking_id) {
   }
   // XamShowAndWaitForMessageBoxEx, same as XamShowDirtyDiscErrorUI except flag
   // = 0x2001, user index always set to XUserIndexAny
-  const Emulator* emulator = kernel_state()->emulator();
-  xe::ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
-  xe::hid::InputSystem* input_system = emulator->input_system();
-  xeXamDispatchDialog<MessageBoxDialog>(
-      [&]() {
-        return new MessageBoxDialog(imgui_drawer, input_system,
-                                    kDiscReadErrorTitle,
-                                    kDiscReadErrorDescription, {"OK"}, 0);
-      },
-      [](MessageBoxDialog*) -> X_RESULT { return X_ERROR_SUCCESS; }, 0);
+  ShowDirtyDiscError("The game couldn't read its files.",
+                     uint32_t(tracking_id));
   return X_ERROR_SUCCESS;
 }
 DECLARE_XAM_EXPORT1(XamShowNuiDirtyDiscErrorUI, kUI, kStub);
@@ -1072,19 +1108,17 @@ dword_result_t XamShowNuiControllerRequiredUI_entry(dword_t tracking_id) {
     GuestScheduler::SpinYield(std::chrono::milliseconds(1));
   }
   const Emulator* emulator = kernel_state()->emulator();
-  const uint32_t player = tracking_id;
-  return xeXamDispatchDialog<MessageBoxDialog>(
-      [&]() {
-        auto* dialog = new MessageBoxDialog(
-            emulator->imgui_drawer(), emulator->input_system(),
-            kControllerRequiredTitle, kControllerRequiredDescription, {"OK"},
-            0);
-        dialog->EnableKinectCursor(player);
-        return dialog;
-      },
-      [](MessageBoxDialog*) -> X_RESULT { return X_ERROR_SUCCESS; }, 0);
+  return ShowMessageBox(
+      emulator->imgui_drawer(), emulator->input_system(),
+      kControllerRequiredTitle, kControllerRequiredDescription, {"OK"},
+      uint32_t(tracking_id), [](auto*) -> X_RESULT { return X_ERROR_SUCCESS; },
+      0);
 }
 DECLARE_XAM_EXPORT1(XamShowNuiControllerRequiredUI, kUI, kImplemented);
+
+static constexpr char kKinectMissingTitle[] = "Kinect isn't connected";
+static constexpr char kKinectMissingDescription[] =
+    "Check the sensor's cable and power.";
 
 // On a console the Troubleshooter is a system app the title goes on under,
 // told by the system UI notifications. Not shown while another screen is up.
@@ -1097,7 +1131,7 @@ void ShowNuiSensorTroubleshooter() {
   }
   XELOGI("Kinect: the sensor isn't ready, showing the Kinect Troubleshooter");
   kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
-  auto closed = [](MessageBoxDialog*) {
+  auto closed = [](auto*) {
     std::jthread t([] {
       xe::threading::Sleep(kUIDelayMillis);
       kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
@@ -1105,15 +1139,15 @@ void ShowNuiSensorTroubleshooter() {
     });
     t.detach();
   };
-  if (!xeXamShowDialog<MessageBoxDialog>(
-          [&]() {
-            return new MessageBoxDialog(
-                emulator->imgui_drawer(), emulator->input_system(),
-                "Kinect Troubleshooter",
-                "Kinect isn't connected. Check the sensor's cable and power.",
-                {"OK"}, 0);
-          },
-          closed)) {
+  if (!WithMessageBox([&]<typename Box>() {
+        return xeXamShowDialog<Box>(
+            [&]() {
+              return new Box(emulator->imgui_drawer(), emulator->input_system(),
+                             kKinectMissingTitle, kKinectMissingDescription,
+                             {"OK"}, 0);
+            },
+            closed);
+      })) {
     xam->is_xam_dialog_present_.store(false);
     kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
   }
@@ -1130,13 +1164,16 @@ dword_result_t XamShowCommunitySessionsUI_entry(dword_t user_index,
 }
 DECLARE_XAM_EXPORT1(XamShowCommunitySessionsUI, kUI, kStub);
 
+static constexpr char kMarketplaceUnavailable[] =
+    "The store isn't available. Content you have as a file can be added from "
+    "the File menu, with Install Content.";
+
 // https://gitlab.com/GlitchyScripts/xlivelessness/-/blob/master/xlivelessness/xlive/xdefs.hpp?ref_type=heads#L1235
-dword_result_t XamShowMarketplaceUIEx_entry(dword_t user_index, dword_t ui_type,
-                                            qword_t offer_id,
-                                            dword_t offer_type,
-                                            dword_t content_category,
-                                            unknown_t unk6, unknown_t unk7,
-                                            dword_t title_id) {
+//
+// kinect_player: the tracking ID of the Kinect player whose hand can choose.
+static dword_result_t XamShowMarketplaceUi(
+    dword_t user_index, dword_t ui_type, qword_t offer_id,
+    std::optional<uint32_t> kinect_player = std::nullopt) {
   // ui_type:
   // 0 - view all content for the current title
   // 1 - view content specified by offer id
@@ -1161,8 +1198,7 @@ dword_result_t XamShowMarketplaceUIEx_entry(dword_t user_index, dword_t ui_type,
   bool is_xbla_unlock_offer =
       (offer_id == ((uint64_t(kernel_state()->title_id()) << 32) | 1ull));
 
-  auto close = [ui_type,
-                is_xbla_unlock_offer](MessageBoxDialog* dialog) -> void {
+  auto close = [ui_type, is_xbla_unlock_offer](auto* dialog) -> void {
     if (ui_type == 1 && is_xbla_unlock_offer && !dialog->cancelled()) {
       uint32_t button = dialog->chosen_button();
       if (button == 0) {
@@ -1243,6 +1279,23 @@ dword_result_t XamShowMarketplaceUIEx_entry(dword_t user_index, dword_t ui_type,
       "\nNote that since Xenia cannot access Xbox Marketplace, any DLC must be "
       "installed manually using File -> Install Content.";
 
+  const bool kinect = ui::NuiMessageBoxUI::IsUsed();
+  if (kinect) {
+    // What it means to the player, without the names of the requests.
+    switch (ui_type) {
+      case X_MARKETPLACE_ENTRYPOINT::ForcedNameChangeV1:
+      case X_MARKETPLACE_ENTRYPOINT::ForcedNameChangeV2:
+      case X_MARKETPLACE_ENTRYPOINT::GamerTagPurchase:
+        desc =
+            "Your gamertag can't be changed here. On the dashboard, open "
+            "Settings and then Profile.";
+        break;
+      default:
+        desc = kMarketplaceUnavailable;
+        break;
+    }
+  }
+
   switch (ui_type) {
     case X_MARKETPLACE_ENTRYPOINT::ContentList:
     default:
@@ -1250,10 +1303,16 @@ dword_result_t XamShowMarketplaceUIEx_entry(dword_t user_index, dword_t ui_type,
       break;
     case X_MARKETPLACE_ENTRYPOINT::ContentItem:
       if (is_xbla_unlock_offer) {
-        desc +=
-            "\n\nTo start trial games in full mode, set license_mask to 1 in "
-            "Xenia config file.\n\nDo you wish to change license_mask to 1 for "
-            "*this session*?";
+        if (kinect) {
+          desc =
+              "The store isn't available. Should this game run in full mode "
+              "until the emulator is closed?";
+        } else {
+          desc +=
+              "\n\nTo start trial games in full mode, set license_mask to 1 in "
+              "Xenia config file.\n\nDo you wish to change license_mask to 1 "
+              "for *this session*?";
+        }
         buttons.push_back("Yes");
         buttons.push_back("No");
       } else {
@@ -1265,12 +1324,27 @@ dword_result_t XamShowMarketplaceUIEx_entry(dword_t user_index, dword_t ui_type,
   const Emulator* emulator = kernel_state()->emulator();
   xe::ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
   xe::hid::InputSystem* input_system = emulator->input_system();
-  return xeXamDispatchDialogAsync<MessageBoxDialog>(
-      [&]() {
-        return new MessageBoxDialog(imgui_drawer, input_system, title, desc,
-                                    buttons, 0);
-      },
-      close);
+  return WithMessageBox([&]<typename Box>() {
+    return xeXamDispatchDialogAsync<Box>(
+        [&]() {
+          auto* dialog =
+              new Box(imgui_drawer, input_system, title, desc, buttons, 0);
+          if (kinect_player) {
+            dialog->EnableKinectCursor(*kinect_player);
+          }
+          return dialog;
+        },
+        close);
+  });
+}
+
+dword_result_t XamShowMarketplaceUIEx_entry(dword_t user_index, dword_t ui_type,
+                                            qword_t offer_id,
+                                            dword_t offer_type,
+                                            dword_t content_category,
+                                            unknown_t unk6, unknown_t unk7,
+                                            dword_t title_id) {
+  return XamShowMarketplaceUi(user_index, ui_type, offer_id);
 }
 DECLARE_XAM_EXPORT1(XamShowMarketplaceUIEx, kUI, kSketchy);
 
@@ -1286,8 +1360,8 @@ DECLARE_XAM_EXPORT1(XamShowMarketplaceUI, kUI, kSketchy);
 dword_result_t XamShowNuiMarketplaceUI_entry(
     dword_t tracking_id, dword_t user_index, dword_t ui_type, qword_t offer_id,
     dword_t offer_type, dword_t content_category, dword_t title_id) {
-  return XamShowMarketplaceUI_entry(user_index, ui_type, offer_id, offer_type,
-                                    content_category, title_id);
+  return XamShowMarketplaceUi(user_index, ui_type, offer_id,
+                              uint32_t(tracking_id));
 }
 DECLARE_XAM_EXPORT1(XamShowNuiMarketplaceUI, kUI, kSketchy);
 
@@ -1313,7 +1387,7 @@ dword_result_t XamShowMarketplaceDownloadItemsUI_entry(
 
   kernel_state()->xam_state()->is_xam_dialog_present_.store(true);
 
-  auto close = [hresult_ptr](MessageBoxDialog* dialog) -> X_RESULT {
+  auto close = [hresult_ptr](auto* dialog) -> X_RESULT {
     if (hresult_ptr) {
       // TODO
       *hresult_ptr = X_E_SUCCESS;
@@ -1347,16 +1421,15 @@ dword_result_t XamShowMarketplaceDownloadItemsUI_entry(
       "\n\nNote that since Xenia cannot access Xbox Marketplace, any DLC "
       "must "
       "be installed manually using File -> Install Content.";
+  if (ui::NuiMessageBoxUI::IsUsed()) {
+    desc = kMarketplaceUnavailable;
+  }
 
   const Emulator* emulator = kernel_state()->emulator();
   xe::ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
   xe::hid::InputSystem* input_system = emulator->input_system();
-  return xeXamDispatchDialog<MessageBoxDialog>(
-      [&]() {
-        return new MessageBoxDialog(imgui_drawer, input_system, title, desc,
-                                    buttons, 0);
-      },
-      close, overlapped);
+  return ShowMessageBox(imgui_drawer, input_system, title, desc, buttons,
+                        std::nullopt, close, overlapped);
 }
 DECLARE_XAM_EXPORT1(XamShowMarketplaceDownloadItemsUI, kUI, kSketchy);
 
@@ -2011,20 +2084,27 @@ dword_result_t XamShowNuiTroubleshooterUI_entry(dword_t user_index,
   const Emulator* emulator = kernel_state()->emulator();
   xe::ui::Window* display_window = emulator->display_window();
   xe::ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
-  // Shows a box and waits for the player to close it; false without a window.
-  auto show = [&](const char* title, std::string text) {
+  // Says that there is a problem and waits for the player to close it.
+  auto show_problem = [&]() {
     if (!display_window || !imgui_drawer) {
-      return false;
+      return;
     }
     xe::threading::Fence fence;
-    if (!display_window->app_context().CallInUIThreadSynchronous([&]() {
-          xe::ui::ImGuiDialog::ShowMessageBox(imgui_drawer, title, text)
-              ->Then(&fence);
+    if (display_window->app_context().CallInUIThreadSynchronous([&]() {
+          if (ui::NuiMessageBoxUI::IsUsed()) {
+            (new ui::NuiMessageBoxUI(imgui_drawer, emulator->input_system(),
+                                     kKinectMissingTitle,
+                                     kKinectMissingDescription, {"OK"}, 0))
+                ->Then(&fence);
+          } else {
+            xe::ui::ImGuiDialog::ShowMessageBox(
+                imgui_drawer, "NUI Troubleshooter",
+                "The game has indicated there is a problem with NUI (Kinect).")
+                ->Then(&fence);
+          }
         })) {
-      return false;
+      GuestScheduler::WaitOnFence(fence);
     }
-    GuestScheduler::WaitOnFence(fence);
-    return true;
   };
 
   // The console's Tuner opens these two parts of it as the dashboard's own
@@ -2036,8 +2116,7 @@ dword_result_t XamShowNuiTroubleshooterUI_entry(dword_t user_index,
   std::string_view add_on;
   // 0x400000: a title that needs a Kinect and found none.
   if (flags & 0x400000) {
-    show("NUI Troubleshooter",
-         "The game has indicated there is a problem with NUI (Kinect).");
+    show_problem();
   } else {
     const bool play_space = xeXamNuiCanRunTunerStep();
     std::vector<std::string> buttons;
@@ -2059,8 +2138,7 @@ dword_result_t XamShowNuiTroubleshooterUI_entry(dword_t user_index,
       if (play_space) {
         RunTunerPlaySpaceStep(tracking_id);
       } else {
-        show("NUI Troubleshooter",
-             "The game has indicated there is a problem with NUI (Kinect).");
+        show_problem();
       }
     } else {
       buttons.push_back("Cancel");

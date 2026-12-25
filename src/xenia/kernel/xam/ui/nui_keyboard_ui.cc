@@ -17,14 +17,11 @@
 
 #include "third_party/fmt/include/fmt/format.h"
 #include "third_party/imgui/imgui_internal.h"
-#include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/string.h"
 #include "xenia/base/string_util.h"
 #include "xenia/hid/input_system.h"
 #include "xenia/kernel/xam/profile_manager.h"
-
-DECLARE_bool(allow_nui_initialization);
 
 namespace xe {
 namespace kernel {
@@ -126,8 +123,6 @@ NuiKeyboardUI::NuiKeyboardUI(xe::ui::ImGuiDrawer* imgui_drawer,
   // Any player's hand, as nothing says who is asked.
   EnableKinectCursor(0, KinectCursor::Start::kAfterMove);
 }
-
-bool NuiKeyboardUI::IsUsed() { return cvars::allow_nui_initialization; }
 
 NuiKeyboardUI* NuiKeyboardUI::ForNewProfile(xe::ui::ImGuiDrawer* imgui_drawer,
                                             xe::hid::InputSystem* input_system,

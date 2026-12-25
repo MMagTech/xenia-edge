@@ -17,6 +17,9 @@
 #include "third_party/fmt/include/fmt/chrono.h"
 #include "third_party/fmt/include/fmt/format.h"
 #include "third_party/imgui/imgui_internal.h"
+#include "xenia/base/cvar.h"
+
+DECLARE_bool(allow_nui_initialization);
 
 namespace xe {
 namespace kernel {
@@ -85,6 +88,8 @@ NuiPanelUI::NuiPanelUI(xe::ui::ImGuiDrawer* imgui_drawer,
 
 NuiPanelUI::~NuiPanelUI() = default;
 
+bool NuiPanelUI::IsUsed() { return cvars::allow_nui_initialization; }
+
 void NuiPanelUI::ClosePanel() {
   if (IsClosing()) {
     return;
@@ -107,7 +112,32 @@ void NuiPanelUI::ReleasePicture(
   }
 }
 
+void NuiPanelUI::Cover(XamGamepadDialog* dialog) {
+  covered_ = std::make_shared<bool>(true);
+  dialog->set_close_callback([covered = covered_]() { *covered = false; });
+}
+
+uint32_t NuiPanelUI::PressingController() const {
+  for (uint32_t i = 0; input_system_ && i < XUserMaxUserCount; ++i) {
+    hid::X_INPUT_STATE state;
+    if (input_system_->GetStateForUI(i, 1, &state) == X_ERROR_SUCCESS &&
+        (state.gamepad.buttons & hid::X_INPUT_GAMEPAD_A)) {
+      return i;
+    }
+  }
+  return XUserIndexAny;
+}
+
 void NuiPanelUI::OnDraw(ImGuiIO& io) {
+  if (covered_) {
+    if (*covered_) {
+      return;
+    }
+    covered_.reset();
+    has_opened_ = false;
+    back_released_ = false;
+    OnUncovered();
+  }
   if (!has_opened_) {
     ImGui::OpenPopup(popup_id_.c_str());
     has_opened_ = true;
@@ -116,6 +146,7 @@ void NuiPanelUI::OnDraw(ImGuiIO& io) {
   // Every frame, so the panel follows resizes.
   scale_ = std::min(io.DisplaySize.x / kLayoutSize.x,
                     io.DisplaySize.y / kLayoutSize.y);
+  Layout();
   const ImVec2 size(std::round(size_.x * scale_), std::round(size_.y * scale_));
   origin_ = ImVec2(std::round((io.DisplaySize.x - size.x) * 0.5f),
                    std::round((io.DisplaySize.y - size.y) * 0.5f));
@@ -157,19 +188,7 @@ void NuiPanelUI::OnDraw(ImGuiIO& io) {
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
     const ImVec2 min = origin_;
     const ImVec2 max(min.x + size.x, min.y + size.y);
-    draw_list->PushClipRectFullScreen();
-    for (int32_t i = 12; i > 0; --i) {
-      const float spread = float(i) * 3.0f * scale_;
-      const float drop = 10.0f * scale_;
-      draw_list->AddRectFilled(ImVec2(min.x - spread, min.y - spread + drop),
-                               ImVec2(max.x + spread, max.y + spread + drop),
-                               IM_COL32(0, 0, 0, 11), spread);
-    }
-    draw_list->PopClipRect();
-    draw_list->AddRectFilledMultiColor(
-        min, max, IM_COL32(0xF1, 0xF3, 0xF4, 255),
-        IM_COL32(0xD8, 0xDC, 0xDF, 255), IM_COL32(0xB4, 0xBA, 0xBF, 255),
-        IM_COL32(0xD2, 0xD6, 0xD9, 255));
+    DrawPanelBack(draw_list, min, max, 3.0f * scale_, 10.0f * scale_);
 
     // The selected tile is gone, or can't be pressed any more: start over from
     // the first one.
@@ -188,6 +207,11 @@ void NuiPanelUI::OnDraw(ImGuiIO& io) {
     selected_is_gone_ = false;
     selected_is_drawn_ = false;
     kinect_cursor_.BeginFrame();
+    if (!mouse_rests_at_) {
+      mouse_rests_at_ = io.MousePos;
+    }
+    mouse_is_used_ |= io.MousePos.x != mouse_rests_at_->x ||
+                      io.MousePos.y != mouse_rests_at_->y;
     DrawPanel(io);
     const int32_t held = kinect_cursor_.EndFrame(44.0f * scale_);
     // Shown from the next frame on: what the hand is over, else the mouse,
@@ -218,6 +242,39 @@ float NuiPanelUI::TextWidth(float size, std::string_view text) {
       ->CalcTextSizeA(size, FLT_MAX, 0.0f, text.data(),
                       text.data() + text.size())
       .x;
+}
+
+std::vector<std::string> NuiPanelUI::WrapText(std::string_view text,
+                                              float width, float size) const {
+  std::vector<std::string> lines;
+  const char* position = text.data();
+  const char* end = position + text.size();
+  while (position < end) {
+    const char* line_end = std::find(position, end, '\n');
+    // Always goes on by at least a character.
+    const char* wrap =
+        position == line_end
+            ? line_end
+            : ImGui::GetFont()->CalcWordWrapPosition(size * scale_, position,
+                                                     line_end, width * scale_);
+    const char* last = wrap;
+    while (last > position && (last[-1] == ' ' || last[-1] == '\r')) {
+      --last;
+    }
+    lines.emplace_back(position, last);
+    if (wrap == line_end) {
+      position = line_end + 1;
+    } else {
+      position = wrap;
+      while (position < line_end && *position == ' ') {
+        ++position;
+      }
+    }
+  }
+  while (!lines.empty() && lines.back().empty()) {
+    lines.pop_back();
+  }
+  return lines;
 }
 
 void NuiPanelUI::WriteText(float x, float y, float size, ImU32 color,
@@ -256,8 +313,29 @@ void NuiPanelUI::DrawRect(const Rect& rect, ImU32 color) const {
 
 void NuiPanelUI::DrawIcon(Icon icon, float center_x, float center_y, float size,
                           ImU32 color) const {
-  IconPen pen(ImGui::GetWindowDrawList(), At(center_x, center_y), size * scale_,
-              color);
+  DrawIcon(ImGui::GetWindowDrawList(), icon, At(center_x, center_y),
+           size * scale_, color);
+}
+
+void NuiPanelUI::DrawPanelBack(ImDrawList* draw_list, ImVec2 min, ImVec2 max,
+                               float spread, float drop) {
+  draw_list->PushClipRectFullScreen();
+  for (int32_t i = 12; i > 0; --i) {
+    const float edge = float(i) * spread;
+    draw_list->AddRectFilled(ImVec2(min.x - edge, min.y - edge + drop),
+                             ImVec2(max.x + edge, max.y + edge + drop),
+                             IM_COL32(0, 0, 0, 11), edge);
+  }
+  draw_list->PopClipRect();
+  draw_list->AddRectFilledMultiColor(min, max, IM_COL32(0xF1, 0xF3, 0xF4, 255),
+                                     IM_COL32(0xD8, 0xDC, 0xDF, 255),
+                                     IM_COL32(0xB4, 0xBA, 0xBF, 255),
+                                     IM_COL32(0xD2, 0xD6, 0xD9, 255));
+}
+
+void NuiPanelUI::DrawIcon(ImDrawList* draw_list, Icon icon, ImVec2 center,
+                          float size, ImU32 color) {
+  IconPen pen(draw_list, center, size, color);
   switch (icon) {
     case Icon::kNone:
       break;
@@ -396,6 +474,185 @@ void NuiPanelUI::DrawIcon(Icon icon, float center_x, float center_y, float size,
           .Stroke(true);
       pen.Line(13.0f, 7.0f, 17.0f, 11.0f);
       break;
+    case Icon::kPower:
+      pen.Arc(12.0f, 13.0f, 8.0f, -0.28f * kPi, 1.28f * kPi).Stroke();
+      pen.Line(12.0f, 3.0f, 12.0f, 11.5f);
+      break;
+    case Icon::kPersonAdd:
+      pen.Circle(10.0f, 7.0f, 3.8f);
+      pen.To(4.0f, 20.5f).Arc(10.0f, 18.0f, 6.0f, kPi, 1.75f * kPi).Stroke();
+      pen.Dot(4.0f, 20.5f);
+      pen.Dot(14.24f, 13.76f);
+      pen.Line(18.0f, 15.0f, 18.0f, 21.0f);
+      pen.Line(15.0f, 18.0f, 21.0f, 18.0f);
+      break;
+    case Icon::kPeople:
+      pen.Circle(9.0f, 7.5f, 3.6f);
+      pen.To(3.0f, 20.5f)
+          .Arc(9.0f, 18.5f, 6.0f, kPi, 2.0f * kPi)
+          .To(15.0f, 20.5f)
+          .Stroke();
+      pen.Dot(3.0f, 20.5f);
+      pen.Dot(15.0f, 20.5f);
+      // Half hidden behind the first.
+      pen.Arc(15.5f, 7.5f, 3.6f, -0.5f * kPi, 0.5f * kPi).Stroke();
+      pen.Arc(15.5f, 18.5f, 5.5f, 1.62f * kPi, 2.0f * kPi)
+          .To(21.0f, 20.5f)
+          .Stroke();
+      pen.Dot(15.5f, 3.9f);
+      pen.Dot(15.5f, 11.1f);
+      pen.Dot(21.0f, 20.5f);
+      break;
+    case Icon::kSmile:
+      pen.Circle(12.0f, 12.0f, 9.0f);
+      pen.Disc(9.0f, 9.7f, 1.2f);
+      pen.Disc(15.0f, 9.7f, 1.2f);
+      pen.Arc(12.0f, 12.0f, 4.5f, 0.17f * kPi, 0.83f * kPi).Stroke();
+      break;
+    case Icon::kVolume:
+      pen.To(3.0f, 9.0f)
+          .To(6.5f, 9.0f)
+          .To(11.0f, 5.0f)
+          .To(11.0f, 19.0f)
+          .To(6.5f, 15.0f)
+          .To(3.0f, 15.0f)
+          .Stroke(true);
+      pen.Arc(11.5f, 12.0f, 4.5f, -0.25f * kPi, 0.25f * kPi).Stroke();
+      pen.Arc(11.5f, 12.0f, 9.0f, -0.25f * kPi, 0.25f * kPi).Stroke();
+      break;
+    case Icon::kMusic:
+      pen.Circle(6.0f, 17.5f, 2.8f);
+      pen.Circle(16.5f, 17.5f, 2.8f);
+      pen.To(8.8f, 17.5f)
+          .To(8.8f, 4.5f)
+          .To(19.3f, 4.5f)
+          .To(19.3f, 17.5f)
+          .Stroke();
+      pen.Line(8.8f, 8.5f, 19.3f, 8.5f);
+      break;
+    case Icon::kFullscreen:
+      for (const float x : {4.0f, 20.0f}) {
+        for (const float y : {4.0f, 20.0f}) {
+          const float inner_x = x < 12.0f ? x + 5.0f : x - 5.0f;
+          const float inner_y = y < 12.0f ? y + 5.0f : y - 5.0f;
+          pen.To(inner_x, y).To(x, y).To(x, inner_y).Stroke();
+          pen.Dot(inner_x, y);
+          pen.Dot(x, inner_y);
+        }
+      }
+      break;
+    case Icon::kGauge:
+      pen.Circle(12.0f, 12.0f, 9.0f);
+      pen.Disc(12.0f, 13.0f, 1.8f);
+      pen.Line(12.0f, 13.0f, 15.5f, 9.0f);
+      pen.Arc(12.0f, 13.0f, 5.5f, kPi, 1.5f * kPi).Stroke();
+      break;
+    case Icon::kSpinner:
+      for (int32_t i = 0; i < 8; ++i) {
+        const float angle = float(i) * 0.25f * kPi;
+        const float x = std::cos(angle);
+        const float y = std::sin(angle);
+        pen.Line(12.0f + 5.0f * x, 12.0f + 5.0f * y, 12.0f + 8.5f * x,
+                 12.0f + 8.5f * y);
+      }
+      break;
+    case Icon::kCamera:
+      pen.To(3.0f, 7.5f)
+          .To(7.0f, 7.5f)
+          .To(9.0f, 4.5f)
+          .To(15.0f, 4.5f)
+          .To(17.0f, 7.5f)
+          .To(21.0f, 7.5f)
+          .To(21.0f, 19.5f)
+          .To(3.0f, 19.5f)
+          .Stroke(true);
+      pen.Circle(12.0f, 13.0f, 3.3f);
+      break;
+    case Icon::kPicture:
+      pen.To(4.0f, 4.0f)
+          .To(20.0f, 4.0f)
+          .To(20.0f, 20.0f)
+          .To(4.0f, 20.0f)
+          .Stroke(true);
+      pen.Disc(15.0f, 8.8f, 1.5f);
+      pen.To(4.0f, 16.0f)
+          .To(9.0f, 11.0f)
+          .To(14.0f, 16.0f)
+          .To(16.5f, 13.5f)
+          .To(20.0f, 17.0f)
+          .Stroke();
+      break;
+    case Icon::kBolt:
+      pen.To(13.0f, 3.0f)
+          .To(5.0f, 14.0f)
+          .To(11.0f, 14.0f)
+          .To(11.0f, 21.0f)
+          .To(19.0f, 10.0f)
+          .To(13.0f, 10.0f)
+          .Stroke(true);
+      break;
+    case Icon::kCheck:
+      pen.To(5.0f, 12.5f).To(10.0f, 17.5f).To(19.5f, 7.0f).Stroke();
+      pen.Dot(5.0f, 12.5f);
+      pen.Dot(19.5f, 7.0f);
+      break;
+    case Icon::kSend:
+      pen.To(21.0f, 3.0f).To(3.0f, 10.5f).To(10.0f, 14.0f).To(13.5f, 21.0f);
+      pen.Stroke(true);
+      pen.Line(21.0f, 3.0f, 10.0f, 14.0f);
+      break;
+    case Icon::kMessage:
+      pen.To(3.5f, 4.0f)
+          .To(20.5f, 4.0f)
+          .To(20.5f, 16.5f)
+          .To(11.5f, 16.5f)
+          .To(7.5f, 20.5f)
+          .To(7.5f, 16.5f)
+          .To(3.5f, 16.5f)
+          .Stroke(true);
+      pen.Line(8.0f, 8.5f, 16.0f, 8.5f);
+      pen.Line(8.0f, 12.0f, 13.5f, 12.0f);
+      break;
+    case Icon::kInfo:
+      pen.Circle(12.0f, 12.0f, 9.0f);
+      pen.Line(12.0f, 11.5f, 12.0f, 16.5f);
+      pen.Disc(12.0f, 7.8f, 1.3f);
+      break;
+    case Icon::kStop:
+      pen.To(5.0f, 5.0f)
+          .To(19.0f, 5.0f)
+          .To(19.0f, 19.0f)
+          .To(5.0f, 19.0f)
+          .Stroke(true);
+      break;
+    case Icon::kPause:
+      for (const float x : {5.5f, 14.0f}) {
+        pen.To(x, 5.0f)
+            .To(x + 4.5f, 5.0f)
+            .To(x + 4.5f, 19.0f)
+            .To(x, 19.0f)
+            .Stroke(true);
+      }
+      break;
+    case Icon::kDisc:
+      pen.Circle(12.0f, 12.0f, 9.0f);
+      pen.Disc(12.0f, 12.0f, 1.8f);
+      pen.Arc(12.0f, 12.0f, 5.2f, kPi, 1.5f * kPi).Stroke();
+      pen.Arc(12.0f, 12.0f, 5.2f, 0.0f, 0.5f * kPi).Stroke();
+      break;
+    case Icon::kBug:
+      pen.Arc(12.0f, 11.0f, 5.0f, kPi, 2.0f * kPi)
+          .Arc(12.0f, 15.0f, 5.0f, 0.0f, kPi)
+          .Stroke(true);
+      pen.Line(12.0f, 11.0f, 12.0f, 20.0f);
+      pen.Line(7.0f, 11.0f, 17.0f, 11.0f);
+      for (const float side : {-1.0f, 1.0f}) {
+        pen.Line(12.0f + side * 5.0f, 14.0f, 12.0f + side * 9.0f, 14.0f);
+        pen.Line(12.0f + side * 4.8f, 10.0f, 12.0f + side * 8.0f, 7.5f);
+        pen.Line(12.0f + side * 4.3f, 17.5f, 12.0f + side * 7.5f, 20.5f);
+        pen.Line(12.0f + side * 2.5f, 6.0f, 12.0f + side * 4.0f, 3.5f);
+      }
+      break;
   }
 }
 
@@ -415,6 +672,15 @@ void NuiPanelUI::DrawPlayerPicture(xe::ui::ImmediateTexture* picture, float x,
                      std::max(1.0f, scale_));
 }
 
+void NuiPanelUI::DrawPlayer(xe::ui::ImmediateTexture* picture,
+                            std::string_view gamertag,
+                            uint32_t gamerscore) const {
+  DrawPlayerPicture(picture, kMargin, 96.0f, 140.0f);
+  WriteText(kMargin, 250.0f, 24.0f, kTextColor, gamertag);
+  WriteText(kMargin, 282.0f, 20.0f, kQuietTextColor,
+            WithSeparators(gamerscore) + " G");
+}
+
 std::string NuiPanelUI::ClockText() {
   const std::time_t now =
       std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
@@ -429,12 +695,35 @@ void NuiPanelUI::DrawTitle(std::string_view title) const {
   WriteTextRight(size_.x - kMargin, 26.0f, 32.0f, kTextColor, title);
 }
 
-void NuiPanelUI::DrawFooter(std::string_view hand_help) const {
+void NuiPanelUI::DrawButtonHelp(float y,
+                                std::initializer_list<ButtonHelp> help) const {
+  constexpr float kTextSize = 20.0f;
+  constexpr float kRadius = 14.0f;
+  float x = kMargin;
+  for (const ButtonHelp& entry : help) {
+    const float center_y = y + kTextSize * 0.5f;
+    ImGui::GetWindowDrawList()->AddCircleFilled(
+        At(x + kRadius, center_y), kRadius * scale_,
+        IM_COL32(0x43, 0x4A, 0x50, 0xFF), 32);
+    const float letter = TextWidth(17.0f * scale_, entry.button) / scale_;
+    WriteText(x + kRadius - letter * 0.5f, center_y - 8.5f, 17.0f,
+              IM_COL32_WHITE, entry.button);
+    x += 2.0f * kRadius + 8.0f;
+    WriteText(x, y, kTextSize, kQuietTextColor, entry.label);
+    x += TextWidth(kTextSize * scale_, entry.label) / scale_ + 24.0f;
+  }
+}
+
+void NuiPanelUI::DrawFooter(
+    std::string_view hand_help,
+    std::initializer_list<ButtonHelp> button_help) const {
   const float y = size_.y - 52.0f;
   if (kinect_cursor_.enabled()) {
     WriteText(kMargin, y, 20.0f, kQuietTextColor,
               kinect_cursor_.waits_for_move() ? "Move your hand to choose"
                                               : hand_help);
+  } else {
+    DrawButtonHelp(y, button_help);
   }
   WriteTextRight(size_.x - kMargin, y, 20.0f, kQuietTextColor, ClockText());
 }
@@ -443,6 +732,14 @@ void NuiPanelUI::DrawMoveHelp() const {
   if (kinect_cursor_.enabled() && kinect_cursor_.waits_for_move()) {
     WriteText(kMargin, size_.y - 28.0f, 18.0f, kQuietTextColor,
               "Move your hand to choose");
+  }
+}
+
+void NuiPanelUI::DrawSmallHelp(std::string_view hand_help) const {
+  if (kinect_cursor_.enabled()) {
+    WriteText(kMargin, size_.y - 44.0f, 18.0f, kQuietTextColor,
+              kinect_cursor_.waits_for_move() ? "Move your hand to choose"
+                                              : hand_help);
   }
 }
 
@@ -470,7 +767,10 @@ bool NuiPanelUI::PlaceItem(int32_t id, const Rect& rect, bool enabled) {
       ImGui::SetItemDefaultFocus();
     }
   }
-  if (ImGui::IsItemHovered()) {
+  const bool is_first_click =
+      pressed && !mouse_is_used_ && ImGui::IsMouseReleased(0);
+  mouse_is_used_ |= is_first_click;
+  if (mouse_is_used_ && ImGui::IsItemHovered()) {
     pointed_tile_ = id;
   }
   // A disabled one keeps the focus, but nothing presses it.
@@ -478,7 +778,7 @@ bool NuiPanelUI::PlaceItem(int32_t id, const Rect& rect, bool enabled) {
     focused_tile_ = id;
   }
   selected_is_drawn_ |= enabled && selected_tile_ == id;
-  return pressed && enabled && !IsClosing();
+  return pressed && enabled && !is_first_click && !IsClosing();
 }
 
 void NuiPanelUI::TrackHand(int32_t id, const Rect& rect, bool careful) {
@@ -512,29 +812,41 @@ void NuiPanelUI::DrawTileBack(const Rect& rect, bool selected, bool lit,
   }
 }
 
+std::string NuiPanelUI::Shortened(std::string text, float size,
+                                  float width) const {
+  if (TextWidth(size * scale_, text) > width * scale_) {
+    while (!text.empty() &&
+           TextWidth(size * scale_, text + "...") > width * scale_) {
+      // A whole character.
+      while ((uint8_t(text.back()) & 0xC0) == 0x80) {
+        text.pop_back();
+      }
+      text.pop_back();
+    }
+    text += "...";
+  }
+  return text;
+}
+
 void NuiPanelUI::DrawTile(int32_t id, const Rect& rect, const TileLook& look) {
   const bool pressed = PlaceItem(id, rect);
   // Signing someone in by accident is worse than having to move once more.
   TrackHand(id, rect, look.is_player);
-  DrawTileBack(rect, IsSelected(id));
+  DrawTileFace(rect, look, IsSelected(id));
+  if (pressed) {
+    OnTile(id);
+  }
+}
+
+void NuiPanelUI::DrawTileFace(const Rect& rect, const TileLook& look,
+                              bool selected) const {
+  DrawTileBack(rect, selected);
 
   const float text_inset = 20.0f;
   const float text_width = rect.width - text_inset * 1.5f;
   // Smaller when it would be cut off, and shortened when that would be too
   // small to read.
-  std::string label = look.label;
-  constexpr float kSmallest = 17.0f;
-  if (TextWidth(kSmallest * scale_, label) > text_width * scale_) {
-    while (!label.empty() &&
-           TextWidth(kSmallest * scale_, label + "...") > text_width * scale_) {
-      // A whole character.
-      while ((uint8_t(label.back()) & 0xC0) == 0x80) {
-        label.pop_back();
-      }
-      label.pop_back();
-    }
-    label += "...";
-  }
+  const std::string label = Shortened(look.label, 17.0f, text_width);
   auto fitting = [&](float size, const std::string& text) {
     const float width = TextWidth(size * scale_, text) / scale_;
     return width > text_width ? size * text_width / width : size;
@@ -554,8 +866,15 @@ void NuiPanelUI::DrawTile(int32_t id, const Rect& rect, const TileLook& look) {
         reinterpret_cast<ImTextureID>(look.picture), At(x, y),
         At(x + kPictureSize, y + kPictureSize));
   } else {
+    // Clear of the text on a low tile.
+    const float size =
+        rect.height < 130.0f ? (rect.height - label_bottom) * 0.66f : 68.0f;
     DrawIcon(look.icon, rect.x + rect.width * 0.5f,
-             rect.y + rect.height * 0.39f, 68.0f, IM_COL32_WHITE);
+             rect.y + rect.height * 0.39f, size, IM_COL32_WHITE);
+  }
+  if (!look.state.empty()) {
+    WriteTextRight(rect.x + rect.width - text_inset, rect.y + 16.0f, 18.0f,
+                   IM_COL32(255, 255, 255, 230), look.state);
   }
   const float label_size = fitting(24.0f, label);
   WriteText(rect.x + text_inset,
@@ -566,9 +885,121 @@ void NuiPanelUI::DrawTile(int32_t id, const Rect& rect, const TileLook& look) {
               fitting(17.0f, look.note), IM_COL32(255, 255, 255, 205),
               look.note);
   }
+}
 
-  if (pressed) {
-    OnTile(id);
+NuiPanelUI::Rect NuiPanelUI::ListPlace() const {
+  return {kMargin, 96.0f, size_.x - 2.0f * kMargin - 248.0f, 380.0f};
+}
+
+NuiPanelUI::Rect NuiPanelUI::SideTile(size_t index, size_t count) const {
+  const float height = (380.0f - kTileGap * float(count - 1)) / float(count);
+  return {size_.x - kMargin - 234.0f,
+          96.0f + float(index) * (height + kTileGap), 234.0f, height};
+}
+
+void NuiPanelUI::DrawList(ImGuiIO& io, const Rect& rect,
+                          std::span<const ListRow> rows, int32_t first_id) {
+  const size_t visible = size_t(rect.height / kListRowHeight);
+  const size_t last_first = rows.size() > visible ? rows.size() - visible : 0;
+  auto focus_row = [&](size_t row) {
+    first_tile_ = selected_tile_ = first_id + int32_t(row);
+    starts_over_ = true;
+  };
+  auto is_pressed = [](ImGuiKey key) {
+    // As often as the focus moves while it is held.
+    return ImGui::IsKeyPressed(key, ImGuiInputFlags_RepeatRateNavMove);
+  };
+  first_row_ = std::min(first_row_, last_first);
+  const int32_t selected = selected_tile_ - first_id;
+  const bool row_selected = selected >= 0 && size_t(selected) < rows.size();
+  // Past the last row shown the focus would leave the list.
+  if (row_selected && size_t(selected) + 1 == first_row_ + visible &&
+      first_row_ < last_first &&
+      (is_pressed(ImGuiKey_DownArrow) ||
+       is_pressed(ImGuiKey_GamepadDpadDown))) {
+    ++first_row_;
+    focus_row(size_t(selected) + 1);
+  } else if (row_selected && size_t(selected) == first_row_ && first_row_ &&
+             (is_pressed(ImGuiKey_UpArrow) ||
+              is_pressed(ImGuiKey_GamepadDpadUp))) {
+    --first_row_;
+    focus_row(size_t(selected) - 1);
+  } else if (io.MouseWheel != 0.0f) {
+    first_row_ = io.MouseWheel > 0.0f
+                     ? first_row_ - std::min<size_t>(first_row_, 1)
+                     : std::min(first_row_ + 1, last_first);
+    if (row_selected) {
+      const size_t row =
+          std::clamp(size_t(selected), first_row_, first_row_ + visible - 1);
+      if (row != size_t(selected)) {
+        focus_row(row);
+      }
+    }
+  }
+
+  DrawRect(rect, IM_COL32(255, 255, 255, 115));
+  const size_t end = std::min(first_row_ + visible, rows.size());
+  for (size_t i = first_row_; i < end; ++i) {
+    const ListRow& row = rows[i];
+    const int32_t id = first_id + int32_t(i);
+    const Rect place = {rect.x, rect.y + float(i - first_row_) * kListRowHeight,
+                        rect.width, kListRowHeight};
+    const bool pressed = PlaceItem(id, place);
+    TrackHand(id, place);
+    const bool marked = IsSelected(id) || row.lit;
+    if (marked || row.lit) {
+      DrawTileBack(place, IsSelected(id), true);
+    } else {
+      DrawRect({place.x, place.y + kListRowHeight - 1.0f, place.width, 1.0f},
+               IM_COL32(0xB4, 0xBA, 0xBF, 0xFF));
+    }
+    constexpr float kIconSize = 56.0f;
+    const float icon_x = place.x + 12.0f;
+    const float icon_y = place.y + 10.0f;
+    if (row.picture) {
+      ImGui::GetWindowDrawList()->AddImage(
+          reinterpret_cast<ImTextureID>(row.picture), At(icon_x, icon_y),
+          At(icon_x + kIconSize, icon_y + kIconSize), ImVec2(0.0f, 0.0f),
+          ImVec2(1.0f, 1.0f),
+          row.quiet ? IM_COL32(255, 255, 255, 150) : IM_COL32_WHITE);
+    } else if (row.icon != Icon::kNone) {
+      DrawRect({icon_x, icon_y, kIconSize, kIconSize},
+               marked      ? IM_COL32(255, 255, 255, 80)
+               : row.quiet ? IM_COL32(0x8A, 0x93, 0x99, 0xFF)
+                           : kGreen);
+      DrawIcon(row.icon, icon_x + kIconSize * 0.5f, icon_y + kIconSize * 0.5f,
+               34.0f, IM_COL32_WHITE);
+    }
+    const float text_x = place.x + 84.0f;
+    const float state_width =
+        TextWidth(20.0f * scale_, row.state) / scale_ + 20.0f;
+    const float text_width = place.x + place.width - state_width - 20.0f -
+                             text_x - (last_first ? 12.0f : 0.0f);
+    const ImU32 quiet = marked ? IM_COL32_WHITE : kQuietTextColor;
+    WriteText(text_x, place.y + (row.note.empty() ? 27.0f : 13.0f), 22.0f,
+              marked      ? IM_COL32_WHITE
+              : row.quiet ? IM_COL32(0x62, 0x6B, 0x71, 0xFF)
+                          : kTextColor,
+              Shortened(row.label, 22.0f, text_width));
+    if (!row.note.empty()) {
+      WriteText(text_x, place.y + 43.0f, 17.0f, quiet,
+                Shortened(row.note, 17.0f, text_width));
+    }
+    WriteTextRight(place.x + place.width - 20.0f - (last_first ? 8.0f : 0.0f),
+                   place.y + 27.0f, 20.0f, quiet, row.state);
+    if (pressed) {
+      OnTile(id);
+    }
+  }
+  if (last_first) {
+    const float track = rect.height - 12.0f;
+    const float bar =
+        std::max(track * float(visible) / float(rows.size()), 24.0f);
+    DrawRect(
+        {rect.x + rect.width - 11.0f,
+         rect.y + 6.0f + (track - bar) * float(first_row_) / float(last_first),
+         6.0f, bar},
+        IM_COL32(0x8A, 0x93, 0x99, 0xFF));
   }
 }
 
