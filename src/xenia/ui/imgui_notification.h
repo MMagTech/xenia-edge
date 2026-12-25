@@ -48,6 +48,18 @@ enum class NotificationType : uint8_t { Guest = 0, Host = 1 };
 
 namespace xe {
 namespace ui {
+
+// What a look of its own draws a notification from.
+struct NotificationContent {
+  enum class Kind : uint8_t { kAchievement, kGuest, kHost };
+  Kind kind;
+  std::string_view title;
+  std::string_view description;
+  uint8_t position_id;
+  // How far it has opened: 0 to 1, and a little more while it swings out.
+  float opened;
+};
+
 class ImGuiNotification {
  public:
   ImGuiNotification(ui::ImGuiDrawer* imgui_drawer,
@@ -64,6 +76,11 @@ class ImGuiNotification {
   }
 
   void SetDeletionPending() { marked_for_deletion_ = true; }
+
+  // Asked to draw each notification first. Returns false to leave it to the
+  // looks here.
+  using Painter = bool (*)(ImGuiIO& io, const NotificationContent& content);
+  static void SetPainter(Painter painter) { painter_ = painter; }
 
   // Returns true if the notification is animating and needs continuous
   // repaints. Default returns true for safety; subclasses can override to
@@ -107,7 +124,15 @@ class ImGuiNotification {
 
   virtual void OnDraw(ImGuiIO& io) {}
 
+  bool DrawWithPainter(ImGuiIO& io, NotificationContent::Kind kind,
+                       float opened) const {
+    return painter_ &&
+           painter_(io, {kind, title_, description_, position_, opened});
+  }
+
  private:
+  static inline Painter painter_ = nullptr;
+
   NotificationType notification_type_;
 
   uint8_t position_;

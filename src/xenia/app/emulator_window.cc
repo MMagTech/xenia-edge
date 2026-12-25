@@ -152,6 +152,7 @@
 #include "xenia/kernel/xam/ui/nui_guide_ui.h"
 #include "xenia/kernel/xam/ui/nui_menu_ui.h"
 #include "xenia/kernel/xam/ui/nui_music_ui.h"
+#include "xenia/kernel/xam/ui/nui_notice_ui.h"
 #include "xenia/kernel/xam/ui/nui_profiles_ui.h"
 #include "xenia/kernel/xam/ui/nui_volume_ui.h"
 #include "xenia/kernel/xam/ui/system_update_ui.h"
@@ -1249,6 +1250,8 @@ void EmulatorWindow::EmulatorWindowListener::OnUsbDeviceChanged(
 }
 
 bool EmulatorWindow::Initialize() {
+  ui::ImGuiNotification::SetPainter(kernel::xam::ui::DrawNuiNotice);
+
   window_->AddListener(&window_listener_);
   window_->AddInputListener(&window_listener_, kZOrderEmulatorWindowInput);
 

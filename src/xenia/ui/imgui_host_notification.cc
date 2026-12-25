@@ -48,6 +48,10 @@ void HostNotificationWindow::OnDraw(ImGuiIO& io) {
     return;
   }
 
+  if (DrawWithPainter(io, NotificationContent::Kind::kHost, 1.0f)) {
+    return;
+  }
+
   const std::string_view longest_notification_text_line =
       GetTitle().size() > GetDescription().size() ? GetTitle()
                                                   : GetDescription();

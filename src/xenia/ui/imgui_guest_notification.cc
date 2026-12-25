@@ -91,6 +91,11 @@ void AchievementNotificationWindow::OnDraw(ImGuiIO& io) {
     return;
   }
 
+  if (DrawWithPainter(io, NotificationContent::Kind::kAchievement,
+                      notification_draw_progress_)) {
+    return;
+  }
+
   const std::string longest_notification_text_line{
       GetTitle().size() > GetDescription().size() ? GetTitle()
                                                   : GetDescription()};
@@ -167,6 +172,11 @@ void XNotifyWindow::OnDraw(ImGuiIO& io) {
 
   if (IsNotificationExpired()) {
     delete this;
+    return;
+  }
+
+  if (DrawWithPainter(io, NotificationContent::Kind::kGuest,
+                      notification_draw_progress_)) {
     return;
   }
 
