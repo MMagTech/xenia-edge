@@ -52,6 +52,7 @@
 #include "xenia/kernel/xam/ui/nui_achievements_ui.h"
 #include "xenia/kernel/xam/ui/nui_guide_ui.h"
 #include "xenia/kernel/xam/ui/nui_keyboard_ui.h"
+#include "xenia/kernel/xam/ui/nui_menu_ui.h"
 #include "xenia/kernel/xam/ui/nui_message_box_ui.h"
 #include "xenia/kernel/xam/ui/nui_players_ui.h"
 #include "xenia/kernel/xam/ui/nui_profile_ui.h"
@@ -2235,6 +2236,59 @@ static uint32_t GetGamerscore(UserProfile* user) {
   return 0;
 }
 
+std::optional<ui::NuiPanelUI::Player> xeXamGetGuidePlayer(
+    uint32_t& user_index, bool& has_achievements) {
+  has_achievements = false;
+  auto* xam_state = kernel_state()->xam_state();
+  // Any user counts as signed in when one is.
+  if (user_index >= XUserMaxUserCount ||
+      !xam_state->IsUserSignedIn(user_index)) {
+    user_index = XUserIndexAny;
+    for (uint32_t i = 0; i < XUserMaxUserCount; ++i) {
+      if (xam_state->IsUserSignedIn(i)) {
+        user_index = i;
+        break;
+      }
+    }
+  }
+  UserProfile* user = user_index < XUserMaxUserCount
+                          ? xam_state->GetUserProfile(user_index)
+                          : nullptr;
+  if (!user) {
+    return std::nullopt;
+  }
+  const auto* spa = xam_state->spa_info();
+  has_achievements = spa &&
+                     xam_state->user_tracker()->GetUserTitleInfo(
+                         user->xuid(), spa->title_id()) &&
+                     !xam_state->achievement_manager()
+                          ->GetTitleAchievements(user->xuid(), spa->title_id())
+                          .empty();
+  ui::NuiPanelUI::Player player;
+  player.gamertag = user->name();
+  player.picture = user->GetProfileIcon(XTileType::kGamerTile);
+  player.gamerscore = GetGamerscore(user);
+  return player;
+}
+
+void xeXamShowAchievementsFromHost(uint32_t user_index) {
+  auto* xam_state = kernel_state()->xam_state();
+  const Emulator* emulator = kernel_state()->emulator();
+  const UserProfile* user = xam_state->GetUserProfile(user_index);
+  const auto info = user && xam_state->spa_info()
+                        ? xam_state->user_tracker()->GetUserTitleInfo(
+                              user->xuid(), xam_state->spa_info()->title_id())
+                        : std::nullopt;
+  if (info) {
+    new ui::NuiAchievementsUI(emulator->imgui_drawer(),
+                              emulator->input_system(), *info, user);
+  }
+}
+
+bool xeXamCanShowTunerFromHost() { return xeXamNuiCanRunTunerStep(); }
+
+void xeXamShowTunerFromHost() { ShowTunerStep(0, "Back", nullptr); }
+
 // The Guide has gone and the title plays on: it hears so as after any system
 // screen, once finish, if any, is through.
 static void NuiGuideBackToGame(void (*finish)() = nullptr) {
@@ -2389,33 +2443,13 @@ static bool ShowNuiGuide(uint32_t player, KinectCursor::Start start) {
 
   // The profile the player is signed in as, else the first one signed in.
   uint32_t user_index = XUserIndexAny;
-  if (!kernel_state()->nui_identity()->GetPlayerUserIndex(player, user_index) ||
-      !xam_state->IsUserSignedIn(user_index)) {
+  if (!kernel_state()->nui_identity()->GetPlayerUserIndex(player, user_index)) {
     user_index = XUserIndexAny;
-    for (uint32_t i = 0; i < XUserMaxUserCount; ++i) {
-      if (xam_state->IsUserSignedIn(i)) {
-        user_index = i;
-        break;
-      }
-    }
   }
-  std::optional<ui::NuiGuideUI::Player> shown_player;
-  if (UserProfile* user = user_index < XUserMaxUserCount
-                              ? xam_state->GetUserProfile(user_index)
-                              : nullptr) {
-    shown_player.emplace();
-    shown_player->gamertag = user->name();
-    shown_player->picture = user->GetProfileIcon(XTileType::kGamerTile);
-    shown_player->gamerscore = GetGamerscore(user);
-    if (const auto* spa = xam_state->spa_info();
-        spa &&
-        xam_state->user_tracker()->GetUserTitleInfo(user->xuid(),
-                                                    spa->title_id()) &&
-        !xam_state->achievement_manager()
-             ->GetTitleAchievements(user->xuid(), spa->title_id())
-             .empty()) {
-      tiles.push_back({Choice::kAchievements, "Achievements"});
-    }
+  bool has_achievements;
+  const auto shown_player = xeXamGetGuidePlayer(user_index, has_achievements);
+  if (has_achievements) {
+    tiles.push_back({Choice::kAchievements, "Achievements"});
   }
   if (!xam_state->profile_manager()->GetAccounts()->empty()) {
     tiles.push_back({Choice::kSignIn, "Sign in"});

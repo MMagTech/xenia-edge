@@ -149,6 +149,7 @@
 #include "xenia/kernel/xam/profile_manager.h"
 #include "xenia/kernel/xam/ui/friends_ui.h"
 #include "xenia/kernel/xam/ui/nui_guide_ui.h"
+#include "xenia/kernel/xam/ui/nui_menu_ui.h"
 #include "xenia/kernel/xam/ui/nui_profiles_ui.h"
 #include "xenia/kernel/xam/ui/system_update_ui.h"
 #include "xenia/kernel/xam/xam_live.h"
@@ -2003,14 +2004,20 @@ void EmulatorWindow::OnMouseDown(const ui::MouseEvent& e) {
       return;
     }
     // Don't show context menu if a dialog (other than context menu) is open
-    if (!context_menu_ && HasOpenDialogs()) {
+    if (!context_menu_ && !guide_menu_ && HasOpenDialogs()) {
       return;
     }
     ToggleContextMenu();
   }
 }
 
-void EmulatorWindow::ToggleContextMenu(bool use_cursor_position) {
+void EmulatorWindow::ToggleContextMenu(bool use_cursor_position,
+                                       uint32_t user_index) {
+  if (kernel::xam::ui::NuiMenuUI::IsUsed()) {
+    ToggleGuideMenu(user_index);
+    return;
+  }
+
   // If menu is already open, close it instead of opening a new one
   if (context_menu_) {
     context_menu_->CloseMenu();
@@ -2120,6 +2127,106 @@ void EmulatorWindow::ToggleContextMenu(bool use_cursor_position) {
 
   // Show menu centered (ImGui handles positioning)
   context_menu->Show();
+}
+
+void EmulatorWindow::ToggleGuideMenu(uint32_t user_index) {
+  using kernel::xam::ui::NuiMenuUI;
+  using Icon = NuiMenuUI::Icon;
+  if (guide_menu_) {
+    guide_menu_->CloseMenu();
+    return;
+  }
+  // Only one of these can be open, and a title may wait for the answer to one.
+  if (HasOpenDialogs() || !emulator_->is_title_open() ||
+      !emulator_->kernel_state()) {
+    return;
+  }
+
+  const bool dashboard = emulator_->title_id() == kernel::kDashboardID;
+  bool has_achievements;
+  const auto player =
+      kernel::xam::xeXamGetGuidePlayer(user_index, has_achievements);
+  std::vector<NuiMenuUI::Item> items;
+  items.push_back({Icon::kPlay, dashboard ? "Back" : "Back to game"});
+  items.push_back({Icon::kHome, dashboard ? "Leave" : "Leave game", [this]() {
+                     AskToLeaveWithKinect(false, [this](bool confirmed) {
+                       if (confirmed) {
+                         StopTitleAndReturnHome();
+                       }
+                     });
+                   }});
+  if (has_achievements) {
+    items.push_back({Icon::kTrophy, "Achievements", [user_index]() {
+                       kernel::xam::xeXamShowAchievementsFromHost(user_index);
+                     }});
+  }
+  items.push_back(
+      {Icon::kPeople, "Profiles", [this]() { ToggleProfilesConfigDialog(); }});
+  // Only with someone to see, counting those online.
+  if (const size_t online = emulator_->live_friends()->OnlineCount()) {
+    items.push_back({Icon::kSmile, "Friends",
+                     [this]() { ToggleFriendsDialog(); }, nullptr,
+                     fmt::format("{} online", online)});
+  }
+  items.push_back({Icon::kVolume, "Volume", [this]() { ToggleAudioDialog(); }});
+  if (emulator_->host_media_session()) {
+    items.push_back({Icon::kMusic, "Music", [this]() { ToggleMusicDialog(); }});
+  }
+  if (kernel::xam::xeXamCanShowTunerFromHost()) {
+    items.push_back({Icon::kSliders, "Kinect Tuner",
+                     []() { kernel::xam::xeXamShowTunerFromHost(); }});
+  }
+
+  std::vector<NuiMenuUI::Item> more;
+  // Not while the menu is being drawn.
+  more.push_back({Icon::kFullscreen, "Full screen",
+                  [this]() {
+                    app_context_.CallInUIThreadDeferred(
+                        [this]() { ToggleFullscreen(); });
+                  },
+                  [this]() { return window_->IsFullscreen(); }});
+  more.push_back({Icon::kController, "Vibration",
+                  [this]() { ToggleControllerVibration(); },
+                  [this]() {
+                    auto* input_system = emulator_->input_system();
+                    return input_system && input_system->GetVibrationCvar();
+                  }});
+  more.push_back({Icon::kGauge, "Show FPS",
+                  []() {
+                    ui::Presenter::ToggleFrameRateOverlay();
+                    config::SaveConfig();
+                  },
+                  []() { return cvars::fps_overlay; }});
+  more.push_back({Icon::kSpinner, "Shader status",
+                  []() {
+                    ui::Presenter::ToggleShaderStatusOverlay();
+                    config::SaveConfig();
+                  },
+                  []() { return cvars::shader_status_overlay; }});
+  more.push_back({Icon::kCamera, "Screenshot", [this]() { TakeScreenshot(); }});
+  more.push_back({Icon::kPicture, "Picture settings",
+                  [this]() { ToggleDisplayConfigDialog(); }});
+  more.push_back({Icon::kBolt, "Performance",
+                  [this]() { TogglePerformanceTuningDialog(); }});
+  more.push_back(
+      {Icon::kBug, "Debug", [this]() { ToggleDebugSettingsDialog(); }});
+  more.push_back({Icon::kPower, "Quit Xenia", [this]() {
+                    AskToLeaveWithKinect(true, [this](bool confirmed) {
+                      if (confirmed) {
+                        app_context_.CallInUIThreadDeferred(
+                            [this]() { window_->RequestClose(); });
+                      }
+                    });
+                  }});
+
+  guide_menu_ = new NuiMenuUI(imgui_drawer(), emulator_->input_system(),
+                              std::move(items), std::move(more), player);
+  guide_menu_->set_close_callback([this, menu = guide_menu_]() {
+    guide_menu_ = nullptr;
+    if (menu->action()) {
+      app_context_.CallInUIThreadDeferred(menu->action());
+    }
+  });
 }
 
 void EmulatorWindow::OnMouseUp(const ui::MouseEvent& e) {
@@ -4457,7 +4564,8 @@ void EmulatorWindow::PollGamepads() {
           // Guide alone toggles the context menu, once per press.
           if (cvars::guide_button && buttons == X_INPUT_GAMEPAD_GUIDE &&
               previous_buttons[user_index] != X_INPUT_GAMEPAD_GUIDE) {
-            app_context_.CallInUIThread([this]() { ToggleContextMenu(false); });
+            app_context_.CallInUIThread(
+                [this, user_index]() { ToggleContextMenu(false, user_index); });
           }
 
           // Game list navigation: only when no title is running. Edge-detect
@@ -5059,6 +5167,7 @@ void EmulatorWindow::ClearDialogs() {
   // Destroyed below without running its callback.
   stop_title_dialog_ = nullptr;
   nui_profiles_ = nullptr;
+  guide_menu_ = nullptr;
 
   imgui_drawer_.get()->ClearDialogs();
   emulator_->kernel_state()->xam_state()->is_xam_dialog_present_.store(false);

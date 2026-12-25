@@ -53,6 +53,7 @@ class DashMouse;
 struct JoinTicket;
 namespace ui {
 class FriendsUI;
+class NuiMenuUI;
 class NuiProfilesUI;
 }  // namespace ui
 }  // namespace xam
@@ -291,7 +292,11 @@ class EmulatorWindow {
   void ToggleDisplayConfigDialog();
   void TogglePerformanceTuningDialog();
   void ToggleDebugSettingsDialog();
-  void ToggleContextMenu(bool use_cursor_position = true);
+  // user_index: of the controller that asked for it, if one did.
+  void ToggleContextMenu(bool use_cursor_position = true,
+                         uint32_t user_index = XUserIndexAny);
+  // The menu with Kinect on, in the look of the Kinect Guide.
+  void ToggleGuideMenu(uint32_t user_index);
   // With Kinect on, asks in the look of the Kinect Guide whether to leave the
   // title, or to quit the emulator. Null without it, for the box to ask with.
   ui::ImGuiDialog* AskToLeaveWithKinect(
@@ -336,6 +341,7 @@ class EmulatorWindow {
   ui::ImGuiDebugDialog* debug_dialog_ = nullptr;
   ProfileConfigDialog* profile_dialog_ = nullptr;
   kernel::xam::ui::NuiProfilesUI* nui_profiles_ = nullptr;
+  kernel::xam::ui::NuiMenuUI* guide_menu_ = nullptr;
   kernel::xam::ui::FriendsUI* friends_dialog_ = nullptr;
   ui::ImGuiAudioDialog* audio_dialog_ = nullptr;
   ui::ImGuiMusicDialog* music_dialog_ = nullptr;
