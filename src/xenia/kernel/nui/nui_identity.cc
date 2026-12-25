@@ -67,6 +67,8 @@ void NuiIdentity::Shutdown() {
     std::lock_guard<std::mutex> lock(mutex_);
     stopping_ = true;
   }
+  faces_saved_changed_.notify_all();
+  enrollment_answered_.notify_all();
   // A thread of ours may be in the title's handler: it gets the time the
   // microphones' worker gets.
   for (int i = 0; i < 200 && threads_running_; ++i) {
@@ -199,6 +201,50 @@ void NuiIdentity::WaitForEnrollment(std::chrono::milliseconds timeout) {
           lock, timeout, [this]() { return pending_user_index_ == kNoUser; })) {
     XELOGW("NUI identity: the title didn't answer the enrollment in time");
   }
+}
+
+void NuiIdentity::OnFacesSaved() {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ++faces_saved_;
+  }
+  faces_saved_changed_.notify_all();
+}
+
+uint32_t NuiIdentity::faces_saved() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return faces_saved_;
+}
+
+bool NuiIdentity::EnrollOnceLearned(uint32_t tracking_id, uint32_t user_index,
+                                    uint32_t faces_saved_before) {
+  // A guess, about what a player takes to choose their name on the sign-in
+  // screen. A title that learns no face isn't kept waiting longer.
+  constexpr auto kLearningTimeout = std::chrono::seconds(4);
+  constexpr auto kAnswerTimeout = std::chrono::seconds(10);
+  std::unique_lock<std::mutex> lock(mutex_);
+  if (stopping_) {
+    return false;
+  }
+  // Shutdown waits for this.
+  ++threads_running_;
+  const bool learned = faces_saved_changed_.wait_for(
+      lock, kLearningTimeout,
+      [&]() { return stopping_ || faces_saved_ != faces_saved_before; });
+  if (!stopping_) {
+    lock.unlock();
+    XELOGI("NUI identity: the title {} tracking ID {:X}",
+           learned ? "has learned the face of" : "saved no face for",
+           tracking_id);
+    RequestEnrollment(tracking_id, user_index);
+    lock.lock();
+    enrollment_answered_.wait_for(lock, kAnswerTimeout, [this]() {
+      return stopping_ || pending_user_index_ == kNoUser;
+    });
+  }
+  const bool going = stopping_;
+  --threads_running_;
+  return !going;
 }
 
 void NuiIdentity::OnEnrollmentResult(uint32_t result, uint32_t tracking_id,

@@ -75,6 +75,15 @@ DEFINE_string(kinect_dialog_auto_buttons, "",
               "turn. Empty leaves them to the player.",
               "Kernel");
 
+DEFINE_bool(kinect_first_player_signed_in, false,
+            "The first Kinect player a title asks about is the profile signed "
+            "in as the first user (logged_profile_slot_0_xuid), without the "
+            "sign-in screen. Everyone after them gets it, and \"Sign in\" in "
+            "the Kinect Guide puts a wrong first player right. For front ends "
+            "that know who is playing. Off, everyone is asked, as on the "
+            "console.",
+            "Kernel");
+
 DECLARE_int32(license_mask);
 DECLARE_bool(quit_on_title_exit);
 DECLARE_bool(allow_avatar_initialization);
@@ -1602,11 +1611,124 @@ bool xeDrawProfileContent(xe::ui::ImGuiDrawer* imgui_drawer,
   return true;
 }
 
+// For kinect_first_player_signed_in. Once in a run of the emulator, as nobody
+// holds a Kinect ID slot when it starts: kept outside the kernel state, which
+// is made anew for every title.
+namespace {
+constexpr uint32_t kNuiFirstUser = 0;
+struct NuiFirstPlayer {
+  std::mutex mutex;
+  // Whether nobody is given it any more: someone has the profile, or the title
+  // has refused too often.
+  bool settled = false;
+  uint32_t refusals = 0;
+  // Whether the profile is held by who was given it unasked.
+  bool given = false;
+  uint32_t tracking_id = 0;
+  std::chrono::steady_clock::time_point given_at;
+};
+NuiFirstPlayer nui_first_player;
+}  // namespace
+
+// Someone given the profile unasked signs in as who they really are: the
+// profile lets go of their slot, for its owner to be asked for.
+static void LetGoOfNuiFirstPlayer(uint32_t tracking_id, uint32_t user_index) {
+  auto* identity = kernel_state()->nui_identity();
+  {
+    std::lock_guard<std::mutex> lock(nui_first_player.mutex);
+    uint32_t known_as = XUserIndexAny;
+    if (!nui_first_player.given || user_index == kNuiFirstUser ||
+        (tracking_id != nui_first_player.tracking_id &&
+         (!identity->GetPlayerUserIndex(tracking_id, known_as) ||
+          known_as != kNuiFirstUser))) {
+      return;
+    }
+    nui_first_player.given = false;
+  }
+  XELOGI("Kinect sign-in: the first player is someone else after all");
+  identity->UnbindUser(kNuiFirstUser);
+}
+
+// Signs the player in as the first user without the sign-in screen, if they are
+// the first the title asks about. The title sees the system's screen come and
+// go. False if they are to be asked.
+static bool SignInNuiFirstPlayer(uint32_t tracking_id, uint32_t user_index) {
+  if (!cvars::kinect_first_player_signed_in || !tracking_id ||
+      (user_index != XUserIndexAny && user_index != kNuiFirstUser)) {
+    return false;
+  }
+  auto* xam_state = kernel_state()->xam_state();
+  const uint32_t faces_saved = kernel_state()->nui_identity()->faces_saved();
+  bool enroll = true;
+  {
+    std::lock_guard<std::mutex> lock(nui_first_player.mutex);
+    uint32_t slot;
+    if (nui_first_player.settled) {
+      // Titles ask twice within a second or so, the second time with the screen
+      // of the first still up on a console.
+      constexpr auto kAskedAgain = std::chrono::seconds(5);
+      if (!nui_first_player.given ||
+          tracking_id != nui_first_player.tracking_id ||
+          std::chrono::steady_clock::now() - nui_first_player.given_at >
+              kAskedAgain) {
+        return false;
+      }
+      enroll = false;
+    } else if (!xam_state->IsUserSignedIn(kNuiFirstUser)) {
+      return false;
+    } else if (kernel_state()->nui_identity()->GetSlot(kNuiFirstUser, slot)) {
+      // Known by their saved face, so whoever is asked about is someone else.
+      nui_first_player.settled = true;
+      return false;
+    }
+    nui_first_player.settled = true;
+    nui_first_player.given = true;
+    nui_first_player.tracking_id = tracking_id;
+    nui_first_player.given_at = std::chrono::steady_clock::now();
+  }
+  XELOGI("Kinect sign-in: tracking ID {:X} is the first player{}", tracking_id,
+         enroll ? ", signed in without asking" : ", asked about again");
+  xam_state->is_kinect_signin_present_.store(true);
+  xam_state->is_xam_dialog_present_.store(true);
+  kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
+  std::thread([enroll, tracking_id, faces_saved]() {
+    if (enroll) {
+      auto* identity = kernel_state()->nui_identity();
+      if (!identity->EnrollOnceLearned(tracking_id, kNuiFirstUser,
+                                       faces_saved)) {
+        // For the next title to ask about them.
+        std::lock_guard<std::mutex> lock(nui_first_player.mutex);
+        nui_first_player.settled = false;
+        nui_first_player.given = false;
+        return;
+      }
+      uint32_t slot;
+      std::lock_guard<std::mutex> lock(nui_first_player.mutex);
+      if (identity->GetSlot(kNuiFirstUser, slot)) {
+        nui_first_player.given_at = std::chrono::steady_clock::now();
+      } else {
+        // Still learning, or out of view. The title asks again, and gets the
+        // same answer twice more. Then the sign-in screen.
+        constexpr uint32_t kMaxRefusals = 3;
+        XELOGW("Kinect sign-in: the title didn't take the first player");
+        nui_first_player.given = false;
+        nui_first_player.settled = ++nui_first_player.refusals >= kMaxRefusals;
+      }
+    }
+    xe::threading::Sleep(kUIDelayMillis);
+    kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
+    kernel_state()->xam_state()->is_kinect_signin_present_.store(false);
+    kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
+  }).detach();
+  return true;
+}
+
 // A Kinect player has signed in with the Kinect sign-in: they are the profile
 // once enrolled for Kinect ID, which the title looks for as the sign-in closes.
 // WaitForNuiSignin is for after the dialog, on a thread that may wait.
 static void EnrollNuiSignin(uint32_t tracking_id, ui::NuiSigninUI* dialog) {
   if (dialog->signed_in_user() != XUserIndexAny) {
+    LetGoOfNuiFirstPlayer(tracking_id, dialog->signed_in_user());
     kernel_state()->nui_identity()->RequestEnrollment(tracking_id,
                                                       dialog->signed_in_user());
   }
@@ -1653,6 +1775,10 @@ X_RESULT xeXamShowSigninUI(uint32_t user_index, uint32_t users_needed,
       kernel_state()->xam_state()->is_xam_dialog_present_.store(false);
       kernel_state()->BroadcastNotification(kXNotificationSystemUI, false);
     }).detach();
+    return X_ERROR_SUCCESS;
+  }
+
+  if (kinect && SignInNuiFirstPlayer(kinect_tracking_id, user_index)) {
     return X_ERROR_SUCCESS;
   }
 

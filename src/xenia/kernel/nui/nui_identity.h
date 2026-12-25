@@ -87,6 +87,19 @@ class NuiIdentity {
   X_HRESULT OnProfileRecognized(uint32_t slot, uint64_t xuid);
   // Waits for the enrollment asked for to be answered, if there is one.
   void WaitForEnrollment(std::chrono::milliseconds timeout);
+  // The title saved the faces it has learned (0x2A004, "NuiIdentity").
+  void OnFacesSaved();
+  // How often it has.
+  uint32_t faces_saved();
+  // As RequestEnrollment, but once the title has saved the face it is learning,
+  // and waits for the answer. A title starts learning a new face as it asks for
+  // the sign-in, and refuses an enrollment until it is through (0x83010008,
+  // 58410B79 at 0x821BAF18). That takes it a few frames, now and then seconds.
+  // faces_saved_before: faces_saved when the title asked. For a thread that may
+  // wait. False if the title is going: nothing of its kernel is to be used
+  // then.
+  bool EnrollOnceLearned(uint32_t tracking_id, uint32_t user_index,
+                         uint32_t faces_saved_before);
   // What the title answered an enrollment with (0x2C003).
   void OnEnrollmentResult(uint32_t result, uint32_t tracking_id, uint32_t slot);
 
@@ -117,6 +130,8 @@ class NuiIdentity {
   KernelState* kernel_state_;
   std::mutex mutex_;
   std::condition_variable enrollment_answered_;
+  std::condition_variable faces_saved_changed_;
+  uint32_t faces_saved_ = 0;
   uint32_t handler_ = 0;
   void BindSlot(uint32_t slot, uint32_t user_index);
   bool FindUserIndex(uint32_t slot, uint32_t& user_index_out);

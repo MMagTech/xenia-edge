@@ -230,10 +230,12 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
                                     : nullptr;
           XELOGI("XamApp: NUI data {} written, version {:X}, {} bytes", key,
                  request->version.get(), size);
-          return store->Write(kind, key, request->version, data,
-                              data ? size : 0)
-                     ? X_E_SUCCESS
-                     : X_E_FAIL;
+          const bool written =
+              store->Write(kind, key, request->version, data, data ? size : 0);
+          if (named && key == "NuiIdentity") {
+            kernel_state_->nui_identity()->OnFacesSaved();
+          }
+          return written ? X_E_SUCCESS : X_E_FAIL;
         }
         case 1: {
           uint64_t version = 0;
