@@ -28,6 +28,7 @@
 #include "xenia/gpu/graphics_system.h"
 #include "xenia/gpu/trace_writer.h"
 #include "xenia/ui/imgui_host_notification.h"
+#include "xenia/ui/imgui_kinect_colors.h"
 
 DECLARE_int32(anisotropic_override);
 DECLARE_bool(texture_float16_byte_filter);
@@ -232,7 +233,7 @@ bool BeginSection(const char* title, bool default_open, bool filter_active) {
   if (default_open) {
     flags |= ImGuiTreeNodeFlags_DefaultOpen;
   }
-  return ImGui::CollapsingHeader(title, flags);
+  return ImGuiKinectColors::CollapsingHeader(title, flags);
 }
 
 }  // namespace
@@ -553,7 +554,8 @@ void ImGuiDebugDialog::ApplyScribbleHeapValue() {
 
 void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
   // Style - white background, black text, Xbox green accents
-  const ImVec4 xbox_green(0.063f, 0.486f, 0.063f, 1.0f);
+  const ImVec4 xbox_green =
+      ImGuiKinectColors::Heading(ImVec4(0.063f, 0.486f, 0.063f, 1.0f));
   ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
   ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
   ImGui::PushStyleColor(ImGuiCol_TitleBg, xbox_green);
@@ -567,6 +569,7 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
   ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+  ImGuiKinectColors kinect_colors;
 
   // Follow the UI scale and the display size.
   float font_size = ImGui::GetFontSize();
@@ -682,6 +685,8 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
 
   bool is_open = true;
   if (ImGui::Begin("Debug Settings", &is_open, ImGuiWindowFlags_NoCollapse)) {
+    kinect_colors.BeginBody();
+
     // Keep the user's resizing and moving for the next scale change.
     if (io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f) {
       ImVec2 window_pos = ImGui::GetWindowPos();
@@ -1492,6 +1497,7 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
       ImGui::EndChild();
     }
 
+    kinect_colors.EndBody();
     ImGui::End();
   }
 

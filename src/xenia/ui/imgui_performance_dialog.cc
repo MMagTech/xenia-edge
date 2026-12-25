@@ -18,6 +18,7 @@
 #include "xenia/gpu/gpu_flags.h"
 #include "xenia/gpu/graphics_system.h"
 #include "xenia/ui/imgui_host_notification.h"
+#include "xenia/ui/imgui_kinect_colors.h"
 
 DECLARE_bool(guest_display_refresh_cap);
 DECLARE_string(occlusion_query);
@@ -159,7 +160,8 @@ void ImGuiPerformanceDialog::OnFramerateLimitChanged(int value) {
 
 void ImGuiPerformanceDialog::OnDraw(ImGuiIO& io) {
   // Style - white background, black text, Xbox green accents
-  const ImVec4 xbox_green(0.063f, 0.486f, 0.063f, 1.0f);
+  const ImVec4 xbox_green =
+      ImGuiKinectColors::Heading(ImVec4(0.063f, 0.486f, 0.063f, 1.0f));
   ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
   ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
   ImGui::PushStyleColor(ImGuiCol_TitleBg, xbox_green);
@@ -172,6 +174,7 @@ void ImGuiPerformanceDialog::OnDraw(ImGuiIO& io) {
   ImGui::PushStyleColor(ImGuiCol_CheckMark, xbox_green);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+  ImGuiKinectColors kinect_colors;
 
   // Center on screen
   ImVec2 center = ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
@@ -181,6 +184,8 @@ void ImGuiPerformanceDialog::OnDraw(ImGuiIO& io) {
   if (ImGui::Begin("Performance Settings", &is_open,
                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
                        ImGuiWindowFlags_NoCollapse)) {
+    kinect_colors.BeginBody();
+
     // Handle keyboard escape, F7, or gamepad B/Back
     if (ImGui::IsKeyPressed(ImGuiKey_Escape) ||
         ImGui::IsKeyPressed(ImGuiKey_F7) || ShouldCloseFromGamepad()) {
@@ -287,6 +292,7 @@ void ImGuiPerformanceDialog::OnDraw(ImGuiIO& io) {
 
     ImGui::Unindent(10);
 
+    kinect_colors.EndBody();
     ImGui::End();
   }
 

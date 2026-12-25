@@ -16,6 +16,7 @@
 #include "xenia/gpu/command_processor.h"
 #include "xenia/gpu/graphics_system.h"
 #include "xenia/ui/imgui_host_notification.h"
+#include "xenia/ui/imgui_kinect_colors.h"
 #include "xenia/ui/presenter.h"
 
 DECLARE_string(postprocess_antialiasing);
@@ -164,7 +165,8 @@ void ImGuiPostProcessingDialog::OnDitherChanged(bool value) {
 
 void ImGuiPostProcessingDialog::OnDraw(ImGuiIO& io) {
   // Style - white background, black text, Xbox green accents
-  const ImVec4 xbox_green(0.063f, 0.486f, 0.063f, 1.0f);
+  const ImVec4 xbox_green =
+      ImGuiKinectColors::Heading(ImVec4(0.063f, 0.486f, 0.063f, 1.0f));
   ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
   ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
   ImGui::PushStyleColor(ImGuiCol_TitleBg, xbox_green);
@@ -185,6 +187,7 @@ void ImGuiPostProcessingDialog::OnDraw(ImGuiIO& io) {
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.8f, 0.8f, 0.8f, 1.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+  ImGuiKinectColors kinect_colors;
 
   // Center on screen
   ImVec2 center = ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
@@ -194,6 +197,8 @@ void ImGuiPostProcessingDialog::OnDraw(ImGuiIO& io) {
   if (ImGui::Begin("Post-Processing Settings", &is_open,
                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
                        ImGuiWindowFlags_NoCollapse)) {
+    kinect_colors.BeginBody();
+
     // Handle keyboard escape or gamepad B/Back
     if (ImGui::IsKeyPressed(ImGuiKey_Escape) || ShouldCloseFromGamepad()) {
       Close();
@@ -341,6 +346,7 @@ void ImGuiPostProcessingDialog::OnDraw(ImGuiIO& io) {
     }
     ImGui::Unindent(10);
 
+    kinect_colors.EndBody();
     ImGui::End();
   }
 
