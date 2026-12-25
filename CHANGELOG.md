@@ -10,7 +10,7 @@ Names in `code` are settings in the config file, or the console's own calls. "xa
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/450d7a682...16d86d95f)
 
-**Not played on a TV yet.** It was checked in runs without a screen, with a made-up controller and a drawn person.
+Tried on a TV with a real controller, on the dashboard and in a game. By hand it was checked only in runs without a screen, with a drawn person.
 
 ### What you'll notice
 
@@ -39,7 +39,9 @@ Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26
 
 ### Known problems
 
-- Not confirmed yet: a TV, a real controller, a real Kinect, two controllers at once, and Music, which only runs on Windows.
+- B on a screen opened from the Guide button's menu goes back to the game, not to the menu.
+- With a controller, a long list moves a whole row at once.
+- Not confirmed yet: these screens by hand with a real Kinect, two controllers at once, a friend on another console, and Music, which only runs on Windows.
 
 ## 2026-12-25: The dashboard's Profile page
 
