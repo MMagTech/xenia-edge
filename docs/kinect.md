@@ -236,7 +236,7 @@ Each file opens with a comment on what it holds. Search it before reading it thr
 | [`tools/kinect/testkit/`](../tools/kinect/testkit/) | Recording, replay, comparing builds, and a drawn person who stands in for a player |
 | [`game-configs/`](../game-configs/) | The settings Kinect games start with |
 
-Outside `kernel/` this work changed little: timing and locks in `src/xenia/base/`, the check for the system update in `src/xenia/emulator.cc` and `app/emulator_window.cc`, installing it at the start in `app/xenia_main.cc`, sound in `src/xenia/apu/`, and the Vulkan pipeline cache in `src/xenia/gpu/vulkan/`. The list with every commit is in the [changelog](../CHANGELOG.md).
+Outside `kernel/` this work changed little: timing and locks in `src/xenia/base/`, the check for the system update in `src/xenia/emulator.cc` and `app/emulator_window.cc`, installing it at the start in `app/xenia_main.cc`, sound in `src/xenia/apu/`, the Vulkan pipeline cache in `src/xenia/gpu/vulkan/`, and, with Kinect on, no more pictures than the console's screen would refresh in `src/xenia/gpu/command_processor.cc` (`HoldSwapForVblank`). The list with every commit is in the [changelog](../CHANGELOG.md).
 
 ## Credits and sources
 
