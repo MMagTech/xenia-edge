@@ -60,7 +60,7 @@ The whole list is on the [issues page](https://github.com/MMagTech/xenia-edge/is
 
 ## Try it, or help
 
-- **Set it up:** [Kinect for Xbox 360](#kinect-for-xbox-360), further down. There are no ready-made downloads of this copy yet, so you [build it yourself](docs/building.md). Clone this copy (`git clone https://github.com/MMagTech/xenia-edge.git`), not the one that page names: Xenia Edge itself doesn't have this work, and neither do its downloads.
+- **Set it up:** [Kinect for Xbox 360](#kinect-for-xbox-360), further down. Experimental downloads for Linux are on the [releases page](https://github.com/MMagTech/xenia-edge/releases). To [build it yourself](docs/building.md), clone this copy (`git clone https://github.com/MMagTech/xenia-edge.git`), not the one that page names: Xenia Edge itself doesn't have this work, and neither do its downloads.
 - **What changed, version by version:** [CHANGELOG.md](CHANGELOG.md)
 - **What was checked, and how:** [docs/kinect.md](docs/kinect.md)
 - **Test it, even without a Kinect:** [docs/kinect-testing.md](docs/kinect-testing.md). A drawn person can stand in for you.
