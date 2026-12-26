@@ -133,6 +133,15 @@ class GraphicsSystem {
   // Measured from the guest's swaps, zero once it swaps no frame for a second.
   float GetFramesPerSecond() const;
 
+  // Guest vertical blanks so far. Any thread.
+  uint64_t vblank_count() const {
+    return vblank_count_.load(std::memory_order_acquire);
+  }
+  // Guest tick of the latest vertical blank, 0 before the first. Any thread.
+  uint64_t last_vblank_guest_tick() const {
+    return last_vblank_guest_tick_.load(std::memory_order_acquire);
+  }
+
   // Whether pipelines are being created, in the background or inline, from
   // the thread that started or finished them.
   xe::Delegate<bool> on_shader_compilation;
@@ -169,6 +178,8 @@ class GraphicsSystem {
   // 0 before the first vblank fires.
   std::atomic<uint64_t> last_vblank_guest_tick_{0};
   std::atomic<uint64_t> vblank_period_ticks_{0};
+  // Incremented by MarkVblank.
+  std::atomic<uint64_t> vblank_count_{0};
 
   // The performance counters' clock: the clocks counted while stopped, or the
   // guest tick they started counting at.

@@ -33,6 +33,8 @@
 #include "xenia/kernel/user_module.h"
 #include "xenia/ui/presenter.h"
 
+DECLARE_bool(allow_nui_initialization);
+
 DEFINE_bool(
     log_guest_driven_gpu_register_written_values, false,
     "Log every write to a gpu register done by a guest, at the debug log "
@@ -493,7 +495,9 @@ void CommandProcessor::ThrottlePresentation() {
   const uint32_t framerate_limit = cvars::framerate_limit;
 
   if (framerate_limit == 0) {
-    // No host frame limiting
+    // No host frame limit, but with Kinect on no more frames than the guest
+    // display has vertical blanks.
+    HoldSwapForVblank();
     return;
   }
 
@@ -543,6 +547,81 @@ void CommandProcessor::ThrottlePresentation() {
       xe::threading::NanoSleep(sleep_ns);
     }
 #endif
+  }
+}
+
+void CommandProcessor::HoldSwapForVblank() {
+  // A title that asks D3D for immediate presentation never waits for the
+  // vertical blank. On a host much faster than the console it then swaps
+  // hundreds of frames a second, which the display can't show, and its own
+  // Kinect tracker, which runs beside its drawing, loses about half the camera
+  // frames. The console's Kinect ID setup, 584D07D7, does. So a swap that comes
+  // before a vertical blank of its own is held until one comes. This stands in
+  // for the console's slower hardware: the console doesn't hold such a title to
+  // its display. A title that waits for the blank is not held, and up to
+  // kSwapHoldVblankCredit blanks no swap used are kept, so one that fell behind
+  // catches up as before.
+  if (!cvars::allow_nui_initialization) {
+    // Without Kinect framerate_limit 0 means no limit.
+    return;
+  }
+  if (!cvars::guest_display_refresh_cap) {
+    // Vertical blanks are every millisecond, holding to them does nothing.
+    return;
+  }
+  uint64_t vblank_count = graphics_system_->vblank_count();
+  if (vblank_count - swap_hold_vblank_count_ > kSwapHoldVblankCredit) {
+    swap_hold_vblank_count_ = vblank_count - kSwapHoldVblankCredit;
+  }
+  if (vblank_count == swap_hold_vblank_count_) {
+    const uint32_t vblank_hz = GetGuestVblankRateHz();
+    // Not held while no vertical blanks come: before the first, with no title
+    // running (trace playback), or with the vblank thread stopped.
+    const uint64_t last_vblank_tick =
+        graphics_system_->last_vblank_guest_tick();
+    const uint64_t now_tick = Clock::QueryGuestTickCount();
+    if (!last_vblank_tick ||
+        (now_tick > last_vblank_tick &&
+         now_tick - last_vblank_tick >
+             2 * Clock::guest_tick_frequency() / vblank_hz)) {
+      return;
+    }
+    if (!swap_hold_logged_) {
+      swap_hold_logged_ = true;
+      XELOGI(
+          "The title swaps faster than the guest display refreshes, holding "
+          "its swaps to the vertical blank");
+    }
+    // Never longer than about two vertical blank periods, in case the blanks
+    // stop (shutdown, pause) while waiting.
+    const auto deadline =
+        std::chrono::steady_clock::now() +
+        std::chrono::nanoseconds(static_cast<int64_t>(
+            2.0e9 / (double(vblank_hz) * Clock::guest_time_scalar())));
+    while (worker_running_) {
+      vblank_count = graphics_system_->vblank_count();
+      if (vblank_count != swap_hold_vblank_count_) {
+        break;
+      }
+      const int64_t remaining_ns =
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              deadline - std::chrono::steady_clock::now())
+              .count();
+      if (remaining_ns <= 0) {
+        break;
+      }
+      // MarkVblank sets this after counting the blank. A wake-up left over
+      // from an earlier blank only makes the loop check again.
+      xe::threading::NanoWait(wait_reg_mem_event_.get(), remaining_ns);
+    }
+    if (!worker_running_) {
+      // Shutdown's wake-up may have been taken here, leave it for the waits
+      // after this one.
+      wait_reg_mem_event_->Set();
+    }
+  }
+  if (vblank_count != swap_hold_vblank_count_) {
+    ++swap_hold_vblank_count_;
   }
 }
 

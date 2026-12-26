@@ -517,6 +517,8 @@ void GraphicsSystem::MarkVblank() {
   if (prev && now > prev) {
     vblank_period_ticks_.store(now - prev, std::memory_order_release);
   }
+  // Before the guest is told, so a swap it makes after this blank sees it.
+  vblank_count_.fetch_add(1, std::memory_order_acq_rel);
 
   // Increment vblank counter (so the game sees us making progress).
   command_processor_->increment_counter();

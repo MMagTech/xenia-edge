@@ -191,7 +191,8 @@ class CommandProcessor {
 
   // Throttle presentation based on framerate_limit cvar.
   // Called after IssueSwap to limit host frame rate without affecting guest
-  // vblank timing.
+  // vblank timing. With no limit and Kinect on, holds a swap that comes before
+  // a vertical blank of its own (HoldSwapForVblank).
   void ThrottlePresentation();
 
   // May be called not only from the command processor thread when the command
@@ -875,9 +876,19 @@ class CommandProcessor {
 
   // For host frame rate limiting at IssueSwap
   uint64_t last_swap_time_ = 0;
+  // Guest vertical blanks up to here have been used by swaps, for
+  // HoldSwapForVblank. Never more than kSwapHoldVblankCredit behind the count.
+  static constexpr uint64_t kSwapHoldVblankCredit = 3;
+  uint64_t swap_hold_vblank_count_ = 0;
+  bool swap_hold_logged_ = false;
 
  private:
   void SetTitleStateSuffix(std::string suffix);
+
+  // With Kinect on and guest_display_refresh_cap, waits until there is a guest
+  // vertical blank no swap has used yet, or about two blank periods if none
+  // comes.
+  void HoldSwapForVblank();
 
   reg::DC_LUT_30_COLOR gamma_ramp_256_entry_table_[256] = {};
   reg::DC_LUT_PWL_DATA gamma_ramp_pwl_rgb_[128][3] = {};

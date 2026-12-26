@@ -69,7 +69,9 @@ DEFINE_bool(guest_display_refresh_cap, true,
 
 DEFINE_uint32(
     framerate_limit, 0,
-    "Host frame rate limit in FPS. 0 = unlimited.\n"
+    "Host frame rate limit in FPS. 0 = unlimited, but with Kinect on "
+    "(allow_nui_initialization) no more frames than guest vblanks, unless "
+    "guest_display_refresh_cap is off.\n"
     "Throttles presentation without affecting guest vblank timing.\n"
     "Guest vblanks are controlled by use_50Hz_mode (50Hz PAL, 60Hz NTSC).",
     "GPU");
