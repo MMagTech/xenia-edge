@@ -6,6 +6,32 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## 2026-12-25: "Xbox" over a game's music, and saving a face
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/f52ed9e4e...cc2fffe94)
+
+Tried on a TV with a real Kinect, model 1414: the Kinect Tuner's sound part to its end, "Xbox" in Dance Central 3's menus, and the Kinect ID setup to its end.
+
+### What you'll notice
+
+- **The Kinect Tuner accepts a normal house.** Its background noise test no longer turns down a quiet room.
+- **"Xbox" is heard over a game's music.** Run the sound part of the Kinect Tuner once first, to its end (Settings > Kinect > Kinect Tuner in the dashboard). Dance Central 3 needs what it saves.
+- **The Kinect ID setup finishes** where it saved your face and then said it couldn't recognize you.
+
+### Changed
+
+- **The four microphones go to games as the Kinect sends them**, no longer 8 times louder. `kinect_microphone_gain` (8) is for their average only, which games get in place of the Kinect's own mix.
+
+### Fixed
+
+- **`XAudioCaptureRenderDriverFrame`** hands a game every frame of the sound being played once and in order, after a wait that is the same at every start. Before, 10 to 47 of 100 frames came twice and as many never.
+- **The color camera's own white balance is off while a game sets the exposure by hand.** Left on, it undid the exposure within a second, and pictures of a face came out with another brightness than the game had settled on.
+
+### Known problems
+
+- During a dance, Dance Central 3 listens only for "Xbox, pause" in one breath. That hasn't been tried over a song yet.
+- Not confirmed yet: a second person's face, a face on another day or in other light, and the microphones as they are in games other than Dance Central 3.
+
 ## 2026-12-25: Menus that lead back
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/3079a17c8...cc9d34d82)
