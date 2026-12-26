@@ -245,7 +245,7 @@ DECLARE_XBOXKRNL_EXPORT2(XAudioGetRenderDriverTic, kAudio, kImplemented,
 dword_result_t XAudioCaptureRenderDriverFrame_entry(dword_t handle,
                                                     lpvoid_t buffer) {
   if (buffer) {
-    kernel_state()->emulator()->audio_system()->CaptureLastFrame(
+    kernel_state()->emulator()->audio_system()->CaptureFrame(
         buffer.as<uint8_t*>());
   }
   return X_ERROR_SUCCESS;

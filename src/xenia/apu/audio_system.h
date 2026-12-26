@@ -17,6 +17,7 @@
 #include <atomic>
 #include <mutex>
 
+#include "xenia/apu/audio_capture_queue.h"
 #include "xenia/base/mutex.h"
 #include "xenia/base/threading.h"
 #include "xenia/cpu/processor.h"
@@ -85,10 +86,14 @@ class AudioSystem {
   };
   bool GetClientPerformance(size_t index, ClientPerformance* out_perf);
 
-  // The sum of what the clients last submitted, as guest (big-endian) floats
-  // in the submission layout: what the console is playing, for titles that
-  // cancel it from microphone input (XAudioCaptureRenderDriverFrame).
-  void CaptureLastFrame(uint8_t* out);
+  // What the console is playing, the sum of all clients, as guest (big-endian)
+  // floats in the submission layout, for titles that cancel it from microphone
+  // input (XAudioCaptureRenderDriverFrame). CaptureFrame gives the frame of
+  // the current tic: the same one until NextCaptureFrame, called once a tic,
+  // goes on to the next, which leaves none out. Before the first
+  // NextCaptureFrame, it gives what the clients last submitted.
+  void NextCaptureFrame();
+  void CaptureFrame(uint8_t* out);
 
   // Creates an independent, non-registered driver instance.
   virtual AudioDriver* CreateDriver(xe::threading::Semaphore* semaphore,
@@ -123,6 +128,7 @@ class AudioSystem {
   // holders can't delay the pump.
   std::mutex clients_mutex_;
   static constexpr size_t kMaximumClientCount = 8;
+  using CapturedFrame = std::array<uint8_t, sizeof(float) * 6 * 256>;
   struct ClientSlot {
     // The slot is free once this is null, after in_use is cleared and the
     // semaphore drained.
@@ -141,11 +147,16 @@ class AudioSystem {
     std::atomic<uint32_t> frames_dropped{0};
     // Held by worker during Execute; UnregisterClient waits on it.
     std::mutex callback_mutex;
-    // The frame submitted last, as the guest wrote it.
-    std::array<uint8_t, sizeof(float) * 6 * 256> last_frame = {};
-    bool has_last_frame = false;
+    // The frame submitted last, or once capture_started_, the one of the
+    // current tic, as the guest wrote it.
+    CapturedFrame captured_frame = {};
+    bool has_captured_frame = false;
+    // Frames submitted and not captured yet.
+    AudioCaptureQueue<CapturedFrame> capture_queue;
   };
   ClientSlot clients_[kMaximumClientCount];
+  // Guarded by clients_mutex_. Set by the first NextCaptureFrame.
+  bool capture_started_ = false;
   // Guarded by clients_mutex_.
   float voice_category_volumes_[kVoiceCategoryCount];
 

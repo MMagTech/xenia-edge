@@ -226,6 +226,10 @@ void NuiMicrophones::ThreadMain() {
 void NuiMicrophones::Tick() {
   const uint16_t tic = uint16_t(render_tic_ + 1);
   render_tic_ = tic;
+  if (apu::AudioSystem* audio_system =
+          kernel_state_->emulator()->audio_system()) {
+    audio_system->NextCaptureFrame();
+  }
   uint32_t callback = 0;
   uint32_t callback_arg = 0;
   Request request = {};
@@ -254,8 +258,8 @@ void NuiMicrophones::Tick() {
 }
 
 // The console's xam does this in an echo cancellation client of its own (xam
-// 17559, 0x817F91C8, 0x817F9078): the last frame played, a plane of 256 floats
-// per channel, goes to the sensor as interleaved integers.
+// 17559, 0x817F91C8, 0x817F9078): the frame played, a plane of 256 floats per
+// channel, goes to the sensor as interleaved integers.
 void NuiMicrophones::SendPlayedFrame() {
   constexpr uint32_t kChannels = apu::AudioDriver::kFrameChannelsDefault;
   constexpr uint32_t kSamples =
@@ -270,7 +274,7 @@ void NuiMicrophones::SendPlayedFrame() {
     }
   }
   uint8_t frame[apu::AudioDriver::kFrameSizeMax];
-  audio_system->CaptureLastFrame(frame);
+  audio_system->CaptureFrame(frame);
   int16_t samples[KinectMicrophones::kPlayedFrameSamples];
   for (uint32_t c = 0; c < kChannels; ++c) {
     for (uint32_t i = 0; i < kSamples; ++i) {

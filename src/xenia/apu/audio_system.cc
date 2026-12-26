@@ -314,7 +314,8 @@ X_STATUS AudioSystem::AddClient(uint32_t callback, uint32_t callback_arg,
   clients_[index].wrapped_callback_arg = wrapped_callback_arg;
   clients_[index].host_client = host_client;
   clients_[index].in_use = true;
-  clients_[index].has_last_frame = false;
+  clients_[index].has_captured_frame = false;
+  clients_[index].capture_queue = {};
   clients_[index].next_pump_us = 0;
   clients_[index].voice_category_change_mask = 0xFFFFFFFF;
   clients_[index].frames_submitted.store(0);
@@ -349,23 +350,39 @@ void AudioSystem::SubmitFrame(size_t index, float* samples) {
     return;
   }
   clients_[index].frames_submitted++;
-  std::memcpy(clients_[index].last_frame.data(), samples,
-              clients_[index].last_frame.size());
-  clients_[index].has_last_frame = true;
+  CapturedFrame frame;
+  std::memcpy(frame.data(), samples, frame.size());
+  if (capture_started_) {
+    clients_[index].capture_queue.Push(frame);
+  } else {
+    clients_[index].captured_frame = frame;
+    clients_[index].has_captured_frame = true;
+  }
   (clients_[index].driver)->SubmitFrame(samples);
 }
 
-void AudioSystem::CaptureLastFrame(uint8_t* out) {
-  static_assert(sizeof(ClientSlot::last_frame) == AudioDriver::kFrameSizeMax);
+void AudioSystem::NextCaptureFrame() {
+  std::lock_guard<std::mutex> clients_lock(clients_mutex_);
+  capture_started_ = true;
+  for (ClientSlot& client : clients_) {
+    if (client.in_use) {
+      client.has_captured_frame =
+          client.capture_queue.Pop(client.captured_frame);
+    }
+  }
+}
+
+void AudioSystem::CaptureFrame(uint8_t* out) {
+  static_assert(sizeof(CapturedFrame) == AudioDriver::kFrameSizeMax);
   std::array<float, AudioDriver::kFrameSamplesMax> mix = {};
   {
     std::lock_guard<std::mutex> clients_lock(clients_mutex_);
     for (const ClientSlot& client : clients_) {
-      if (!client.in_use || !client.has_last_frame) {
+      if (!client.in_use || !client.has_captured_frame) {
         continue;
       }
       for (uint32_t i = 0; i < AudioDriver::kFrameSamplesMax; ++i) {
-        mix[i] += xe::load_and_swap<float>(client.last_frame.data() +
+        mix[i] += xe::load_and_swap<float>(client.captured_frame.data() +
                                            i * sizeof(float));
       }
     }

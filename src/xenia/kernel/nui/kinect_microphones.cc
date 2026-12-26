@@ -49,10 +49,12 @@ DEFINE_path(kinect_audio_firmware_path, "",
             "Content.",
             "Kernel");
 DEFINE_int32(kinect_microphone_gain, 8,
-             "Multiply the Kinect's microphone samples by this: they come off "
-             "USB quieter than titles expect (kixenia found Nike+ Kinect "
-             "Training hears \"Xbox\" at 1 but the command after it only at "
-             "8).",
+             "Multiply the average of the Kinect's four microphones by this. "
+             "Titles get it in place of the mix the Kinect makes itself, and "
+             "it comes out quieter than some expect (kixenia found Nike+ "
+             "Kinect Training hears \"Xbox\" at 1 but the command after it "
+             "only at 8). The four microphones themselves go to titles as the "
+             "Kinect sends them.",
              "Kernel");
 DEFINE_bool(kinect_sensor_echo_cancellation, false,
             "Give the Kinect the sound being played, and titles its own mix of "
@@ -108,6 +110,25 @@ constexpr uint32_t kFirmwareMagic = 0xCA77F00D;
 uint32_t LoadLe32(const uint8_t* p) {
   return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 |
          uint32_t(p[3]) << 24;
+}
+
+// Fills the processed mix with the four microphones' average, louder by
+// kinect_microphone_gain. The four stay as the sensor sends them, which is what
+// the console's own sound test measures: it takes a room for quiet while peaks
+// stay under -45 dBFS (Dash.NuiTroubleshooter.lex 17559, 0x9CB5DFC0, 60 on its
+// scale of 20 * log10(peak) + 105). A quiet room in a normal house measured -50
+// to -63 as sent, and was too noisy for it 8 times louder.
+void AverageMicrophones(MicrophoneWindow& window) {
+  const int64_t gain = cvars::kinect_microphone_gain;
+  for (uint32_t i = 0; i < MicrophoneWindow::kSamples; ++i) {
+    int64_t sum = 0;
+    for (uint32_t m = 0; m < MicrophoneWindow::kMicrophones; ++m) {
+      sum += window.microphones[m][i];
+    }
+    window.processed[i] = int16_t(std::clamp<int64_t>(
+        sum * gain / MicrophoneWindow::kMicrophones / 65536, INT16_MIN,
+        INT16_MAX));
+  }
 }
 
 bool IsAudioFirmware(const std::vector<uint8_t>& data) {
@@ -764,11 +785,8 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     const uint32_t half_samples = MicrophoneWindow::kSamples / 2;
     int32_t* out = assembling_.microphones[(channel - 2) / 2] +
                    (channel - 2) % 2 * half_samples;
-    const int64_t gain = cvars::kinect_microphone_gain;
     for (uint32_t i = 0; i < half_samples; ++i) {
-      out[i] = int32_t(std::clamp<int64_t>(
-          int64_t(int32_t(LoadLe32(samples + i * 4))) * gain, INT32_MIN,
-          INT32_MAX));
+      out[i] = int32_t(LoadLe32(samples + i * 4));
     }
     assembling_channels_ |= 1u << (channel - 1);
   }
@@ -787,14 +805,7 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     // it. It runs out of packets: the endpoint asks to be read every 2 ms, 8
     // packets a window, which the raw microphones alone fill
     // (kinect_sensor_echo_cancellation).
-    for (uint32_t i = 0; i < MicrophoneWindow::kSamples; ++i) {
-      int64_t sum = 0;
-      for (uint32_t m = 0; m < MicrophoneWindow::kMicrophones; ++m) {
-        sum += assembling_.microphones[m][i];
-      }
-      assembling_.processed[i] = int16_t(std::clamp<int64_t>(
-          sum / MicrophoneWindow::kMicrophones / 65536, INT16_MIN, INT16_MAX));
-    }
+    AverageMicrophones(assembling_);
     queue_.Push(assembling_);
   }
 
@@ -903,18 +914,12 @@ class KinectMicrophonesPlayback : public KinectMicrophones {
                                               MicrophoneWindow::kMicrophones *
                                               MicrophoneWindow::kSamples;
     next_window_ = (next_window_ + 1) % windows_;
-    const int64_t gain = cvars::kinect_microphone_gain;
     for (uint32_t i = 0; i < MicrophoneWindow::kSamples; ++i) {
-      int64_t sum = 0;
       for (uint32_t m = 0; m < MicrophoneWindow::kMicrophones; ++m) {
-        const int32_t sample = int32_t(
-            std::clamp<int64_t>(*in++ * gain, INT32_MIN, INT32_MAX));
-        window.microphones[m][i] = sample;
-        sum += sample;
+        window.microphones[m][i] = *in++;
       }
-      window.processed[i] =
-          int16_t((sum / MicrophoneWindow::kMicrophones) >> 16);
     }
+    AverageMicrophones(window);
     return true;
   }
 

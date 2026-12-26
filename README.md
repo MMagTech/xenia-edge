@@ -98,7 +98,7 @@ Settings:
 - `kinect_tilt` (on): lets games move the tilt motor.
 - `kinect_record_path` and `kinect_playback_path`: record what the sensor sees to a file, and play it to a game later without a sensor. A recording shows your room and everybody in it, like a video.
 - `kinect_microphone` (`auto`): `off` hides the microphones from games.
-- `kinect_microphone_gain` (8): makes the Kinect's microphones louder. They come off USB quieter than games expect.
+- `kinect_microphone_gain` (8): makes the average of the Kinect's four microphones louder, which games get in place of the Kinect's own mix. The four microphones themselves are never changed.
 - `kinect_sensor_echo_cancellation` (off): has the Kinect take the sound being played out of what its microphones hear, as on the console. Nothing permanent is written to the Kinect.
 - `log_kinect`: logs what games ask of the camera and the Kinect services. It also saves pictures of what the camera sees, as `kinect_*.raw` in the cache folder.
 - `avatar_asset_pack_path` and `kinect_audio_firmware_path`: the avatar package and the microphones' firmware from files of your own, in place of the installed system files' (`FFFE07DF00000002` and `FFFE07DF00000001` of a system update).
