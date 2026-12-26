@@ -486,7 +486,7 @@ void LogPsCamRequest(const AskedWords& asked, const xe::be<uint32_t>* request,
                            : "the depth to color matching (newer form)";
           },
           [&] {
-            return !known    ? std::string(
+            return !known ? std::string(
                                 "success, nothing written; color is shifted by "
                                 "a fixed amount instead")
                    : version ? fmt::format("{}.{}.{}, the sensor's own",
@@ -817,8 +817,7 @@ dword_result_t DetroitDeviceRequest_entry(lpvoid_t request_ptr) {
   uint8_t* buffer =
       kernel_state()->memory()->TranslateVirtual<uint8_t*>(buffer_ptr);
   std::memset(buffer, 0, size);
-  for (uint32_t i = 0; i + 1 < sizeof(kSerialNumber) && 2 * i + 1 < size;
-       ++i) {
+  for (uint32_t i = 0; i + 1 < sizeof(kSerialNumber) && 2 * i + 1 < size; ++i) {
     buffer[2 * i] = uint8_t(kSerialNumber[i]);
   }
   return X_STATUS_SUCCESS;
@@ -868,10 +867,11 @@ X_STATUS KeepAudioMessage(uint32_t message_ptr, uint32_t size) {
   const bool number_zero = std::memcmp(message + 8, "\0\0\0\0", 4) == 0;
   if (!calibration_magic || !number_zero ||
       size != nui::KinectMicrophones::kCalibrationSize) {
-    XELOGI("Kinect: microphone array message of {} bytes starting "
-           "{:02X} {:02X} {:02X} {:02X}, number {:02X}, not sent",
-           size, message[0], message[1], message[2], message[3],
-           message[8] | message[11]);
+    XELOGI(
+        "Kinect: microphone array message of {} bytes starting "
+        "{:02X} {:02X} {:02X} {:02X}, number {:02X}, not sent",
+        size, message[0], message[1], message[2], message[3],
+        message[8] | message[11]);
     return X_STATUS_SUCCESS;
   }
   if (!kernel_state()->nui_data_store()->Write(
@@ -909,8 +909,9 @@ dword_result_t McaDeviceRequest_entry(lpvoid_t request_ptr) {
       return X_STATUS_SUCCESS;
     case kMcaGetFirmwareName: {
       if (first) {
-        XELOGI("Kinect: title asks the microphone array's firmware. "
-               "Answered: Audios");
+        XELOGI(
+            "Kinect: title asks the microphone array's firmware. "
+            "Answered: Audios");
       }
       char* name = request_ptr.as<char*>() + 0x14;
       std::memset(name, 0, kMcaFirmwareNameSize);
@@ -923,9 +924,10 @@ dword_result_t McaDeviceRequest_entry(lpvoid_t request_ptr) {
       break;
   }
   if (first) {
-    XELOGI("Kinect: title asks the microphone array's door {:X}. Answered: "
-           "not supported",
-           code);
+    XELOGI(
+        "Kinect: title asks the microphone array's door {:X}. Answered: "
+        "not supported",
+        code);
   }
   return X_STATUS_NOT_SUPPORTED;
 }
@@ -970,8 +972,7 @@ X_STATUS AnswerPsCamRequest(lpvoid_t request_ptr, nui::PsCamDevice* device) {
         matching->curves[i] = calibration.color_matching[i];
       }
       matching->reference_distance = double(calibration.reference_distance);
-      matching->reference_pixel_size =
-          double(calibration.reference_pixel_size);
+      matching->reference_pixel_size = double(calibration.reference_pixel_size);
       matching->frame_width = 1280;
       matching->unknown_109a = 10;
       matching->offset = 0.375;

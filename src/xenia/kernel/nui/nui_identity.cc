@@ -332,8 +332,8 @@ void NuiIdentity::AnnounceBindings(std::vector<uint32_t> user_indices,
         XELOGI("NUI identity: the title's handler took {:08X}{}: {:08X}",
                kMessageBindingsChanged, at_once ? " at once" : "", result);
       }
-      kernel_state->BroadcastNotification(
-          kXNotificationSystemNUIBindingChanged, user_index);
+      kernel_state->BroadcastNotification(kXNotificationSystemNUIBindingChanged,
+                                          user_index);
     }
   };
   // Where a title's own call changes a binding: at once and on the calling

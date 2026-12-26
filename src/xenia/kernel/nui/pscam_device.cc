@@ -219,8 +219,7 @@ bool HasWindow(const KinectCamera::ColorView& view,
   auto has = [&](bool row, int size, int32_t start) {
     return ColorFrameSource(settings, registered, true, row, 0.0f) >=
                float(start) + kMargin &&
-           ColorFrameSource(settings, registered, true, row,
-                            float(size - 1)) <=
+           ColorFrameSource(settings, registered, true, row, float(size - 1)) <=
                float(start + size - 1) - kMargin;
   };
   return view.full_detail && settings.window &&
@@ -369,9 +368,9 @@ constexpr size_t kCardCalibrationSize = 0x30;
 bool PsCamDevice::GetStoredCardCalibration(float pair[2]) {
   uint64_t version;
   std::vector<uint8_t> data;
-  if (!kernel_state_->nui_data_store()->Read(
-          nui::NuiDataStore::Kind::kSystem, kCardCalibrationKey, version,
-          data) ||
+  if (!kernel_state_->nui_data_store()->Read(nui::NuiDataStore::Kind::kSystem,
+                                             kCardCalibrationKey, version,
+                                             data) ||
       version != kCardCalibrationVersion || data.size() < 8) {
     return false;
   }
@@ -405,9 +404,8 @@ bool PsCamDevice::StoreCardCalibration(float scale, float offset) {
 bool PsCamDevice::IsColorUntouched() const {
   const KinectCalibration* calibration =
       camera_ ? camera_->GetCalibration() : nullptr;
-  return cvars::kinect_color_matching && !cvars::kinect_mirror &&
-         calibration && calibration->HasColorMatching() &&
-         !camera_->IsColorRegistered();
+  return cvars::kinect_color_matching && !cvars::kinect_mirror && calibration &&
+         calibration->HasColorMatching() && !camera_->IsColorRegistered();
 }
 
 bool PsCamDevice::GetColorMatching(KinectCalibration& calibration) {

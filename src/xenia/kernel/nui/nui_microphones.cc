@@ -278,8 +278,8 @@ void NuiMicrophones::SendPlayedFrame() {
   int16_t samples[KinectMicrophones::kPlayedFrameSamples];
   for (uint32_t c = 0; c < kChannels; ++c) {
     for (uint32_t i = 0; i < kSamples; ++i) {
-      const float sample = xe::load_and_swap<float>(
-          frame + (c * kSamples + i) * sizeof(float));
+      const float sample =
+          xe::load_and_swap<float>(frame + (c * kSamples + i) * sizeof(float));
       samples[i * kChannels + c] =
           int16_t(std::clamp(sample, -1.0f, 1.0f) * 32767.0f);
     }

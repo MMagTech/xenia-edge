@@ -303,14 +303,12 @@ dword_result_t XamNuiIdentityGetQualityFlagsMessage_entry(lpvoid_t pair_ptr) {
     return CameraDriverAnswer(X_E_FAIL);
   }
   const auto* pair = pair_ptr.as<const xe::be<float>*>();
-  if (!kernel_state()->pscam_device()->ApplyCardCalibration(pair[0],
-                                                            pair[1])) {
+  if (!kernel_state()->pscam_device()->ApplyCardCalibration(pair[0], pair[1])) {
     return CameraDriverAnswer(X_STATUS_DEVICE_NOT_CONNECTED);
   }
   return CameraDriverAnswer(X_STATUS_SUCCESS);
 }
-DECLARE_XAM_EXPORT1(XamNuiIdentityGetQualityFlagsMessage, kNone,
-                    kImplemented);
+DECLARE_XAM_EXPORT1(XamNuiIdentityGetQualityFlagsMessage, kNone, kImplemented);
 
 // The color camera's lens numbers: focal length across and down, then the
 // picture's center, four floats in pixels at 640x480 (xam 17559, 0x816F9B90:
@@ -1089,8 +1087,7 @@ dword_result_t XamNuiIsChatMicEnabled_entry() {
   if (!ReadConsoleNuiSetting(setting)) {
     return 1;
   }
-  return (xe::load_and_swap<uint32_t>(setting) & kConsoleNuiChatMicOff) ? 0
-                                                                          : 1;
+  return (xe::load_and_swap<uint32_t>(setting) & kConsoleNuiChatMicOff) ? 0 : 1;
 }
 DECLARE_XAM_EXPORT1(XamNuiIsChatMicEnabled, kNone, kImplemented);
 
@@ -1106,9 +1103,9 @@ dword_result_t XamNuiEnableChatMic_entry(dword_t enable) {
     flags = enable ? (flags & ~kConsoleNuiChatMicOff)
                    : (flags | kConsoleNuiChatMicOff);
     xe::store_and_swap<uint32_t>(setting, flags);
-    kernel_state()->xconfig()->WriteStoredSetting(
-        XCONFIG_CONSOLE_CATEGORY, XCONFIG_CONSOLE_NUI, setting,
-        kConsoleNuiSize);
+    kernel_state()->xconfig()->WriteStoredSetting(XCONFIG_CONSOLE_CATEGORY,
+                                                  XCONFIG_CONSOLE_NUI, setting,
+                                                  kConsoleNuiSize);
   }
   XELOGI("Kinect: chat microphone {}", enable ? "on" : "off");
   return X_ERROR_SUCCESS;
@@ -1120,8 +1117,7 @@ DECLARE_XAM_EXPORT1(XamNuiEnableChatMic, kNone, kImplemented);
 // taken, then fills in each value it wasn't given (the play space, the chat
 // microphone, a speech setting) and hands them to a report session only if
 // one was started. None is here, so nothing is sent.
-void XamReportKinectSettingsChangedEvent_entry(dword_t reason,
-                                               lpdword_t first,
+void XamReportKinectSettingsChangedEvent_entry(dword_t reason, lpdword_t first,
                                                lpdword_t chat_mic,
                                                lpdword_t third) {
   XELOGI("Kinect: settings changed report {:X}, not kept", uint32_t(reason));
@@ -1490,8 +1486,7 @@ static uint32_t UpdatePlayerEngagement(uint8_t* frame, uint32_t engaged_id,
   // With nobody in view the frame keeps what it held (xam 17559 0x8198B26C).
   if (anyone) {
     xe::store_and_swap<uint32_t>(frame + kNuiFrameChosenIds, chosen_ids[0]);
-    xe::store_and_swap<uint32_t>(frame + kNuiFrameChosenIds + 4,
-                                 chosen_ids[1]);
+    xe::store_and_swap<uint32_t>(frame + kNuiFrameChosenIds + 4, chosen_ids[1]);
   }
   return tracked_count;
 }
@@ -1643,8 +1638,7 @@ static void ScoreSkeleton(const uint8_t* frame, uint32_t index,
   }
   const float across =
       length_squared > 0.0f ? line[0] / std::sqrt(length_squared) : 0.0f;
-  score.turn_degrees =
-      std::acos(std::clamp(across, -1.0f, 1.0f)) * 57.295776f;
+  score.turn_degrees = std::acos(std::clamp(across, -1.0f, 1.0f)) * 57.295776f;
   score.turned_away = 0;
 
   if (!joint_missing(kHandLeft) || !joint_missing(kHandRight)) {

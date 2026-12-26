@@ -125,9 +125,9 @@ void AverageMicrophones(MicrophoneWindow& window) {
     for (uint32_t m = 0; m < MicrophoneWindow::kMicrophones; ++m) {
       sum += window.microphones[m][i];
     }
-    window.processed[i] = int16_t(std::clamp<int64_t>(
-        sum * gain / MicrophoneWindow::kMicrophones / 65536, INT16_MIN,
-        INT16_MAX));
+    window.processed[i] = int16_t(
+        std::clamp<int64_t>(sum * gain / MicrophoneWindow::kMicrophones / 65536,
+                            INT16_MIN, INT16_MAX));
   }
 }
 
@@ -353,9 +353,10 @@ class KinectMicrophonesLinux : public KinectMicrophones {
     // console goes on as well (xam 17559, 0x817F9550).
     if (!calibration.empty()) {
       if (SendCalibration(calibration)) {
-        XELOGI("Kinect: microphone calibration sent to the sensor's working "
-               "memory ({} bytes)",
-               calibration.size());
+        XELOGI(
+            "Kinect: microphone calibration sent to the sensor's working "
+            "memory ({} bytes)",
+            calibration.size());
       } else {
         XELOGW("Kinect: the sensor didn't take the microphone calibration");
       }

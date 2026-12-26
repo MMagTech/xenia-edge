@@ -301,8 +301,7 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       switch (request->operation) {
         case 0:
         case 1: {
-          if (!request->out_size_ptr || !request->in_size ||
-              !request->in_ptr) {
+          if (!request->out_size_ptr || !request->in_size || !request->in_ptr) {
             return X_E_INVALIDARG;
           }
           auto* out_size = memory_->TranslateVirtual<xe::be<uint32_t>*>(

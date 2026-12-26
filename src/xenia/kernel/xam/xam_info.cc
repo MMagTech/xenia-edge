@@ -873,8 +873,7 @@ void LaunchHostTitle(const std::filesystem::path& host_path, uint32_t flags) {
 constexpr uint32_t kDashboardAddOnLaunchDataKind = 0x3F;
 
 static std::filesystem::path InstalledDashboardPath() {
-  return kernel_state()->emulator()->system_files_path() / "flash" /
-         "dash.xex";
+  return kernel_state()->emulator()->system_files_path() / "flash" / "dash.xex";
 }
 
 bool DashboardAddOnInstalled(std::string_view name) {
@@ -1034,8 +1033,8 @@ static X_STATUS LoadSystemExtModule(const char* caller, const std::string& name,
     }
   }
   *hmodule_out = hmodule;
-  XELOGI("{}({}, flags {:08X}, version {:08X}): {} status {:08X}", caller,
-         name, module_flags, min_version,
+  XELOGI("{}({}, flags {:08X}, version {:08X}): {} status {:08X}", caller, name,
+         module_flags, min_version,
          path.empty() ? "not in the system files" : path, status);
   return status;
 }
@@ -1082,8 +1081,8 @@ X_HRESULT_result_t XdfLoadXexFromCache_entry(lpstring_t name_ptr,
   *hmodule_ptr = 0;
   uint32_t hmodule = 0;
   const X_STATUS status =
-      LoadSystemExtModule("XdfLoadXexFromCache", name_ptr.value(),
-                          module_flags, min_version, &hmodule);
+      LoadSystemExtModule("XdfLoadXexFromCache", name_ptr.value(), module_flags,
+                          min_version, &hmodule);
   *hmodule_ptr = hmodule;
   return status | 0x10000000;
 }

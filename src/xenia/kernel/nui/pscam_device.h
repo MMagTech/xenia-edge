@@ -33,7 +33,6 @@ class XHostThread;
 
 namespace nui {
 
-
 // How many of each request titles made of the sensor, and what each was
 // answered with, as one info line (xboxkrnl_usbcam.cc).
 void LogKinectRequestSummary();

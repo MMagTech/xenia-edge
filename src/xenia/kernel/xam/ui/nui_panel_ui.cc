@@ -979,9 +979,9 @@ void NuiPanelUI::DrawList(ImGuiIO& io, const Rect& rect,
     scrolls_fast_ = behind > 1.05f;
   }
   scroll_ = std::clamp(scroll_, target - 1.0f, target + 1.0f);
-  scroll_ += (target - scroll_) *
-             (1.0f - std::exp(-std::min(io.DeltaTime, 0.1f) /
-                              (scrolls_fast_ ? 0.02f : 0.05f)));
+  scroll_ +=
+      (target - scroll_) * (1.0f - std::exp(-std::min(io.DeltaTime, 0.1f) /
+                                            (scrolls_fast_ ? 0.02f : 0.05f)));
   if (std::abs(target - scroll_) < 0.005f) {
     scroll_ = target;
     scrolls_fast_ = false;
@@ -998,8 +998,7 @@ void NuiPanelUI::DrawList(ImGuiIO& io, const Rect& rect,
   for (size_t i = size_t(scroll_); i < end; ++i) {
     const ListRow& row = rows[i];
     const int32_t id = first_id + int32_t(i);
-    const Rect place = {rect.x,
-                        rect.y + (float(i) - scroll_) * kListRowHeight,
+    const Rect place = {rect.x, rect.y + (float(i) - scroll_) * kListRowHeight,
                         rect.width, kListRowHeight};
     // One on its way out is only drawn.
     const bool stays = i >= first_row_ && i < first_row_ + visible;
@@ -1064,11 +1063,10 @@ void NuiPanelUI::DrawList(ImGuiIO& io, const Rect& rect,
     const float track = rect.height - 12.0f;
     const float bar =
         std::max(track * float(visible) / float(rows.size()), 24.0f);
-    DrawRect(
-        {rect.x + rect.width - 11.0f,
-         rect.y + 6.0f + (track - bar) * scroll_ / float(last_first),
-         6.0f, bar},
-        IM_COL32(0x8A, 0x93, 0x99, 0xFF));
+    DrawRect({rect.x + rect.width - 11.0f,
+              rect.y + 6.0f + (track - bar) * scroll_ / float(last_first), 6.0f,
+              bar},
+             IM_COL32(0x8A, 0x93, 0x99, 0xFF));
   }
 }
 

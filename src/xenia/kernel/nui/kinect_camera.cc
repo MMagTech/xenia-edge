@@ -951,8 +951,7 @@ class KinectCameraLinux : public KinectCamera {
     last_color_timestamp_ = 0;
     color_frame_ticks_ = kChipFrameTicks;
     uint16_t version = 0;
-    has_color_views_ = has_color_exposure_ &&
-                       ReadChip(kChipVersion, version) &&
+    has_color_views_ = has_color_exposure_ && ReadChip(kChipVersion, version) &&
                        version == kChipVersionKinect &&
                        WriteColorView(ColorView(), true);
     view_on_chip_known_ = has_color_views_;
@@ -1613,8 +1612,8 @@ class KinectCameraLinux : public KinectCamera {
   // for, the lock let go meanwhile.
   void SendColorView(std::unique_lock<std::mutex>& lock) {
     const ColorView view = view_wanted_;
-    const bool all = !view_on_chip_known_ ||
-                     view.full_detail != view_chip_.full_detail;
+    const bool all =
+        !view_on_chip_known_ || view.full_detail != view_chip_.full_detail;
     view_changed_ = false;
     lock.unlock();
     const bool written = WriteColorView(view, all);
@@ -2128,8 +2127,8 @@ class KinectCameraLinux : public KinectCamera {
       // every one has failed so.
       if (stream->resubmit_failures++ < 10) {
         XELOGW("Kinect: a {} transfer couldn't be sent again ({}), {} left",
-               stream->flag_base == kColorFlagBase ? "color" : "depth",
-               result, stream->live_transfers - 1);
+               stream->flag_base == kColorFlagBase ? "color" : "depth", result,
+               stream->live_transfers - 1);
       }
     }
     --stream->live_transfers;
