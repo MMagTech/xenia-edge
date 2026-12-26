@@ -36,7 +36,7 @@ Tried on a TV with a real Kinect, model 1414: the Kinect Tuner's sound part to i
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/3079a17c8...cc9d34d82)
 
-Checked in runs without a screen, with a keyboard, a mouse and a made-up controller. Not tried on a TV yet.
+Going back to the menu, and its fade, were tried on a TV with a controller, on the dashboard. The gliding lists were checked only in runs without a screen, with a keyboard, a mouse and a made-up controller.
 
 ### What you'll notice
 
