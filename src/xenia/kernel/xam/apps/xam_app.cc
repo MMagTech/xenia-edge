@@ -562,10 +562,8 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
           message == 0x0002C003 ? "enrollment" : "identification", result,
           tracking_id, slot, xe::load_and_swap<uint32_t>(buffer + 12),
           xe::load_and_swap<uint64_t>(buffer + 16));
-      if (message == 0x0002C003) {
-        kernel_state_->nui_identity()->OnEnrollmentResult(result, tracking_id,
-                                                          slot);
-      }
+      kernel_state_->nui_identity()->OnAnswer(message, result, tracking_id,
+                                              slot);
       return X_E_SUCCESS;
     }
     case 0x0002B001: {
