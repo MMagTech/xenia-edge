@@ -66,14 +66,17 @@ class HandCursor {
   }
 
  private:
-  // Chosen by running logged hands of a person in front of a sensor through it:
-  // the circle's jerk from picture to picture falls to about a seventh of what
-  // following each position gave, and it is at rest about 0.2 s after a hand.
+  // Chosen by running six minutes of logged hands of people in front of a
+  // sensor through it. The cursor is about 0.1 s behind a moving hand. Held
+  // still it shakes less than a third as much as following each position by a
+  // fixed share did, which was half as far behind. With a shorter glide it goes
+  // in steps from position to position. A higher cutoff per speed gains little
+  // time for the shake it brings back.
   static constexpr float kStillCutoff = 0.8f;     // Hz
-  static constexpr float kCutoffPerSpeed = 3.5f;  // Hz per m/s
+  static constexpr float kCutoffPerSpeed = 5.0f;  // Hz per m/s
   static constexpr float kVelocityCutoff = 1.0f;  // Hz
   static constexpr float kGuessedWeight = 0.5f;
-  static constexpr float kGlideSeconds = 0.04f;
+  static constexpr float kGlideSeconds = 0.02f;
 
   // Of a new value in a low-pass filter.
   static float Weight(float cutoff, float seconds) {

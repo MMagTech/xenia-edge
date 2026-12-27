@@ -47,6 +47,24 @@ TEST_CASE("hand_cursor_reaches_a_hand_that_stops", "[nui]") {
   REQUIRE(farthest < 0.21f);
 }
 
+TEST_CASE("hand_cursor_keeps_up_with_a_moving_hand", "[nui]") {
+  HandCursor cursor;
+  cursor.AddPosition({0.0f, 0.0f}, 0.0f, false);
+  constexpr float kSpeed = 0.3f;  // m/s
+  float hand = 0.0f;
+  float shown = 0.0f;
+  // 1 s, at 30 positions a second and 60 pictures a second.
+  for (int picture = 1; picture <= 60; ++picture) {
+    hand = kSpeed * float(picture) * kPicture;
+    if (picture % 2 == 0) {
+      cursor.AddPosition({hand, 0.0f}, 2.0f * kPicture, false);
+    }
+    shown = cursor.Advance(kPicture).x;
+  }
+  REQUIRE(shown < hand);
+  REQUIRE((hand - shown) / kSpeed < 0.1f);
+}
+
 TEST_CASE("hand_cursor_glides_and_holds_a_shaking_hand", "[nui]") {
   HandCursor cursor;
   cursor.AddPosition({0.0f, 0.0f}, 0.0f, false);
