@@ -74,6 +74,7 @@ constexpr uint32_t kStrbBlockMetadata = 8;
 constexpr uint32_t kSlotHead = 0x1;
 constexpr uint32_t kSlotBody = 0x2;
 constexpr uint32_t kSlotHair = 0x4;
+constexpr uint32_t kSlotHat = 0x40;
 // Linked to by clothing records: their hiding templates.
 constexpr uint32_t kSlotHidingTemplate = 0x1000000;
 
@@ -291,16 +292,20 @@ bool ParseStrb(std::span<const uint8_t> data, std::vector<StrbBlock>* blocks) {
 bool DecompressAssetData(std::span<const uint8_t> data,
                          std::vector<uint8_t>* out, size_t max_chunks);
 
-// The data of an STRB container's first block of the type, decompressed for
-// models and textures.
+// The data of an STRB container's first block of the type (or a later one, for
+// skip over 0), decompressed for models and textures.
 bool ReadStrbBlock(std::span<const uint8_t> strb, uint32_t block_id,
-                   std::vector<uint8_t>* out) {
+                   std::vector<uint8_t>* out, uint32_t skip = 0) {
   std::vector<StrbBlock> blocks;
   if (!ParseStrb(strb, &blocks)) {
     return false;
   }
   for (const StrbBlock& block : blocks) {
     if (block.id != block_id) {
+      continue;
+    }
+    if (skip) {
+      --skip;
       continue;
     }
     const std::span<const uint8_t> data =
@@ -827,6 +832,16 @@ std::shared_ptr<const DecodedModel> GetModel(const AvatarAssetPack& pack,
   }
   model_cache[{&pack, index}] = model;
   return model;
+}
+
+// A hairstyle's hat variant is the hair asset its record links to.
+uint32_t HatHairVariant(const AvatarAssetPack& pack, uint32_t index) {
+  const AvatarAssetPack::Record* record = pack.GetRecord(index);
+  return record && record->slots == kSlotHair &&
+                 record->linked_slots == kSlotHair &&
+                 pack.GetRecord(record->linked_index)
+             ? record->linked_index
+             : index;
 }
 
 // An avatar manifest item: a component (from 0x120, 32 bytes each: slots,
@@ -1507,7 +1522,16 @@ bool BuildAvatarAssets(std::span<const uint8_t> manifest,
       }
     }
   }
+  // With a hat among the parts asked for, xam draws the second model of the
+  // hair, a flatter one that fits under it (0x819669A0). The avatar keeps its
+  // hairstyle, so the full hair is back when the hat comes off, and hair asked
+  // for without the hat (the Avatar Editor's pictures of the hairstyles) is
+  // the full one.
+  const bool wears_hat = std::any_of(
+      components.begin(), components.end(),
+      [](const ManifestItem* item) { return (item->slots & kSlotHat) != 0; });
   for (const ManifestItem* item : components) {
+    const bool under_hat = wears_hat && item->slots == kSlotHair;
     std::shared_ptr<const DecodedModel> model;
     // Null for the pack's items.
     const std::vector<uint8_t>* strb = item_strb(*item);
@@ -1516,12 +1540,17 @@ bool BuildAvatarAssets(std::span<const uint8_t> manifest,
       // outfits) only hide the body. Or a stored one.
       std::vector<uint8_t> raw;
       auto decoded = std::make_shared<DecodedModel>();
-      if (ReadStrbBlock(*strb, kStrbBlockModel, &raw) &&
+      // Hair with only one model keeps it under a hat.
+      if (((under_hat && ReadStrbBlock(*strb, kStrbBlockModel, &raw, 1)) ||
+           ReadStrbBlock(*strb, kStrbBlockModel, &raw)) &&
           DecodeModel(raw, decoded.get())) {
         model = decoded;
       }
     } else {
-      model = GetModel(*pack, item->index);
+      // xam joins an item with the ones its record links to when it reads it
+      // (0x8196A500), so a hairstyle's second model is its hat variant's.
+      model = GetModel(
+          *pack, under_hat ? HatHairVariant(*pack, item->index) : item->index);
     }
     if (!model) {
       continue;
@@ -2231,16 +2260,6 @@ bool IsFeatureSlots(uint32_t slots) {
 // The slots an item occupies, for items replacing each other.
 uint32_t OccupiedSlots(const AvatarAssetPack::Record& record) {
   return record.slots & 0x7FFFFF;
-}
-
-// A hairstyle's hat variant is the hair asset its record links to.
-uint32_t HatHairVariant(const AvatarAssetPack& pack, uint32_t index) {
-  const AvatarAssetPack::Record* record = pack.GetRecord(index);
-  return record && record->slots == kSlotHair &&
-                 record->linked_slots == kSlotHair &&
-                 pack.GetRecord(record->linked_index)
-             ? record->linked_index
-             : index;
 }
 }  // namespace
 
