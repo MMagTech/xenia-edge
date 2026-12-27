@@ -69,6 +69,8 @@ The whole list is on the [issues page](https://github.com/MMagTech/xenia-edge/is
 - **Found a Kinect or avatar fault?** Report it [here](https://github.com/MMagTech/xenia-edge/issues), never to Xenia Edge.
 - **Everything else about the emulator:** [Xenia Edge's own page](https://github.com/has207/xenia-edge#readme) has its downloads, its questions and answers and its Discord.
 
+**How this was made.** The Kinect and avatar work was built by reverse engineering: reading public documentation, studying Microsoft's publicly released software and retail games in a decompiler, building on other open source projects, and measuring a real Kinect. Nothing came from Microsoft's development kits or leaks. The code is our own or credited open source, and no Microsoft or game files are included. The details are in [How we know](docs/kinect-console.md#how-we-know).
+
 **Made with AI.** The Kinect and avatar work was written with an AI coding assistant, Anthropic's Claude, and directed and tested by people with their own Kinects and games. The commits say so.
 
 ## Kinect for Xbox 360
