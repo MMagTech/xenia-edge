@@ -6,6 +6,37 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## 2026-12-27: Five fixes, for `kinect-0.2`
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/ab6dcb131...56b6195ef)
+
+All five were tried together on a TV with a real Kinect, model 1414, by one person.
+
+### What you'll notice
+
+- **"Open Tray" in the dashboard no longer drops you into a file window.** A box asks first. A hand, "Xbox, close tray" or a controller closes it.
+- **The Kinect ID setup runs at a normal speed by itself.** On a fast computer it ran far too fast, and lost most of what the Kinect sees.
+- **Fruit Ninja Kinect doesn't ask who is playing again** when it loses you for a moment and finds you.
+- **Hair no longer comes through a hat**, in the Avatar Editor and in games. The full hair is back when the hat comes off.
+- **The hand circle in the Kinect Guide stays closer to your hand.** It is still jumpy at times.
+
+### Changed
+
+- **With Kinect on, a title draws no more pictures than the console's screen would refresh**, also one that never waits for the screen. Not with `guest_display_refresh_cap` off or a `framerate_limit` set. A stand-in: on the console, its slower hardware did this.
+- **The hand cursor** (`nui_hand_cursor.h`) is about 0.1 s behind a moving hand, where it was 0.13 to 0.15. A hand held still shakes a little more than before.
+
+### Fixed
+
+- **Signing a player in** uses the slot the game has already learned their face in, as xam does (0x8180F0A8). Before, one face could be in two slots, and the game took the one that was nobody's.
+- **An avatar with a hat** is drawn with the second, flatter model of its hairstyle, as xam does (0x819669A0).
+
+### Known problems
+
+- **"Browse files" in the "Open Tray" box** opens the computer's own file window. Only a keyboard or a mouse can close that one.
+- **The hand jumps at times**, in the dashboard and in the Kinect Guide.
+- **In the dashboard's menus a hand can be followed without a wave** while a controller is in use, and gets in its way. Hold your hands low. Seen on a TV, the cause isn't known yet.
+- Not confirmed yet: somebody else stepping in after the first player has left. In runs without a screen the game asked who they are.
+
 ## 2026-12-25: "Xbox" over a game's music, and saving a face
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/f52ed9e4e...cc2fffe94)
