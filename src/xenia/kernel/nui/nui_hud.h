@@ -70,6 +70,16 @@ class NuiHud {
   // Whose hand GetHandCursor followed last, 0 for nobody yet.
   uint32_t cursor_tracking_id();
 
+  // Where the title's identity runtime has the player with the tracking ID, as
+  // it wrote in the last frame: one of its slots, or a NuiIdentity answer. As
+  // xam 17559 keeps it for its sign-in (0x8180EC70). False if they aren't in
+  // that frame.
+  bool GetEnrollmentIndex(uint32_t tracking_id, uint32_t& index_out);
+  // The same for the user number it has them as, 0xFE for nobody's.
+  bool GetUserIndex(uint32_t tracking_id, uint32_t& user_index_out);
+  // How many frames the title has handed over.
+  uint32_t frame_count();
+
  private:
   struct Joint {
     float x, y, z;
@@ -78,6 +88,8 @@ class NuiHud {
   struct Skeleton {
     uint32_t state;  // 2 tracked.
     uint32_t tracking_id;
+    uint32_t enrollment_index;
+    uint32_t user_index;
     uint32_t quality_flags;
     Joint joints[kJointCount];
   };

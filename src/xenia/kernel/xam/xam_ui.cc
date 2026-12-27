@@ -1630,9 +1630,10 @@ struct NuiFirstPlayer {
 NuiFirstPlayer nui_first_player;
 }  // namespace
 
-// Someone given the profile unasked signs in as who they really are: the
-// profile lets go of their slot, for its owner to be asked for.
-static void LetGoOfNuiFirstPlayer(uint32_t tracking_id, uint32_t user_index) {
+// Whether someone given the profile unasked signs in as who they really are:
+// the profile is to let go of their slot, for its owner to be asked for.
+static bool IsNuiFirstPlayerSomeoneElse(uint32_t tracking_id,
+                                        uint32_t user_index) {
   auto* identity = kernel_state()->nui_identity();
   {
     std::lock_guard<std::mutex> lock(nui_first_player.mutex);
@@ -1641,12 +1642,12 @@ static void LetGoOfNuiFirstPlayer(uint32_t tracking_id, uint32_t user_index) {
         (tracking_id != nui_first_player.tracking_id &&
          (!identity->GetPlayerUserIndex(tracking_id, known_as) ||
           known_as != kNuiFirstUser))) {
-      return;
+      return false;
     }
     nui_first_player.given = false;
   }
   XELOGI("Kinect sign-in: the first player is someone else after all");
-  identity->UnbindUser(kNuiFirstUser);
+  return true;
 }
 
 // Signs the player in as the first user without the sign-in screen, if they are
@@ -1694,7 +1695,7 @@ static bool SignInNuiFirstPlayer(uint32_t tracking_id, uint32_t user_index) {
   std::thread([enroll, tracking_id, faces_saved]() {
     if (enroll) {
       auto* identity = kernel_state()->nui_identity();
-      if (!identity->EnrollOnceLearned(tracking_id, kNuiFirstUser,
+      if (!identity->SignInOnceLearned(tracking_id, kNuiFirstUser,
                                        faces_saved)) {
         // For the next title to ask about them.
         std::lock_guard<std::mutex> lock(nui_first_player.mutex);
@@ -1724,18 +1725,18 @@ static bool SignInNuiFirstPlayer(uint32_t tracking_id, uint32_t user_index) {
 }
 
 // A Kinect player has signed in with the Kinect sign-in: they are the profile
-// once enrolled for Kinect ID, which the title looks for as the sign-in closes.
-// WaitForNuiSignin is for after the dialog, on a thread that may wait.
-static void EnrollNuiSignin(uint32_t tracking_id, ui::NuiSigninUI* dialog) {
-  if (dialog->signed_in_user() != XUserIndexAny) {
-    LetGoOfNuiFirstPlayer(tracking_id, dialog->signed_in_user());
-    kernel_state()->nui_identity()->RequestEnrollment(tracking_id,
-                                                      dialog->signed_in_user());
+// once their Kinect ID slot is, which the title looks for as the sign-in
+// closes. FinishNuiSignin is for after the dialog, on a thread that may wait.
+static void RequestNuiSignin(uint32_t tracking_id, ui::NuiSigninUI* dialog) {
+  const uint32_t user_index = dialog->signed_in_user();
+  if (user_index != XUserIndexAny) {
+    kernel_state()->nui_identity()->RequestSignIn(
+        tracking_id, user_index,
+        IsNuiFirstPlayerSomeoneElse(tracking_id, user_index) ? kNuiFirstUser
+                                                             : XUserIndexAny);
   }
 }
-static void WaitForNuiSignin() {
-  kernel_state()->nui_identity()->WaitForEnrollment(std::chrono::seconds(10));
-}
+static void FinishNuiSignin() { kernel_state()->nui_identity()->RunSignIn(); }
 
 // kinect: for the Kinect player with the tracking ID.
 X_RESULT xeXamShowSigninUI(uint32_t user_index, uint32_t users_needed,
@@ -1800,9 +1801,9 @@ X_RESULT xeXamShowSigninUI(uint32_t user_index, uint32_t users_needed,
           return dialog;
         },
         [kinect_tracking_id](ui::NuiSigninUI* dialog) {
-          EnrollNuiSignin(kinect_tracking_id, dialog);
+          RequestNuiSignin(kinect_tracking_id, dialog);
         },
-        WaitForNuiSignin);
+        FinishNuiSignin);
   }
 
   if (ui::NuiPanelUI::IsUsed()) {
@@ -2564,8 +2565,8 @@ static void NuiGuideOpenScreen(ui::NuiGuideUI::Choice choice, uint32_t player,
               NuiGuideReturn(guide_player, dialog->IsClosing());
               return;
             }
-            EnrollNuiSignin(player, dialog);
-            NuiGuideBackToGame(WaitForNuiSignin);
+            RequestNuiSignin(player, dialog);
+            NuiGuideBackToGame(FinishNuiSignin);
           });
       break;
     case ui::NuiGuideUI::Choice::kAchievements: {

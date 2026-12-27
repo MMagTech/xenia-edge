@@ -48,8 +48,10 @@ A line starts with its level (`!` error, `w` warning, `i` information), then the
 | `XamNuiCameraElevationSetAngle(N): N to the sensor` | The title asks the motor to tilt to the first angle. The second is what was sent, with the sensor's own lean taken off |
 | `XamNuiCameraRememberFloor: the camera is N mm above the floor and N degrees up by it, N by gravity` | The title found the floor. The two angles should be close |
 | `XamApp: NUI identity match for N ...: ... answered N` | The title asked whose face it sees. The answer is a slot from 0 to 7, `FFFFFFFE` for nobody known, `FFFFFFFD` for can't tell yet |
-| `NUI identity: asking the title to enroll tracking ID N ...`, then `enrollment of tracking ID N finished: 00000000` | A player's face being learned. All zeros is success |
+| `NUI identity: tracking ID N is in slot N already` | A player signed in, and the title had learned their face by itself: that slot is now their profile's, and nothing is asked of the title. The line `slot N is now ...` comes next |
+| `NUI identity: asking the title to enroll tracking ID N ...`, then `enrollment of tracking ID N finished: 00000000` | A player signed in whose face the title has in no free slot: it is asked to learn it. All zeros is success |
 | `NUI identity: slot N is now N` | That player is signed in. **The long number is the profile's ID** |
+| `NUI identity: the title's frames don't have tracking ID N as user N` | A player signed in, and half a second later the title still didn't have them as that user. Everyone was told all the same |
 | `NUI identity: the title recognized N, user N, in slot N` | The title knew a face saved with a profile, so nobody was asked who they are |
 | `NUI identity: N is no longer user N, slot N is free again` | That profile signed out, or was put at another place |
 | `XamNuiIdentityGetSessionId from N` | The title's identity code asked for the session number. The address it asked from tells what it had just done: a title asks from the same few places each time |

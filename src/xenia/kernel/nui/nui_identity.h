@@ -38,7 +38,9 @@ namespace nui {
 // the system asks of it. Signing a Kinect player in asks it to enroll them for
 // the profile (0x2C006); it answers with the slot it enrolled them in
 // (0x2C003). And when it finds someone it enrolled by itself to have the face
-// saved with a profile, it says so (0x2C001), and the system signs them in. So
+// saved with a profile, it says so (0x2C001), and the system signs them in. A
+// player it has a slot for already is bound to that one, not enrolled again: a
+// face in two slots can't be told apart when its player comes back. So
 // the system knows which slot is whose, and tells titles when that changes.
 //
 // Which slot is whose is kept in memory only, as xam 17559 keeps it (its user
@@ -58,6 +60,10 @@ class NuiIdentity {
   // The slot to ask a title to enroll a player in when it may pick any
   // free one.
   static constexpr uint32_t kAnyFreeSlot = 0xFFFFFFFE;
+  // What a title writes for a player in its frames when it isn't a slot, beside
+  // kAnswerNobody: not looked at yet, and being looked at or learned now.
+  static constexpr uint32_t kIndexNotLooked = 0xFFFFFFFF;
+  static constexpr uint32_t kIndexLooking = 0xFFFFFFFC;
 
   explicit NuiIdentity(KernelState* kernel_state);
   ~NuiIdentity();
@@ -69,9 +75,14 @@ class NuiIdentity {
   // The title's handler for identity messages, or 0 for none. A first one is
   // called at once with 0x2C00F, to read who holds which slot.
   void SetHandler(uint32_t handler);
-  // Asks the title to enroll the player with the tracking ID for the profile
-  // signed in as user_index.
-  void RequestEnrollment(uint32_t tracking_id, uint32_t user_index);
+  // The player with the tracking ID is to be the profile signed in as
+  // user_index, once RunSignIn is called. release_user_index: who lets go of
+  // their slot for it, if anyone.
+  void RequestSignIn(uint32_t tracking_id, uint32_t user_index,
+                     uint32_t release_user_index = XUserIndexAny);
+  // Does what RequestSignIn asked for, if anything, and returns once the title
+  // has been told. For a thread that may wait, not one of the title's.
+  void RunSignIn();
   // xam's votes for a tracked player it can't tell yet: while the answer to
   // "who is this?" (0x2C00D) is kAnswerUndecided, the closest slot gets a
   // vote, and once the title's flags say it's done looking the slot with
@@ -85,23 +96,23 @@ class NuiIdentity {
   // The title found who it enrolled in the slot to be the profile's owner
   // (0x2C001): signs them in if they aren't and binds the slot to them.
   X_HRESULT OnProfileRecognized(uint32_t slot, uint64_t xuid);
-  // Waits for the enrollment asked for to be answered, if there is one.
-  void WaitForEnrollment(std::chrono::milliseconds timeout);
   // The title saved the faces it has learned (0x2A004, "NuiIdentity").
   void OnFacesSaved();
   // How often it has.
   uint32_t faces_saved();
-  // As RequestEnrollment, but once the title has saved the face it is learning,
-  // and waits for the answer. A title starts learning a new face as it asks for
-  // the sign-in, and refuses an enrollment until it is through (0x83010008,
+  // Signs the player in as RunSignIn does, but once the title has saved the
+  // face it is learning. A title starts learning a new face as it asks for the
+  // sign-in, and refuses an enrollment until it is through (0x83010008,
   // 58410B79 at 0x821BAF18). That takes it a few frames, now and then seconds.
   // faces_saved_before: faces_saved when the title asked. For a thread that may
   // wait. False if the title is going: nothing of its kernel is to be used
   // then.
-  bool EnrollOnceLearned(uint32_t tracking_id, uint32_t user_index,
+  bool SignInOnceLearned(uint32_t tracking_id, uint32_t user_index,
                          uint32_t faces_saved_before);
-  // What the title answered an enrollment with (0x2C003).
-  void OnEnrollmentResult(uint32_t result, uint32_t tracking_id, uint32_t slot);
+  // What the title answered an enrollment (0x2C003) or an identification
+  // (0x2C004) with.
+  void OnAnswer(uint32_t message, uint32_t result, uint32_t tracking_id,
+                uint32_t slot);
 
   bool GetUserIndex(uint32_t slot, uint32_t& user_index_out);
   // The user index of the profile the player with the tracking ID was last
@@ -124,12 +135,21 @@ class NuiIdentity {
                    std::vector<uint32_t> words);
   // Runs the work, which calls into the title, on a thread of its own.
   void RunOnOwnThread(std::function<void()> work);
-
-  static constexpr uint32_t kNoUser = 0xFF;
+  // The same, and waits for it to be through.
+  void RunAndWait(std::function<void()> work);
+  // Asks the title about the player, and waits for the answer: the result, and
+  // the slot.
+  uint32_t Ask(uint32_t message, uint32_t tracking_id,
+               std::vector<uint32_t> words, std::chrono::milliseconds timeout,
+               uint32_t& slot_out);
+  void SignIn(uint32_t tracking_id, uint32_t user_index,
+              uint32_t release_user_index);
 
   KernelState* kernel_state_;
+  // Held for as long as a player is being signed in, before mutex_.
+  std::mutex sign_in_mutex_;
   std::mutex mutex_;
-  std::condition_variable enrollment_answered_;
+  std::condition_variable changed_;
   std::condition_variable faces_saved_changed_;
   uint32_t faces_saved_ = 0;
   uint32_t handler_ = 0;
@@ -138,11 +158,23 @@ class NuiIdentity {
   bool FindSlot(uint32_t user_index, uint32_t& slot_out);
   // Has the title read the bindings again (0x2C00F, with the user they
   // changed for), then tells everyone they changed (0x6001D), for one user
-  // after the other. Without the lock held. On the calling thread, for a
-  // change a title's own call makes, at once there; else on a thread of its
-  // own.
+  // after the other. Without the lock held.
+  enum class Announce {
+    // On a thread of its own.
+    kLater,
+    // The same, and waits for it: the sign-in is over once the title knows.
+    kAndWait,
+    // For a change a title's own call makes, at once there.
+    kOnCallingThread,
+  };
+  // tracking_id: the player who is the last of the users now, to tell everyone
+  // no sooner than the title's frames say so.
   void AnnounceBindings(std::vector<uint32_t> user_indices,
-                        bool on_calling_thread = false);
+                        Announce how = Announce::kLater,
+                        uint32_t tracking_id = 0);
+  // Waits until the title has handed over a frame with the player as the user,
+  // and two more: by then it has taken that one in itself.
+  void WaitForUserInFrames(uint32_t tracking_id, uint32_t user_index);
 
   // The last answer for each tracking ID.
   struct MatchAnswer {
@@ -161,9 +193,22 @@ class NuiIdentity {
   };
   MatchTally match_tallies_[6] = {};
   uint64_t match_tally_clock_ = 0;
-  // The enrollment asked for and not answered yet.
-  uint32_t pending_tracking_id_ = 0;
-  uint32_t pending_user_index_ = kNoUser;
+  // What RunSignIn is to do.
+  struct SignInRequest {
+    uint32_t tracking_id;
+    uint32_t user_index = XUserIndexAny;
+    uint32_t release_user_index;
+  };
+  SignInRequest sign_in_request_ = {};
+  // What the title is asked and hasn't answered yet: the message the answer
+  // comes with, or 0 for nothing.
+  struct Question {
+    uint32_t answer_message;
+    uint32_t tracking_id;
+    uint32_t result;
+    uint32_t slot;
+  };
+  Question question_ = {};
   object_ref<XHostThread> request_thread_;
   // Our threads that may be in the title's code, and whether it is going.
   std::atomic<uint32_t> threads_running_{0};

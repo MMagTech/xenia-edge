@@ -137,6 +137,8 @@ NuiHud::GuideGestureResult NuiHud::OnSkeletonFrame(const uint8_t* message,
     Skeleton& skeleton = skeletons_[i];
     skeleton.state = xe::load_and_swap<uint32_t>(data);
     skeleton.tracking_id = xe::load_and_swap<uint32_t>(data + 4);
+    skeleton.enrollment_index = xe::load_and_swap<uint32_t>(data + 8);
+    skeleton.user_index = xe::load_and_swap<uint32_t>(data + 12);
     skeleton.quality_flags =
         xe::load_and_swap<uint32_t>(data + kQualityFlagsOffset);
     for (int j = 0; j < kJointCount; ++j) {
@@ -419,6 +421,33 @@ NuiHud::~NuiHud() {
 uint32_t NuiHud::cursor_tracking_id() {
   std::lock_guard<std::mutex> lock(mutex_);
   return cursor_tracking_id_;
+}
+
+bool NuiHud::GetEnrollmentIndex(uint32_t tracking_id, uint32_t& index_out) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  for (const Skeleton& skeleton : skeletons_) {
+    if (tracking_id && skeleton.tracking_id == tracking_id) {
+      index_out = skeleton.enrollment_index;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool NuiHud::GetUserIndex(uint32_t tracking_id, uint32_t& user_index_out) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  for (const Skeleton& skeleton : skeletons_) {
+    if (tracking_id && skeleton.tracking_id == tracking_id) {
+      user_index_out = skeleton.user_index;
+      return true;
+    }
+  }
+  return false;
+}
+
+uint32_t NuiHud::frame_count() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return frames_;
 }
 
 bool NuiHud::GetHandCursor(uint32_t tracking_id, float& x_out, float& y_out) {
