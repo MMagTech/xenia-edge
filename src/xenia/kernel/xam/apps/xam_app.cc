@@ -594,7 +594,7 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       if (buffer_ptr) {
         const bool detect =
             cvars::kinect_guide_gesture &&
-            (guide_open || !kernel_state_->xam_state()->IsUIActive());
+            (guide_open || !kernel_state_->xam_state()->IsTitleCovered());
         const auto gesture = kernel_state_->nui_hud()->OnSkeletonFrame(
             buffer, buffer_length, detect,
             (kernel_state_->nui()->GetInitFlags() & 0x200) != 0);

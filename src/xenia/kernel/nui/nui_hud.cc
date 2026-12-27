@@ -55,7 +55,9 @@ constexpr uint32_t kQualityFlagsOffset = 432;
 constexpr uint32_t kTrackingStateTracked = 2;
 // NUI_SKELETON_POSITION_INDEX.
 constexpr int kShoulderCenter = 2;
+constexpr int kWristLeft = 6;
 constexpr int kHandLeft = 7;
+constexpr int kWristRight = 10;
 constexpr int kHandRight = 11;
 // The hand's reach, around a point just below the shoulders, that spans the
 // cursor's range: meters across and down.
@@ -110,6 +112,16 @@ static NuiHud::GuideGestureResult NoGesture(uint32_t frame) {
   NuiHud::GuideGestureResult result;
   result.frame = frame;
   return result;
+}
+
+void NuiHud::HideHands(uint8_t* frame) {
+  for (int i = 0; i < kSkeletonCount; ++i) {
+    uint8_t* states =
+        frame + kSkeletonsOffset + i * kSkeletonSize + kJointStatesOffset;
+    for (const int joint : {kWristLeft, kHandLeft, kWristRight, kHandRight}) {
+      xe::store_and_swap<uint32_t>(states + joint * 4, 0);
+    }
+  }
 }
 
 NuiHud::GuideGestureResult NuiHud::OnSkeletonFrame(const uint8_t* message,

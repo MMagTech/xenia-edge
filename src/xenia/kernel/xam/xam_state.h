@@ -65,6 +65,11 @@ class XamState {
   void SetContentRegisterCallback(uint32_t callback);
 
   bool IsUIActive() const { return is_xam_dialog_present_.load(); }
+  // Whether the controllers and the players' hands are for a screen over the
+  // title: the system's, or the box behind the dashboard's "Open Tray".
+  bool IsTitleCovered() const {
+    return IsUIActive() || is_tray_box_present_.load();
+  }
 
   uint32_t GetLanguageFallbackAddress(uint32_t index) const {
     return language_fallback_address_[index];
@@ -80,6 +85,10 @@ class XamState {
   std::atomic<bool> is_xam_dialog_present_ = false;
   // Set with it while the sign-in screen for a Kinect player is up.
   std::atomic<bool> is_kinect_signin_present_ = false;
+  // The box that asks about a disc is up. A console has none there, so the
+  // title isn't told of a system screen: the dashboard goes on listening, and
+  // "Xbox, close tray" closes it.
+  std::atomic<bool> is_tray_box_present_ = false;
 
   // Packet number of the last controller state the title read, per user,
   // which it keeps reading while xam's UI holds the input.

@@ -241,6 +241,7 @@ Read in the dashboard of system 17559: `dash.xex` (0x92......), its Kinect libra
 - **What can be said:** "Xbox" wakes it for 12 seconds, and then the words on the screen work by themselves. "Xbox" and a word in one breath works at any time. The words come from the tiles shown, and "go home", "go back", "next", "previous" and "cancel" are always known where they make sense (0x927B0D58, 0x92100798).
 - **How sure it has to be:** with "Xbox", 0.25 for the whole phrase and 0.10 for the word "Xbox"; a word by itself, 0.10 (0x92100F08, 0x927B1988).
 - While a system box is open, the dashboard ignores what it hears (0x927B5188).
+- **"Open Tray"** has no box on a console: the tray opens, and the tile turns into "Close Tray". Here a game is a file, so with Kinect on a box of ours asks first (`Emulator::ChangeDisc`). The dashboard isn't told of a system box, so it goes on listening, and "Xbox, close tray" closes ours. It still gets its skeleton frames, but `XamNuiPlayerEngagementUpdate` marks the hands and wrists in them as not seen: then it drops the hand (0x9E788C68) but keeps the player. Otherwise it goes on holding a hand over the tile behind the box, which closes the tray again.
 - **Pages made for a controller** can't be opened by hand alone. The dashboard asks xam for a message box of type 0x70000, which is the "use a controller" box, and opens the page once the box is answered (0x92333A88).
 
 ### The Guide gesture

@@ -864,7 +864,7 @@ std::string NuiPanelUI::Shortened(std::string text, float size,
 void NuiPanelUI::DrawTile(int32_t id, const Rect& rect, const TileLook& look) {
   const bool pressed = PlaceItem(id, rect);
   // Signing someone in by accident is worse than having to move once more.
-  TrackHand(id, rect, look.is_player);
+  TrackHand(id, rect, look.is_player || look.careful);
   DrawTileFace(rect, look, IsSelected(id));
   if (pressed) {
     OnTile(id);

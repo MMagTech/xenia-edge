@@ -150,7 +150,7 @@ dword_result_t XamInputGetState_entry(dword_t user_index, dword_t flags,
   {
     auto lock = input_system->lock();
     auto xam_state = kernel_state()->xam_state();
-    bool ui_active = xam_state->IsUIActive();
+    bool ui_active = xam_state->IsTitleCovered();
     result = input_system->GetState(
         user_index, !flags ? X_INPUT_FLAG::X_INPUT_FLAG_GAMEPAD : flags, state,
         ui_active);
@@ -219,7 +219,7 @@ dword_result_t XamInputGetKeystrokeEx_entry(
     return X_ERROR_SUCCESS;
   }
 
-  bool ui_active = kernel_state()->xam_state()->IsUIActive();
+  bool ui_active = kernel_state()->xam_state()->IsTitleCovered();
   // The dashboard's own reads also carry the host mouse to it.
   if (!(flags & kInputFlagSystem) &&
       kernel_state()->xam_state()->dash_mouse()->Update(keystroke, ui_active)) {

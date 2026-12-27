@@ -52,6 +52,7 @@
 #include "xenia/kernel/xam/title_image_device.h"
 #include "xenia/kernel/xam/ui/disc_swap_ui.h"
 #include "xenia/kernel/xam/ui/nui_disc_ui.h"
+#include "xenia/kernel/xam/ui/nui_tray_ui.h"
 #include "xenia/kernel/xam/xam_content_device.h"
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/kernel/xam/xam_state.h"
@@ -944,25 +945,64 @@ void Emulator::ChangeDisc() {
     kernel_state_->smc()->SetTrayState(X_DVD_TRAY_STATE::CLOSED);
     picking_disc_ = false;
   };
+  const auto pick = [this, close_tray, launch]() {
+    const std::filesystem::path path = disc_picker_();
+    // The pick is dropped for a title launched meanwhile. A launch under way
+    // holds the lock while it waits on this thread.
+    std::unique_lock<std::recursive_mutex> lock(launch_mutex_,
+                                                std::try_to_lock);
+    if (!lock.owns_lock() || relaunch_requests_.load() != launch) {
+      picking_disc_ = false;
+      return;
+    }
+    if (!path.empty()) {
+      InsertDisc(path);
+    }
+    close_tray();
+  };
+  // Neither a hand nor a controller can work the window the disc is picked in,
+  // so with Kinect on it only opens when the player asks for it.
+  const auto ask = [this, close_tray, launch, pick]() {
+    if (relaunch_requests_.load() != launch) {
+      picking_disc_ = false;
+      return;
+    }
+    kernel_state_->xam_state()->is_tray_box_present_ = true;
+    auto* box =
+        new kernel::xam::ui::NuiTrayUI(imgui_drawer_, input_system_.get());
+    close_tray_box_ = [box]() { box->RequestClose(); };
+    box->set_close_callback([this, box, close_tray, launch, pick]() {
+      const bool browse = box->browse();
+      close_tray_box_ = nullptr;
+      kernel_state_->xam_state()->is_tray_box_present_ = false;
+      XELOGI("Open Tray: {}", browse ? "browsing files" : "back");
+      if (relaunch_requests_.load() != launch) {
+        picking_disc_ = false;
+      } else if (!browse ||
+                 // Not from here, as the box is still being drawn.
+                 !display_window_->app_context().CallInUIThreadDeferred(pick)) {
+        close_tray();
+      }
+    });
+  };
+  const bool asks = imgui_drawer_ && kernel::xam::ui::NuiTrayUI::IsUsed();
   if (!disc_picker_ || !display_window_ ||
       !display_window_->app_context().CallInUIThread(
-          [this, close_tray, launch]() {
-            const std::filesystem::path path = disc_picker_();
-            // The pick is dropped for a title launched meanwhile. A launch
-            // under way holds the lock while it waits on this thread.
-            std::unique_lock<std::recursive_mutex> lock(launch_mutex_,
-                                                        std::try_to_lock);
-            if (!lock.owns_lock() || relaunch_requests_.load() != launch) {
-              picking_disc_ = false;
-              return;
-            }
-            if (!path.empty()) {
-              InsertDisc(path);
-            }
-            close_tray();
-          })) {
+          asks ? std::function<void()>(ask) : pick)) {
     close_tray();
   }
+}
+
+void Emulator::CloseTrayBox() {
+  if (!picking_disc_ || !display_window_) {
+    return;
+  }
+  display_window_->app_context().CallInUIThread([this]() {
+    if (close_tray_box_) {
+      XELOGI("Open Tray: the title closes the tray");
+      close_tray_box_();
+    }
+  });
 }
 
 void Emulator::EjectDisc() {

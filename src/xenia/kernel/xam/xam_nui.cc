@@ -27,6 +27,7 @@
 #include "xenia/kernel/nui.h"
 #include "xenia/kernel/nui/kinect_camera.h"
 #include "xenia/kernel/nui/nui_data_store.h"
+#include "xenia/kernel/nui/nui_hud.h"
 #include "xenia/kernel/nui/nui_identity.h"
 #include "xenia/kernel/nui/pscam_device.h"
 #include "xenia/kernel/util/shim_utils.h"
@@ -1502,6 +1503,13 @@ void XamNuiPlayerEngagementUpdate_entry(
       frame_ptr.as<uint8_t*>(), engaged_tracking_id, out);
   if (!frame_ptr) {
     return;
+  }
+  // Ours, as a console has no box there. The dashboard looks for the hand in
+  // this frame next, and would hold it over the tile behind the box, by now
+  // "Close Tray". It drops a hand when neither the hand nor the wrist is seen
+  // (dashnui 17559 0x9E788C68), and the player stays engaged.
+  if (kernel_state()->xam_state()->is_tray_box_present_) {
+    nui::NuiHud::HideHands(frame_ptr.as<uint8_t*>());
   }
   // Which step a system app's Kinect screen reached: a change in how many
   // players it is told are tracked, the first times.

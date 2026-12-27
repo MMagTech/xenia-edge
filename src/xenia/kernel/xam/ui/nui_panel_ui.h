@@ -123,6 +123,8 @@ class NuiPanelUI : public XamGamepadDialog {
     xe::ui::ImmediateTexture* picture = nullptr;
     // In the top right corner, such as "On".
     std::string state;
+    // No short move of a hand is enough to choose it.
+    bool careful = false;
   };
 
   // A button of a controller, and what it does.

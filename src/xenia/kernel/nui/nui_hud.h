@@ -56,6 +56,9 @@ class NuiHud {
                                      bool detect_guide_gesture = false,
                                      bool seated = false);
 
+  // Marks every player's hands and wrists in a skeleton frame as not seen.
+  static void HideHands(uint8_t* frame);
+
   // Message 0x2B001 (xam 0x816AC460, 0x81809708): no Guide gesture counts
   // for that long, and holds so far start again.
   void HoldBackGuideGesture(uint32_t ms);

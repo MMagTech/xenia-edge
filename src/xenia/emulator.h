@@ -562,7 +562,10 @@ class Emulator {
   // Swaps the disc in the drive for one the app picks, leaving the drive empty
   // when it picks none. Returns with the drive empty while the app picks and
   // closes the tray when it's done.
+  // With Kinect on, a box first asks whether to pick one.
   void ChangeDisc();
+  // Closes that box, if it is up, as going back in it does.
+  void CloseTrayBox();
   // Takes whatever disc is in the drive out of it.
   void EjectDisc();
   // Asked on the UI thread for the disc to put in the drive. An empty path
@@ -722,6 +725,8 @@ class Emulator {
   DiscPicker disc_picker_;
   Downloader downloader_;
   std::atomic<bool> picking_disc_{false};
+  // Closes the box that asks about a disc. UI thread. Empty while it isn't up.
+  std::function<void()> close_tray_box_;
   // Set by the UI, cleared by whichever thread launches.
   mutable std::mutex running_xbe_mutex_;
   std::optional<vfs::XbeMetadata> running_xbe_;
