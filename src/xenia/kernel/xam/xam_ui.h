@@ -99,6 +99,9 @@ class KinectCursor {
     position = ImVec2(pos_x_, pos_y_);
     return active_;
   }
+  // Whether a hand is there, and not below all it can point at, as that of an
+  // arm that hangs down is.
+  bool is_raised() const { return active_ && !is_lowered_; }
   // Whether a hand is there, but has yet to move before it can choose.
   bool waits_for_move() const { return active_ && waits_for_move_; }
   // Has the hand move again before it can choose, unless it could at once.
@@ -133,6 +136,7 @@ class KinectCursor {
   // The button under the hand when the dialog opened.
   int32_t first_hover_ = -1;
   bool waits_for_move_ = false;
+  bool is_lowered_ = false;
   float rest_x_ = 0.0f;
   float rest_y_ = 0.0f;
   std::chrono::steady_clock::time_point last_rest_;

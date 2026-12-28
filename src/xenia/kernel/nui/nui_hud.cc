@@ -55,20 +55,18 @@ constexpr uint32_t kQualityFlagsOffset = 432;
 constexpr uint32_t kTrackingStateTracked = 2;
 // NUI_SKELETON_POSITION_INDEX.
 constexpr int kShoulderCenter = 2;
+constexpr int kHead = 3;
 constexpr int kWristLeft = 6;
 constexpr int kHandLeft = 7;
 constexpr int kWristRight = 10;
 constexpr int kHandRight = 11;
-// The hand's reach, around a point just below the shoulders, that spans the
-// cursor's range: meters across and down.
-constexpr float kReachX = 0.5f;
-constexpr float kReachY = 0.4f;
-constexpr float kCenterBelowShoulders = 0.15f;
-// A hand has to be this much further forward than the other to take over.
-constexpr float kHandSwitchDistance = 0.1f;
 // Not asked for longer than this, the cursor starts anew at the hand.
 constexpr auto kCursorTimeout = std::chrono::seconds(1);
-constexpr auto kFrameTimeout = std::chrono::milliseconds(300);
+// No cursor without a hand for longer than this.
+constexpr auto kHandTimeout = std::chrono::milliseconds(300);
+// Another player's hand moves the cursor once the last one's has been gone for
+// this many frames: tracking drops a player for one now and then.
+constexpr int kOtherPlayerFrames = 5;
 
 // The Kinect Guide gesture, as xam 17559 looks for it (0x816AC688 and the
 // functions it calls). Its settings, set once at 0x81809558.
@@ -106,6 +104,10 @@ constexpr float kGuideLeanMax = 9.0f;           // 0x81AD21A8
 // Ours: one stall in the title's frames doesn't count as held time.
 constexpr float kGuideFrameMaxMs = 100.0f;
 constexpr float kDegrees = 3.14159265f / 180.0f;
+
+double CursorSeconds(std::chrono::steady_clock::time_point time) {
+  return std::chrono::duration<double>(time.time_since_epoch()).count();
+}
 }  // namespace
 
 static NuiHud::GuideGestureResult NoGesture(uint32_t frame) {
@@ -157,6 +159,9 @@ NuiHud::GuideGestureResult NuiHud::OnSkeletonFrame(const uint8_t* message,
   }
   LogKinectTiming("skeleton", tracked);
   LogSkeletons();
+  if (frame_time_ - cursor_asked_time_ <= kCursorTimeout) {
+    MoveCursor();
+  }
 
   // xam times the frames itself, in ms (0x816AC688).
   float dt_ms = 0.0f;
@@ -450,77 +455,75 @@ uint32_t NuiHud::frame_count() {
   return frames_;
 }
 
+const NuiHud::Skeleton* NuiHud::FindPlayer(uint32_t tracking_id) const {
+  for (const Skeleton& skeleton : skeletons_) {
+    if (skeleton.state == kTrackingStateTracked &&
+        (!tracking_id || skeleton.tracking_id == tracking_id)) {
+      return &skeleton;
+    }
+  }
+  return nullptr;
+}
+
+void NuiHud::MoveCursor() {
+  cursor_frame_time_ = frame_time_;
+  // The player asked for, else the one the cursor followed, else the first.
+  const Skeleton* player =
+      cursor_asked_id_ ? FindPlayer(cursor_asked_id_) : nullptr;
+  if (!player && cursor_tracking_id_) {
+    player = FindPlayer(cursor_tracking_id_);
+  }
+  if (player) {
+    cursor_missing_frames_ = 0;
+  } else {
+    player = FindPlayer(0);
+    if (!player || (cursor_.has_position() &&
+                    ++cursor_missing_frames_ < kOtherPlayerFrames)) {
+      return;
+    }
+    cursor_missing_frames_ = 0;
+  }
+  if (player->tracking_id != cursor_tracking_id_) {
+    cursor_tracking_id_ = player->tracking_id;
+    cursor_.NewPlayer();
+  }
+  const auto joint = [player](int index) {
+    const Joint& joint = player->joints[index];
+    return HandCursor::Joint{joint.x, joint.y, joint.z, joint.state};
+  };
+  if (cursor_.AddBody(
+          {joint(kHead), joint(kShoulderCenter), joint(kShoulderLeft),
+           joint(kShoulderRight), joint(kHandLeft), joint(kHandRight)},
+          CursorSeconds(frame_time_))) {
+    cursor_hand_time_ = frame_time_;
+  }
+}
+
 bool NuiHud::GetHandCursor(uint32_t tracking_id, float& x_out, float& y_out) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (std::chrono::steady_clock::now() - frame_time_ > kFrameTimeout) {
-    return false;
-  }
-  const Skeleton* skeleton = nullptr;
-  for (const Skeleton& candidate : skeletons_) {
-    if (candidate.state != kTrackingStateTracked) {
-      continue;
-    }
-    if (candidate.tracking_id == tracking_id) {
-      skeleton = &candidate;
-      break;
-    }
-    // Otherwise the player the cursor followed, else the first one.
-    if (!skeleton || candidate.tracking_id == cursor_tracking_id_) {
-      skeleton = &candidate;
-    }
-  }
-  if (!skeleton) {
-    return false;
-  }
-  if (skeleton->tracking_id != cursor_tracking_id_) {
-    cursor_tracking_id_ = skeleton->tracking_id;
-    cursor_hand_ = -1;
-  }
-  const Joint& shoulders = skeleton->joints[kShoulderCenter];
-  const Joint& left = skeleton->joints[kHandLeft];
-  const Joint& right = skeleton->joints[kHandRight];
-  // The hand held out further toward the sensor points.
-  const bool left_seen = left.state != 0;
-  const bool right_seen = right.state != 0;
-  if (!left_seen && !right_seen) {
-    return false;
-  }
-  int hand = cursor_hand_;
-  if (hand < 0 || (hand == kHandLeft ? !left_seen : !right_seen)) {
-    hand = !left_seen         ? kHandRight
-           : !right_seen      ? kHandLeft
-           : left.z < right.z ? kHandLeft
-                              : kHandRight;
-  } else {
-    const Joint& current = skeleton->joints[hand];
-    const Joint& other = hand == kHandLeft ? right : left;
-    if (other.state != 0 && other.z < current.z - kHandSwitchDistance) {
-      hand = hand == kHandLeft ? kHandRight : kHandLeft;
-    }
-  }
-  const Joint& pointing = skeleton->joints[hand];
   const auto now = std::chrono::steady_clock::now();
-  if (hand != cursor_hand_ || now - cursor_asked_time_ > kCursorTimeout) {
-    cursor_hand_ = hand;
+  // For another player in view it starts at their hand, or a box would take the
+  // cursor's way there for a hand that moves.
+  if (now - cursor_asked_time_ > kCursorTimeout ||
+      now - cursor_hand_time_ > kHandTimeout ||
+      (tracking_id && tracking_id != cursor_asked_id_ &&
+       tracking_id != cursor_tracking_id_ && FindPlayer(tracking_id))) {
     cursor_.Reset();
-    cursor_frame_time_ = {};
   }
-  if (cursor_frame_time_ != frame_time_) {
-    // No farther than the cursor's range, or it would take its time to come
-    // back from outside.
-    cursor_.AddPosition(
-        {std::clamp(pointing.x - shoulders.x, kReachX * -0.5f, kReachX * 0.5f),
-         std::clamp(pointing.y - (shoulders.y - kCenterBelowShoulders),
-                    kReachY * -0.5f, kReachY * 0.5f)},
-        std::chrono::duration<float>(frame_time_ - cursor_frame_time_).count(),
-        pointing.state == 1);
-    cursor_frame_time_ = frame_time_;
-  }
-  const HandCursor::Position shown = cursor_.Advance(
-      std::chrono::duration<float>(now - cursor_asked_time_).count());
+  const bool is_first = now - cursor_asked_time_ > kCursorTimeout ||
+                        tracking_id != cursor_asked_id_;
   cursor_asked_time_ = now;
-  x_out = std::clamp(0.5f + shown.x / kReachX, 0.0f, 1.0f);
-  y_out = std::clamp(0.5f - shown.y / kReachY, 0.0f, 1.0f);
+  cursor_asked_id_ = tracking_id;
+  if (!cursor_.has_position() && now - frame_time_ <= kHandTimeout &&
+      (is_first || cursor_frame_time_ != frame_time_)) {
+    MoveCursor();
+  }
+  if (!cursor_.has_position()) {
+    return false;
+  }
+  const HandCursor::Position shown = cursor_.At(CursorSeconds(now));
+  x_out = std::clamp(0.5f + shown.x / HandCursor::kReachX, 0.0f, 1.0f);
+  y_out = std::clamp(0.5f - shown.y / HandCursor::kReachY, 0.0f, 1.0f);
   return true;
 }
 

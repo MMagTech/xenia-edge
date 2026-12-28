@@ -258,6 +258,24 @@ void NuiPanelUI::OnDraw(ImGuiIO& io) {
     } else {
       selected_is_gone_ = !selected_is_drawn_;
     }
+    // With a hand that points at nothing no tile is lit, until a controller or
+    // the keyboard is used. A lowered hand doesn't point.
+    const bool hand_points =
+        kinect_cursor_.is_raised() && !kinect_cursor_.waits_for_move();
+    bool key_is_down = false;
+    for (int32_t key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_MouseLeft;
+         ++key) {
+      key_is_down |= ImGui::IsKeyDown(ImGuiKey(key));
+    }
+    if (key_is_down) {
+      hand_leads_ = false;
+    } else if (kinect_cursor_.hovered() >= 0 ||
+               (hand_points && !hand_has_pointed_)) {
+      hand_leads_ = true;
+    }
+    hand_has_pointed_ |= hand_points;
+    selected_is_lit_ = !hand_points || !hand_leads_ ||
+                       kinect_cursor_.hovered() >= 0 || pointed_tile_ >= 0;
     if (held >= 0 && !IsClosing()) {
       OnHandTile(held);
     }

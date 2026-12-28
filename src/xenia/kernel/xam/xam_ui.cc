@@ -420,6 +420,9 @@ void KinectCursor::BeginFrame() {
   pos_x_ = window_pos.x + (x * 1.4f - 0.2f) * window_size.x;
   pos_y_ = window_pos.y + (y * 1.4f - 0.2f) * window_size.y;
   window_height_ = window_size.y;
+  // Well below the dialog. The cursor is slow over the last bit to the end of
+  // its range.
+  is_lowered_ = y >= 0.95f;
   active_ = true;
 }
 
@@ -431,11 +434,16 @@ void KinectCursor::TrackRect(int32_t id, const ImVec2& min, const ImVec2& max,
   if (held_ >= 0 && hovered_ == held_) {
     return;
   }
-  // No hand is still: the item it is on keeps it for as long as the ring around
-  // the hand touches it, even over the next one, so that a tremble doesn't
-  // start the hold over, or count as having left the button the dialog opened
-  // under.
-  const float margin = id == held_ || id == stale_hover_ ? radius_ : 0.0f;
+  // No hand is still: the item it is on keeps it a little outside too, so that
+  // a tremble doesn't start the hold over. By less than what is between two
+  // tiles, or the ring would fill with the hand clearly on none of them. And by
+  // the whole ring for the button the dialog opened under, as long as it can't
+  // be chosen, or a tremble would count as having left it.
+  const bool is_stale =
+      id == stale_hover_ && (waits_for_move_ || start_ == Start::kAfterLeaving);
+  const float margin = is_stale      ? radius_
+                       : id == held_ ? radius_ * 0.25f
+                                     : 0.0f;
   if (pos_x_ >= min.x - margin && pos_x_ < max.x + margin &&
       pos_y_ >= min.y - margin && pos_y_ < max.y + margin) {
     hovered_ = id;

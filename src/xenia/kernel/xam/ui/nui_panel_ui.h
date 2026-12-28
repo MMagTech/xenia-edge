@@ -253,7 +253,9 @@ class NuiPanelUI : public XamGamepadDialog {
   bool PlaceItem(int32_t id, const Rect& rect, bool enabled = true);
   // Has a hand choose the tile while it is over the place.
   void TrackHand(int32_t id, const Rect& rect, bool careful = false);
-  bool IsSelected(int32_t id) const { return selected_tile_ == id; }
+  bool IsSelected(int32_t id) const {
+    return selected_is_lit_ && selected_tile_ == id;
+  }
   // By the mouse. Once the tile is placed.
   bool IsPointedAt(int32_t id) const { return pointed_tile_ == id; }
   // lit: green without being selected, for something switched on.
@@ -298,6 +300,12 @@ class NuiPanelUI : public XamGamepadDialog {
   // didn't.
   bool selected_is_drawn_ = false;
   bool selected_is_gone_ = false;
+  // Whether it is drawn so: not with a hand that points beside every tile.
+  bool selected_is_lit_ = true;
+  // Whether a hand was used last, not a controller or the keyboard, and whether
+  // one has pointed at anything since the panel came up.
+  bool hand_leads_ = false;
+  bool hand_has_pointed_ = false;
   // A mouse that hasn't moved since the panel or its page came up selects
   // nothing, and its first click only selects: a second click on what opened a
   // panel would choose whatever has come up there.

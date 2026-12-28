@@ -121,16 +121,26 @@ class NuiHud {
   // Appends the tracked skeletons to kinect_skeleton_log, if it's set.
   void LogSkeletons();
 
+  // The tracked player with the ID, or the first one for 0. Null if there is
+  // none. With the mutex held.
+  const Skeleton* FindPlayer(uint32_t tracking_id) const;
+  // Takes the cursor to its player's hand in the last frame. With the mutex
+  // held.
+  void MoveCursor();
+
   std::mutex mutex_;
   Skeleton skeletons_[kSkeletonCount] = {};
   std::chrono::steady_clock::time_point frame_time_;
-  // The cursor's player and hand, when it was last asked for, and the frame it
-  // has the hand's position from.
-  uint32_t cursor_tracking_id_ = 0;
-  int cursor_hand_ = -1;
-  HandCursor cursor_;
+  // The player the cursor was last asked for and when, whose hand it follows
+  // and for how many frames they have been gone, the frame it has seen last and
+  // the last one with the hand in it.
+  uint32_t cursor_asked_id_ = 0;
   std::chrono::steady_clock::time_point cursor_asked_time_;
+  uint32_t cursor_tracking_id_ = 0;
+  int cursor_missing_frames_ = 0;
+  HandCursor cursor_;
   std::chrono::steady_clock::time_point cursor_frame_time_;
+  std::chrono::steady_clock::time_point cursor_hand_time_;
 
   GuideSlot guide_slots_[kSkeletonCount];
   std::chrono::steady_clock::time_point guide_frame_time_;
