@@ -1072,8 +1072,8 @@ static bool DashboardHadThisBody(const ppc_context_t& ctx) {
   std::lock_guard<std::mutex> lock(mutex);
   const uint8_t* frame = kernel_memory()->TranslateVirtual(kFrame);
   const uint32_t now = Clock::QueryGuestUptimeMillis();
-  const bool had = now - last_ms < kLongestMs &&
-                   !std::memcmp(last, frame, kFrameSize);
+  const bool had =
+      now - last_ms < kLongestMs && !std::memcmp(last, frame, kFrameSize);
   if (!had) {
     std::memcpy(last, frame, kFrameSize);
     last_ms = now;
