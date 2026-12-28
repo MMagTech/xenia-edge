@@ -6,6 +6,26 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## 2026-12-27: The hand circle goes by the console's rules
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).
+
+Tried on a TV with a real Kinect, model 1414, by one person, standing, in the "Open Tray" box. Not in a release yet.
+
+### What you'll notice
+
+- **The hand circle in our own screens is calmer.** The Kinect Guide, "Open Tray" and the other boxes. It follows the hand a little later than before, as the hand in a game does.
+- **You point beside you, not across your chest.** The middle of the screen is your hand in front of the shoulder of the arm you point with, a bit to the outside. Before, it was in front of your chest, and that is where the Kinect loses a hand most often: the circle shook and jumped there.
+- **A tile lets go sooner.** With your hand clearly beside a tile its ring stops, and with a raised hand beside every tile none is lit.
+
+### Technical changes
+
+- **The cursor's filter is the console routine's** (dashnui.xex 0x9E781CC8, the same code in games), with its own numbers: shoulders and head held while they move under 5 cm, a weighted sum of each hand's last 10 positions, a step that counts by its length against 14.3 cm for each meter the player stands beyond half a meter, four times that for a hand tracked in one or none of the last three bodies, and a hand that isn't tracked stays where it was. The 1 Euro filter is gone. On a made-up hand the filtered positions are the routine's own to a tenth of a millimeter while the hand is tracked, and up to 6 mm off for a few bodies after a guessed one.
+- **Once for each new body,** not once for each picture drawn; between bodies the cursor glides.
+- **The zone's middle is 12 cm outside the pointing arm's own held shoulder.** The console's zone is turned outward by 15 degrees from that shoulder (0x9E77EC28). One player standing, two sittings: within 10 cm of the middle of the body the hand was over 2 cm off its path in 9 to 15 bodies of 100, on its own side in 1 to 6.
+- **Ours still:** the zone is in meters (50 by 40 cm), the hand held farther toward the sensor points, and the other takes over after five bodies 10 cm farther forward. A player who is gone for one frame keeps the cursor.
+- Games and the dashboard run their own copy of the routine and are not changed by this.
+
 ## 2026-12-27: Five fixes, for `kinect-0.2`
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16). [All changes](https://github.com/MMagTech/xenia-edge/compare/ab6dcb131...56b6195ef)
