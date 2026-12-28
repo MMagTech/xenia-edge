@@ -12,6 +12,7 @@
 #include "xenia/hid/input.h"
 #include "xenia/hid/input_system.h"
 #include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/nui.h"
 #include "xenia/kernel/usb_microphone.h"
 #include "xenia/kernel/util/shim_utils.h"
 #include "xenia/kernel/xam/test_input_script.h"
@@ -240,6 +241,10 @@ dword_result_t XamInputGetKeystrokeEx_entry(
     while (true) {
       X_RESULT result =
           input_system->GetKeystroke(user, flags, keystroke, ui_active);
+      if (result == X_ERROR_SUCCESS &&
+          (keystroke->flags & hid::X_INPUT_KEYSTROKE_KEYDOWN)) {
+        kernel_state()->nui()->PutHandsAway();
+      }
       if (result != X_ERROR_SUCCESS || (flags & kInputFlagSystem) ||
           keystroke->virtual_key != uint16_t(ui::VirtualKey::kXInputPadGuide)) {
         return result;

@@ -403,11 +403,32 @@ void MessageBoxDialog::OnDraw(ImGuiIO& io) {
   }
 }
 
+// Whether anything on a controller is pressed, as far as a dialog hears of it.
+static bool IsControllerUsed() {
+  for (int key = ImGuiKey_GamepadStart; key <= ImGuiKey_GamepadRStickDown;
+       ++key) {
+    if (ImGui::IsKeyDown(ImGuiKey(key))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void KinectCursor::BeginFrame() {
   active_ = false;
   hovered_ = -1;
   hovered_careful_ = false;
+  // The dashboard isn't told of a button pressed in a dialog.
+  auto* nui = kernel_state()->nui();
+  if (IsControllerUsed()) {
+    nui->PutHandsAway();
+  }
   if (!enabled_) {
+    return;
+  }
+  put_away_ = nui->AreHandsAway();
+  if (put_away_) {
+    WaitForMove();
     return;
   }
   // The hand spans a little more than the dialog.
@@ -2694,6 +2715,8 @@ dword_result_t XamShowNuiGuideUI_entry(dword_t tracking_id, dword_t unk2) {
   }
   XELOGI("XamShowNuiGuideUI({:08X}, {:08X})", uint32_t(tracking_id),
          uint32_t(unk2));
+  // Asked for with the arm, so it is worked by hand too.
+  kernel_state()->nui()->BringHandsBack();
   xam_state->is_xam_dialog_present_.store(true);
   kernel_state()->BroadcastNotification(kXNotificationSystemUI, true);
   if (!ShowNuiGuide(tracking_id, KinectCursor::Start::kAtOnce)) {

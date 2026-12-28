@@ -769,7 +769,7 @@ void NuiPanelUI::DrawFooter(
     std::string_view hand_help,
     std::initializer_list<ButtonHelp> button_help) const {
   const float y = size_.y - 52.0f;
-  if (kinect_cursor_.enabled()) {
+  if (kinect_cursor_.enabled() && !kinect_cursor_.is_put_away()) {
     WriteText(kMargin, y, 20.0f, kQuietTextColor,
               kinect_cursor_.waits_for_move() ? "Move your hand to choose"
                                               : hand_help);
@@ -787,7 +787,7 @@ void NuiPanelUI::DrawMoveHelp() const {
 }
 
 void NuiPanelUI::DrawSmallHelp(std::string_view hand_help) const {
-  if (kinect_cursor_.enabled()) {
+  if (kinect_cursor_.enabled() && !kinect_cursor_.is_put_away()) {
     WriteText(kMargin, size_.y - 44.0f, 18.0f, kQuietTextColor,
               kinect_cursor_.waits_for_move() ? "Move your hand to choose"
                                               : hand_help);

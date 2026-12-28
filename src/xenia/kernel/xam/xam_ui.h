@@ -78,6 +78,8 @@ class KinectCursor {
     start_ = start;
   }
   bool enabled() const { return enabled_; }
+  // Whether no hand is taken for now, as a controller is used on the dashboard.
+  bool is_put_away() const { return put_away_; }
 
   // Inside the dialog's window, before its buttons.
   void BeginFrame();
@@ -115,6 +117,7 @@ class KinectCursor {
 
  private:
   bool enabled_ = false;
+  bool put_away_ = false;
   uint32_t tracking_id_ = 0;
   bool active_ = false;
   float pos_x_ = 0.0f;

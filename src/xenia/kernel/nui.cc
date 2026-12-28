@@ -9,7 +9,9 @@
 
 #include "xenia/kernel/nui.h"
 #include "xenia/base/assert.h"
+#include "xenia/base/logging.h"
 #include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/title_id_utils.h"
 #include "xenia/xbox.h"
 
 namespace xe {
@@ -56,6 +58,21 @@ uint32_t NUIController::NuiHudCheck(uint64_t tracking_id) {
   };
   return X_ERROR_SUCCESS;
 };
+
+void NUIController::PutHandsAway() {
+  if (KernelState::shared()->title_id() != kDashboardID || !NuiInitialized()) {
+    return;
+  }
+  if (!hands_away_.exchange(true)) {
+    XELOGI("Kinect: a controller is used, no hand until the next wave");
+  }
+}
+
+void NUIController::BringHandsBack() { hands_away_ = false; }
+
+bool NUIController::AreHandsAway() const {
+  return hands_away_ && KernelState::shared()->title_id() == kDashboardID;
+}
 
 }  // namespace kernel
 }  // namespace xe

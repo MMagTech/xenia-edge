@@ -10,6 +10,7 @@
 #ifndef XENIA_KERNEL_NUI_H_
 #define XENIA_KERNEL_NUI_H_
 
+#include <atomic>
 #include <cstdint>
 #include "xenia/base/byte_order.h"
 
@@ -55,11 +56,20 @@ class NUIController {
   void SetSessionId(uint64_t id);
   uint32_t NuiHudCheck(uint64_t tracking_id);
 
+  // Ours: a button on a controller puts the hands on the dashboard away, its
+  // own and those of our screens over it, until somebody waves. A console's
+  // dashboard ends its hand with a button too, but gives it back by itself when
+  // a system screen closes. Only on the dashboard, and only with Kinect on.
+  void PutHandsAway();
+  void BringHandsBack();
+  bool AreHandsAway() const;
+
  private:
   uint32_t nui_data_ptr = 0x1;  // Meant to be a ptr to a larger structure
   char nui_unknown_2 = 0x1;     // exists at 0x50 within nui data structure
   uint32_t engaged_tracking_id =
       0x0;  // exists at 0x118 within nui data structure
+  std::atomic<bool> hands_away_ = false;
   uint64_t session_id = 0x0;
   uint32_t tilt_callback_ = 0x0;
   uint32_t tilt_status_listener_ = 0x0;

@@ -1189,6 +1189,8 @@ dword_result_t XamNuiHudSetEngagedTrackingID_entry(dword_t id) {
       XELOGI("Kinect: player {} now has the title's hand cursor", uint32_t(id));
     }
     nui_->SetEngagedTrackingId(id);
+    // The dashboard only does this for a wave (dash.xex 17559 0x92184108).
+    nui_->BringHandsBack();
   }
 
   return X_STATUS_SUCCESS;
@@ -1565,8 +1567,13 @@ static void SteadyHands(uint8_t* frame) {
 void XamNuiPlayerEngagementUpdate_entry(
     lpvoid_t frame_ptr, dword_t engaged_tracking_id,
     pointer_t<X_NUI_PLAYER_ENGAGEMENT_UPDATE> out) {
-  const uint32_t tracked_count = UpdatePlayerEngagement(
-      frame_ptr.as<uint8_t*>(), engaged_tracking_id, out);
+  // Ours: after a button on a controller nobody has the hand until the next
+  // wave. Told that its player isn't in the picture, the dashboard ends the
+  // hand and looks for a wave (dash.xex 17559 0x92184108, 0x921820C8).
+  const bool hands_away = kernel_state()->nui()->AreHandsAway();
+  const uint32_t engaged_id = hands_away ? 0 : uint32_t(engaged_tracking_id);
+  const uint32_t tracked_count =
+      UpdatePlayerEngagement(frame_ptr.as<uint8_t*>(), engaged_id, out);
   if (!frame_ptr) {
     return;
   }
@@ -1576,8 +1583,9 @@ void XamNuiPlayerEngagementUpdate_entry(
   // Ours, as a console has no box there. The dashboard looks for the hand in
   // this frame next, and would hold it over the tile behind the box, by now
   // "Close Tray". It drops a hand when neither the hand nor the wrist is seen
-  // (dashnui 17559 0x9E788C68), and the player stays engaged.
-  if (kernel_state()->xam_state()->is_tray_box_present_) {
+  // (dashnui 17559 0x9E788C68), and the player stays engaged. With the hands
+  // away it holds none, and has to see a wave.
+  if (kernel_state()->xam_state()->is_tray_box_present_ && !hands_away) {
     nui::NuiHud::HideHands(frame_ptr.as<uint8_t*>());
   }
   // Which step a system app's Kinect screen reached: a change in how many
@@ -1590,6 +1598,16 @@ void XamNuiPlayerEngagementUpdate_entry(
            tracked_count, last_count, uint32_t(engaged_tracking_id));
   }
   last_count = tracked_count;
+  // Whose hand the dashboard follows.
+  static uint32_t last_engaged = 0;
+  static uint32_t engaged_logged = 0;
+  if (engaged_tracking_id != last_engaged && engaged_logged < 64) {
+    ++engaged_logged;
+    XELOGI("XamNuiPlayerEngagementUpdate: engaged {:X} (was {:X}){}",
+           uint32_t(engaged_tracking_id), last_engaged,
+           hands_away ? ", put away" : "");
+  }
+  last_engaged = engaged_tracking_id;
 }
 DECLARE_XAM_EXPORT1(XamNuiPlayerEngagementUpdate, kNone, kImplemented);
 

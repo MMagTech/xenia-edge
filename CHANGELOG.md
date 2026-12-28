@@ -6,7 +6,7 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
-## 2026-12-28: "Browse files" is grayed out
+## 2026-12-28: A controller puts the hand away, and "Browse files" is grayed out
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).
 
@@ -15,10 +15,12 @@ Not tried on a TV yet, only in hidden runs with a drawn person and a made-up con
 ### What you'll notice
 
 - **"Browse files" in the "Open Tray" box is grayed out.** A hand or a controller can't choose it any more, as the file window it opens can't be closed with either. A keyboard or a mouse chooses it as before.
+- **On the dashboard a button on a controller puts your hand away until you wave.** Before, the hand circle came up in the "Open Tray" box, on the Profile page and in our other screens there even if you had never waved, and could choose something while you held the controller. Games are not changed.
 
 ### Technical changes
 
 - **A tile can be for a keyboard or a mouse only** (`TileLook::keyboard_only`). It takes no hand, a controller's focus passes it by, and a controller's A does nothing on it if a keyboard had left the focus there.
+- **The hand after a button.** The console's dashboard ends its hand with a button too, but gives it back when a system screen closes, and isn't told of a button pressed in one. From a button to the next wave `XamNuiPlayerEngagementUpdate` now tells it that its player isn't in the picture, and our own screens over the dashboard take no hand. It keeps its skeleton frames under them meanwhile, so that it sees a wave there too. Ours, not the console's way, and only for the dashboard (title ID FFFE07D1).
 
 ## 2026-12-27: A calmer hand on the dashboard
 
