@@ -24,9 +24,7 @@ namespace nui {
 // that is about to look for them there. The title's own tracking has a hand
 // somewhere else for a moment, dozens of times a minute when the player sits.
 // The dashboard's hand routine (dashnui.xex 0x9E781CC8) has a rule against
-// that, but it can't work there: the dashboard runs the routine for every
-// picture it draws, so with the same body twice, and the rule needs the body
-// before and the one after next to each other.
+// that (0x9E785C30), which works only with each body handed to it once.
 //
 // Ours, a console has nothing like it: a hand that is off its way is put back
 // where it was for one body, with its wrist and elbow. If the next body has it
