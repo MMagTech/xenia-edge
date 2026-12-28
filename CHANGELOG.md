@@ -6,6 +6,20 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## 2026-12-28: "Browse files" is grayed out
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).
+
+Not tried on a TV yet, only in hidden runs with a drawn person and a made-up controller. Not in a release yet.
+
+### What you'll notice
+
+- **"Browse files" in the "Open Tray" box is grayed out.** A hand or a controller can't choose it any more, as the file window it opens can't be closed with either. A keyboard or a mouse chooses it as before.
+
+### Technical changes
+
+- **A tile can be for a keyboard or a mouse only** (`TileLook::keyboard_only`). It takes no hand, a controller's focus passes it by, and a controller's A does nothing on it if a keyboard had left the focus there.
+
 ## 2026-12-27: A calmer hand on the dashboard
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).

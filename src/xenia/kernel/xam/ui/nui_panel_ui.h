@@ -125,6 +125,9 @@ class NuiPanelUI : public XamGamepadDialog {
     std::string state;
     // No short move of a hand is enough to choose it.
     bool careful = false;
+    // Leads to something only a keyboard or a mouse can work, so only they
+    // choose it. Grayed out until one of them is on it.
+    bool keyboard_only = false;
   };
 
   // A button of a controller, and what it does.
@@ -250,7 +253,9 @@ class NuiPanelUI : public XamGamepadDialog {
 
   // The parts of a tile, for a panel with a look of its own.
   // Takes a press by a controller or the mouse. Returns whether there was one.
-  bool PlaceItem(int32_t id, const Rect& rect, bool enabled = true);
+  // keyboard_only: a controller neither gets to it nor stays on it.
+  bool PlaceItem(int32_t id, const Rect& rect, bool enabled = true,
+                 bool keyboard_only = false);
   // Has a hand choose the tile while it is over the place.
   void TrackHand(int32_t id, const Rect& rect, bool careful = false);
   bool IsSelected(int32_t id) const {

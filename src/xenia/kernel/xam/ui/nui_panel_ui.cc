@@ -794,17 +794,34 @@ void NuiPanelUI::DrawSmallHelp(std::string_view hand_help) const {
   }
 }
 
-bool NuiPanelUI::PlaceItem(int32_t id, const Rect& rect, bool enabled) {
+bool NuiPanelUI::PlaceItem(int32_t id, const Rect& rect, bool enabled,
+                           bool keyboard_only) {
   const ImVec2 position = At(rect.x, rect.y);
   const ImVec2 end = At(rect.x + rect.width, rect.y + rect.height);
   ImGui::SetCursorScreenPos(position);
+  // ImGui reports A and Return as the same press. Its input source is set from
+  // the keys that are down before it moves the focus or presses anything.
+  const bool by_controller =
+      keyboard_only &&
+      ImGui::GetCurrentContext()->NavInputSource == ImGuiInputSource_Gamepad;
   ImGui::PushID(id);
   ImGui::BeginDisabled(!enabled);
-  const bool pressed = ImGui::InvisibleButton(
+  if (by_controller) {
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+  }
+  bool pressed = ImGui::InvisibleButton(
       "##Tile", ImVec2(end.x - position.x, end.y - position.y),
       ImGuiButtonFlags_EnableNav);
+  if (by_controller) {
+    ImGui::PopItemFlag();
+  }
   ImGui::EndDisabled();
   ImGui::PopID();
+  if (by_controller) {
+    // As if it were disabled, but for the mouse.
+    pressed &= ImGui::IsMouseReleased(0);
+    enabled &= pressed;
+  }
   if (first_tile_ < 0 && enabled) {
     first_tile_ = id;
     if (selected_tile_ < 0) {
@@ -880,9 +897,11 @@ std::string NuiPanelUI::Shortened(std::string text, float size,
 }
 
 void NuiPanelUI::DrawTile(int32_t id, const Rect& rect, const TileLook& look) {
-  const bool pressed = PlaceItem(id, rect);
-  // Signing someone in by accident is worse than having to move once more.
-  TrackHand(id, rect, look.is_player || look.careful);
+  const bool pressed = PlaceItem(id, rect, true, look.keyboard_only);
+  if (!look.keyboard_only) {
+    // Signing someone in by accident is worse than having to move once more.
+    TrackHand(id, rect, look.is_player || look.careful);
+  }
   DrawTileFace(rect, look, IsSelected(id));
   if (pressed) {
     OnTile(id);
@@ -891,7 +910,10 @@ void NuiPanelUI::DrawTile(int32_t id, const Rect& rect, const TileLook& look) {
 
 void NuiPanelUI::DrawTileFace(const Rect& rect, const TileLook& look,
                               bool selected) const {
-  DrawTileBack(rect, selected);
+  const bool grayed = look.keyboard_only && !selected;
+  DrawTileBack(rect, selected, false, grayed ? 0.36f : 1.0f);
+  // Dark on the pale tile, to be read from across a room.
+  const ImU32 color = grayed ? kQuietTextColor : IM_COL32_WHITE;
 
   const float text_inset = 20.0f;
   const float text_width = rect.width - text_inset * 1.5f;
@@ -921,7 +943,7 @@ void NuiPanelUI::DrawTileFace(const Rect& rect, const TileLook& look,
     const float size =
         rect.height < 130.0f ? (rect.height - label_bottom) * 0.66f : 68.0f;
     DrawIcon(look.icon, rect.x + rect.width * 0.5f,
-             rect.y + rect.height * 0.39f, size, IM_COL32_WHITE);
+             rect.y + rect.height * 0.39f, size, color);
   }
   if (!look.state.empty()) {
     WriteTextRight(rect.x + rect.width - text_inset, rect.y + 16.0f, 18.0f,
@@ -930,11 +952,11 @@ void NuiPanelUI::DrawTileFace(const Rect& rect, const TileLook& look,
   const float label_size = fitting(24.0f, label);
   WriteText(rect.x + text_inset,
             rect.y + rect.height - label_bottom + (24.0f - label_size),
-            label_size, IM_COL32_WHITE, label);
+            label_size, color, label);
   if (!look.note.empty()) {
     WriteText(rect.x + text_inset, rect.y + rect.height - 36.0f,
-              fitting(17.0f, look.note), IM_COL32(255, 255, 255, 205),
-              look.note);
+              fitting(17.0f, look.note),
+              grayed ? color : IM_COL32(255, 255, 255, 205), look.note);
   }
 }
 

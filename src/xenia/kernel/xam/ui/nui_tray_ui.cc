@@ -43,7 +43,7 @@ void NuiTrayUI::DrawPanel(ImGuiIO& io) {
            {.icon = Icon::kDisc,
             .label = "Browse files",
             .note = "Keyboard or mouse",
-            .careful = true});
+            .keyboard_only = true});
   ImVec2 hand;
   if (kinect_cursor().GetPosition(hand)) {
     DrawSmallHelp("Hold your hand over a button to choose it");
