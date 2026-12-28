@@ -19,6 +19,7 @@
 #include <random>
 #include <string>
 
+#include "xenia/base/clock.h"
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
 #include "xenia/cpu/processor.h"
@@ -1039,14 +1040,61 @@ dword_result_t XamNuiIsDeviceReady_entry() {
 }
 DECLARE_XAM_EXPORT1(XamNuiIsDeviceReady, kNone, kImplemented);
 
-dword_result_t XamIsNuiAutomationEnabled_entry(unknown_t unk1, unknown_t unk2) {
+// Ours, not the console's: whether the dashboard should leave out its hand
+// routine for this picture, as it has had this body already. It runs the
+// routine (dashnui.xex 0x9E781CC8) once for every picture it draws, about 60 a
+// second, and bodies come 30 times a second. The routine's rules count calls,
+// so with every body handed to it twice a hand that jumps shows more than twice
+// as far. Right before the routine it asks whether automation is on, and leaves
+// the routine out if so (dash.xex 17559, 0x927727F8); the cursor goes on being
+// drawn. Only that one question is answered so, and only for the dashboard.
+static bool DashboardHadThisBody(const ppc_context_t& ctx) {
+  constexpr uint32_t kDashboardTitleId = 0xFFFE07D1;
+  constexpr uint32_t kAskedFrom = 0x927727FC;
+  // The body the routine is about to get, copied there just before.
+  constexpr uint32_t kFrame = 0x92A75FE0;
+  constexpr uint32_t kFrameSize = 0xAE0;
+  // With no new body for this long the routine runs all the same, so that it
+  // can let go of a hand.
+  constexpr uint32_t kLongestMs = 100;
+  if (static_cast<uint32_t>(ctx->lr) != kAskedFrom ||
+      static_cast<uint32_t>(ctx->r[31]) != kFrame ||
+      !cvars::allow_nui_initialization ||
+      kernel_state()->title_id() != kDashboardTitleId) {
+    return false;
+  }
+  static std::mutex mutex;
+  static uint8_t last[kFrameSize] = {};
+  static uint32_t last_ms = 0;
+  static uint32_t asked = 0;
+  static uint32_t left_out = 0;
+  std::lock_guard<std::mutex> lock(mutex);
+  const uint8_t* frame = kernel_memory()->TranslateVirtual(kFrame);
+  const uint32_t now = Clock::QueryGuestUptimeMillis();
+  const bool had = now - last_ms < kLongestMs &&
+                   !std::memcmp(last, frame, kFrameSize);
+  if (!had) {
+    std::memcpy(last, frame, kFrameSize);
+    last_ms = now;
+  }
+  left_out += had;
+  if (++asked == 900) {
+    XELOGI("Kinect: the dashboard's hand routine left out in {} of {} pictures",
+           left_out, asked);
+    asked = left_out = 0;
+  }
+  return had;
+}
+
+dword_result_t XamIsNuiAutomationEnabled_entry(unknown_t unk1, unknown_t unk2,
+                                               const ppc_context_t& ctx) {
   /* Notes:
      - XamIsNuiAutomationEnabled = XamIsNatalPlaybackEnabled
      - Always returns X_E_SUCCESS? Maybe check later versions
      - Recieves param but never interacts with them
      - No Operations
   */
-  return X_ERROR_SUCCESS;
+  return DashboardHadThisBody(ctx) ? 1 : X_ERROR_SUCCESS;
 }
 DECLARE_XAM_EXPORT2(XamIsNuiAutomationEnabled, kNone, kStub, kHighFrequency);
 
