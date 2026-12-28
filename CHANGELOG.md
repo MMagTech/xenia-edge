@@ -10,7 +10,7 @@ Names in `code` are settings in the config file, or the console's own calls. "xa
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).
 
-Not tried on a TV yet, only in hidden runs with a drawn person and a made-up controller. Not in a release yet.
+Tried on a TV with a real Kinect, model 1414, and a controller, by one person: the "Open Tray" box, and the Avatar Editor and back with the controller alone, after which no hand came up. Only in hidden runs, with a drawn person and a made-up controller: the wave that brings the hand back after a button, and "Browse files" by mouse and keyboard. Not in a release yet.
 
 ### What you'll notice
 
