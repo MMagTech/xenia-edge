@@ -28,6 +28,7 @@
 #include "xenia/kernel/nui.h"
 #include "xenia/kernel/nui/kinect_camera.h"
 #include "xenia/kernel/nui/nui_data_store.h"
+#include "xenia/kernel/nui/nui_frame_steady.h"
 #include "xenia/kernel/nui/nui_hud.h"
 #include "xenia/kernel/nui/nui_identity.h"
 #include "xenia/kernel/nui/pscam_device.h"
@@ -1544,6 +1545,23 @@ void xeXamNuiChoosePlayers(uint8_t* frame, uint32_t engaged_id) {
   UpdatePlayerEngagement(frame, engaged_id, nullptr);
 }
 
+// Ours: takes the throws out of the hands before the title that asks looks for
+// them in its frame. Only the system's own Kinect screens ask, once for every
+// new body: no game that was looked at has the call.
+static void SteadyHands(uint8_t* frame) {
+  static std::mutex mutex;
+  static nui::FrameSteady steady;
+  static uint32_t bodies = 0;
+  static uint32_t put_back = 0;
+  std::lock_guard<std::mutex> lock(mutex);
+  put_back += steady.Steady(frame, Clock::QueryGuestUptimeMillis() / 1000.0);
+  // Once a minute.
+  if (++bodies == 1800) {
+    XELOGI("Kinect: {} thrown hands put back in {} bodies", put_back, bodies);
+    bodies = put_back = 0;
+  }
+}
+
 void XamNuiPlayerEngagementUpdate_entry(
     lpvoid_t frame_ptr, dword_t engaged_tracking_id,
     pointer_t<X_NUI_PLAYER_ENGAGEMENT_UPDATE> out) {
@@ -1551,6 +1569,9 @@ void XamNuiPlayerEngagementUpdate_entry(
       frame_ptr.as<uint8_t*>(), engaged_tracking_id, out);
   if (!frame_ptr) {
     return;
+  }
+  if (tracked_count && cvars::allow_nui_initialization) {
+    SteadyHands(frame_ptr.as<uint8_t*>());
   }
   // Ours, as a console has no box there. The dashboard looks for the hand in
   // this frame next, and would hold it over the tile behind the box, by now
