@@ -6,6 +6,22 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## 2026-12-27: A calmer hand on the dashboard
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).
+
+Tried on a TV with a real Kinect, model 1414, by one person. Not in a release yet.
+
+### What you'll notice
+
+- **The white hand on the console's dashboard jumps much less.** It isn't still yet. Sitting far back, where the Kinect mostly guesses where your hands are, it can still move by itself.
+- The dashboard draws as fast as before. Games are not changed.
+
+### Technical changes
+
+- **The dashboard's hand routine runs once for each body.** It ran for every picture, so twice for each body, and its rules count calls: a jump then shows more than twice as far, and one body with the hand only guessed makes it stop and leap. The dashboard asks right before the routine whether automation is on (0x927727F8, `XamIsNuiAutomationEnabled`) and leaves it out if so. For a picture with no new body that one question is now answered with yes. Ours: a console isn't known to do it. On the bodies of one sitting, run through the routine itself, sudden changes of the hand's move over 15 lines of 720 fell from 218 to 141 a minute.
+- **A hand over 5 cm off its way for one single body is put back for that body** (`nui/nui_frame_steady.h`), not while the arm really moves. Ours too, and it adds little: 141 to 132 in that sitting, nothing in the next. Used by the dashboard, the Kinect ID setup and the Avatar Editor.
+
 ## 2026-12-27: The hand circle goes by the console's rules
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).
