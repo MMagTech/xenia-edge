@@ -6,6 +6,20 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## 2026-12-28: Every item picture in the Avatar Editor
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).
+
+Only in hidden runs so far, with a made-up controller, not on a TV. Not in a release yet.
+
+### What you'll notice
+
+- **No more empty pictures in the Avatar Editor's lists.** The first time a list was opened, an item now and then had no picture, or one with a hole in it: 17 of 917 items in all, nearly all of them accessories, the right beaded earring among them. They came when the list was opened again.
+
+### Technical changes
+
+- **A picture drawn once waits for its shaders, also when several are drawn in a row** (`RenderTargetCache::GetPipelineStandInWaitReason`, Edge's own rule, for every game). While a pipeline is created in the background a draw is skipped or gets a stand-in, which is fine for what is redrawn in every frame. A render target drawn in one of the 4 frames before counted as that. 584D07D1 draws up to eight pictures through one render target in successive frames, each once, so all but the first could stay empty. A render target that was lately copied to an address nothing had been copied to for 4 frames now waits too.
+
 ## 2026-12-28: A controller puts the hand away, and "Browse files" is grayed out
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).
