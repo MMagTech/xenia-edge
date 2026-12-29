@@ -6,6 +6,20 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## 2026-12-29: "Install Content" and bought avatar items
+
+Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).
+
+Not tried on a TV: hidden runs only. Not in a release yet.
+
+### What you'll notice
+
+- **Avatar items installed with Tools > "Install Content" can be worn.** Before, the emulator said the item was installed, but the Avatar Editor showed a "!" in its place and wouldn't put it on. **Items installed before this change stay broken until you install them again**, over the old ones.
+
+### Technical changes
+
+- **The header file of an installed avatar item is the package's whole header** (`VirtualFileSystem::ExtractContentHeader`, content type 0x9000 only). It held the content data and the license mask, 332 bytes, so the item's subcategory, colors and skeleton versions were lost. The readers take a whole header already. The header file of every other content type is the same as before, byte for byte.
+
 ## 2026-12-28: Every item picture in the Avatar Editor
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).

@@ -8,7 +8,7 @@ The goal is one Kinect that works for every game. We find out what the console d
 
 ## Where it stands
 
-Updated 2026-12-28. Everything was checked on Linux with one Kinect for Xbox 360 (model 1414). The words in the last column mean:
+Updated 2026-12-29. Everything was checked on Linux with one Kinect for Xbox 360 (model 1414). The words in the last column mean:
 
 - **Played**: one person at a TV, with a real Kinect. "Earlier build" means a build made in the days before this code, with some or most of the same changes in it.
 - **Hidden run**: the emulator ran by itself, with nobody in front of the Kinect or with no Kinect.
@@ -43,6 +43,7 @@ Updated 2026-12-28. Everything was checked on Linux with one Kinect for Xbox 360
 | Hair under a hat | With a hat on, the flatter hair that belongs to the hairstyle is drawn, as on the console. The full hair is back when the hat comes off | Hidden runs: eight hats, each with another hairstyle, on a man and a woman in the Avatar Editor; hat off and on again; saved; and the player's avatar in Kinect Sports. Played: a hat with one hairstyle in the Avatar Editor. Not checked with bought or awarded hair |
 | 360 Avatar Editor (584D07D1) | Starts, lists the pack's items, shows and moves the avatar, saves outfits and the avatar | Played with a controller: two outfits saved, one loaded, one deleted. "Save and Exit": hidden run on this code, played on an earlier build. The men's items: hidden run only |
 | Avatar awards and props that games give | Kept with the profile, and the item itself stored from the game's disc, as on the console. The Avatar Editor lists them and the avatar wears them | Hidden runs, awards given by a test: three items from Fruit Ninja Kinect and the trophy from Kinect Sports. Listed, put on, saved, and still on after a new start. Not yet seen from a game giving one by itself |
+| Bought avatar items (packages from the Xbox Live Marketplace) | Listed and worn beside the pack's own, put there with Tools > "Install Content" or by copying the package into `content/0000000000000000/<title ID>/00009000/`. Nothing asks who bought them | Hidden runs. Copied by hand: 15 items listed for a man and 13 for a woman, with costumes, a tee, a mask, a hoodie, jeans and a prop looked at on the avatar; saved, still on after a new start, and worn in a level of 58410A71. Installed from the menu, three packages picked at once: a costume and a prop, put on in the Avatar Editor. Not checked on a TV, or with files off a real console's drive |
 | Avatars saved by older builds | Older builds stored an avatar's head and body in each other's place. This is put right the first time the avatar is read, and saved back | Hidden run |
 | PNG pictures (`XamPngDecode`) | Decoded as the console does, except interlaced ones and the form that fills a texture header | Hidden run: the Avatar Editor's 108 calls |
 
