@@ -13,10 +13,12 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "xenia/base/byte_order.h"
@@ -1112,6 +1114,77 @@ TEST_CASE("STFS package mounted from its host file or another device",
   SECTION("A directory on another device is not a package") {
     REQUIRE_FALSE(XContentContainerDevice::CreateContentDevice(
         "\\Device\\Package", disc.ResolvePath("dir")));
+  }
+}
+
+TEST_CASE("The header file of an installed package", "[stfs]") {
+  struct TemporaryDirectory {
+    std::filesystem::path path =
+        std::filesystem::temp_directory_path() /
+        ("xenia-vfs-header-" +
+         std::to_string(
+             std::chrono::steady_clock::now().time_since_epoch().count()));
+    ~TemporaryDirectory() {
+      std::error_code error;
+      std::filesystem::remove_all(path, error);
+    }
+  } temporary;
+  REQUIRE(std::filesystem::create_directories(temporary.path));
+
+  // The package's header, and the header file installing it writes.
+  auto install = [&](XContentType content_type) {
+    auto package = MakeStfsPackage();
+    auto header = std::make_unique<XContentContainerHeader>();
+    std::memcpy(static_cast<void*>(header.get()), package.bytes.data(),
+                sizeof(XContentContainerHeader));
+    header->content_header.licenses[0].license_bits = 5;
+    auto& metadata = header->content_metadata;
+    metadata.content_type = content_type;
+    metadata.execution_info.title_id = 0x12345678;
+    metadata.display_name_raw.uint[0][0] = 'A';
+    metadata.metadata_v2.avatar_asset_data.sub_category = 0x01020304;
+    metadata.metadata_v2.avatar_asset_data.skeleton_version_mask = 3;
+    std::memcpy(package.bytes.data(), header.get(),
+                sizeof(XContentContainerHeader));
+    std::ofstream(temporary.path / "package", std::ios::binary)
+        .write(reinterpret_cast<const char*>(package.bytes.data()),
+               package.bytes.size());
+
+    auto device = XContentContainerDevice::CreateContentDevice(
+        "", temporary.path / "package");
+    REQUIRE(device);
+    REQUIRE(device->Initialize());
+    VirtualFileSystem::ExtractContentHeader(
+        device.get(), temporary.path / "Headers" / "CAFE0001");
+    std::ifstream file(temporary.path / "Headers" / "CAFE0001.header",
+                       std::ios::binary);
+    package.bytes.resize(sizeof(XContentContainerHeader));
+    return std::pair(package.bytes,
+                     std::vector<uint8_t>(std::istreambuf_iterator<char>(file),
+                                          std::istreambuf_iterator<char>()));
+  };
+
+  SECTION("An avatar item keeps the whole header") {
+    const auto [header, written] = install(XContentType::kAvatarItem);
+    // Not compared in one CHECK, which would print both.
+    REQUIRE(written.size() == header.size());
+    const bool same = written == header;
+    CHECK(same);
+  }
+
+  SECTION("Other content keeps its content data and license mask") {
+    const auto [header, written] = install(XContentType::kMarketplaceContent);
+    kernel::xam::XCONTENT_AGGREGATE_DATA data;
+    REQUIRE(written.size() == sizeof(data) + sizeof(uint32_t));
+    std::memcpy(static_cast<void*>(&data), written.data(), sizeof(data));
+    CHECK(data.content_type == XContentType::kMarketplaceContent);
+    CHECK(data.title_id == 0x12345678);
+    CHECK(data.file_name() == "CAFE0001");
+    CHECK(data.display_name() == u"A");
+    uint32_t license_mask;
+    std::memcpy(&license_mask, written.data() + sizeof(data),
+                sizeof(license_mask));
+    CHECK(license_mask == 5);
   }
 }
 

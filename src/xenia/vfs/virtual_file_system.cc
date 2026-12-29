@@ -597,6 +597,14 @@ void VirtualFileSystem::ExtractContentHeader(Device* device,
 
   if (std::filesystem::exists(header_path)) {
     auto file = xe::filesystem::OpenFile(header_path, "wb");
+    if (xcontent_device->content_type() ==
+        static_cast<uint32_t>(XContentType::kAvatarItem)) {
+      // An avatar item's slot, colors and skeletons are nowhere else.
+      fwrite(xcontent_device->GetContainerHeader(), 1,
+             sizeof(XContentContainerHeader), file);
+      fclose(file);
+      return;
+    }
     kernel::xam::XCONTENT_AGGREGATE_DATA data =
         xcontent_device->content_header();
     uint32_t license_mask = xcontent_device->license_mask();
