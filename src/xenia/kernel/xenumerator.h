@@ -10,10 +10,15 @@
 #ifndef XENIA_KERNEL_XENUMERATOR_H_
 #define XENIA_KERNEL_XENUMERATOR_H_
 
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <utility>
 #include <vector>
 
 #include "xenia/kernel/xam/achievement_manager.h"
 #include "xenia/kernel/xam/content_manager.h"
+#include "xenia/kernel/xam/leaderboards.h"
 #include "xenia/kernel/xam/user_tracker.h"
 #include "xenia/kernel/xam/xam.h"
 #include "xenia/kernel/xobject.h"
@@ -94,9 +99,34 @@ class XEnumerator : public XObject {
     return WriteItems(buffer_data, buffer_size, written_count);
   }
 
+  // Whether WriteItems would wait for the network.
+  virtual bool NeedsLoading() { return false; }
+  // Runs |loaded|, on any thread, once it wouldn't.
+  virtual void Load(std::function<void()> loaded) { loaded(); }
+
   size_t item_size() const { return item_size_; }
   size_t items_per_enumerate() const { return items_per_enumerate_; }
   size_t extra_size() const { return extra_size_; }
+
+ protected:
+  struct StringBuffer {
+    uint8_t* data;
+    size_t remaining_bytes;
+  };
+
+  uint32_t AppendString(StringBuffer& sb, const std::u16string_view string) {
+    const size_t count = string.length() + 1;
+    const size_t size = count * sizeof(char16_t);
+    if (size > sb.remaining_bytes) {
+      assert_always();
+      return 0;
+    }
+    string_util::copy_and_swap_truncating(reinterpret_cast<char16_t*>(sb.data),
+                                          string, count);
+    sb.data += size;
+    sb.remaining_bytes -= size;
+    return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(sb.data - size));
+  }
 
  private:
   size_t items_per_enumerate_;
@@ -162,29 +192,34 @@ class XAchievementEnumerator : public XEnumerator {
                       uint32_t* written_count) override;
 
  private:
-  struct StringBuffer {
-    uint8_t* data;
-    size_t remaining_bytes;
-  };
-
-  uint32_t AppendString(StringBuffer& sb, const std::u16string_view string) {
-    const size_t count = string.length() + 1;
-    const size_t size = count * sizeof(char16_t);
-    if (size > sb.remaining_bytes) {
-      assert_always();
-      return 0;
-    }
-    string_util::copy_and_swap_truncating(reinterpret_cast<char16_t*>(sb.data),
-                                          string, count);
-    sb.data += size;
-    sb.remaining_bytes -= size;
-    return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(sb.data - size));
-  }
-
- private:
   uint32_t flags_;
   std::vector<xam::AchievementDetails> items_;
   size_t current_item_ = 0;
+};
+
+class XAvatarAwardEnumerator : public XEnumerator {
+ public:
+  XAvatarAwardEnumerator(KernelState* kernel_state, size_t items_per_enumerate,
+                         size_t enumeration_offset, uint32_t flags)
+      : XEnumerator(
+            kernel_state, items_per_enumerate,
+            sizeof(xam::X_AVATAR_AWARD_DETAILS) +
+                (flags & 7 ? xam::X_AVATAR_AWARD_DETAILS::kStringBufferSize
+                           : 0)),
+        flags_(flags),
+        current_item_(enumeration_offset) {}
+
+  void AppendItems(std::vector<xam::AvatarAward> items) {
+    items_ = std::move(items);
+  }
+
+  uint32_t WriteItems(uint8_t* buffer_data, uint32_t buffer_size,
+                      uint32_t* written_count) override;
+
+ private:
+  uint32_t flags_;
+  std::vector<xam::AvatarAward> items_;
+  size_t current_item_;
 };
 
 class XTitleEnumerator : public XEnumerator {
@@ -211,13 +246,6 @@ class XTitleEnumerator : public XEnumerator {
 
 class XUserStatsEnumerator : public XEnumerator {
  public:
-  struct XUSER_STATS_SPEC {
-    xe::be<uint32_t> ViewId;
-    xe::be<uint32_t> NumColumnIds;
-    xe::be<uint16_t> rgwColumnIds[0x40];
-  };
-  static_assert_size(XUSER_STATS_SPEC, 0x88);
-
   struct XUSER_STATS_READ_RESULTS {
     xe::be<uint32_t> num_views;
     xe::be<uint32_t> views_ptr;
@@ -232,20 +260,30 @@ class XUserStatsEnumerator : public XEnumerator {
   };
   static_assert_size(XUSER_STATS_VIEW, 0x10);
 
-  XUserStatsEnumerator(KernelState* kernel_state, size_t items_per_enumerate,
-                       std::vector<uint32_t> view_ids, uint32_t buffer_size)
+  XUserStatsEnumerator(KernelState* kernel_state, uint32_t title_id,
+                       size_t items_per_enumerate, xam::StatsListing listing,
+                       uint32_t buffer_size)
       : XEnumerator(kernel_state, items_per_enumerate, 0),
-        view_ids_(std::move(view_ids)),
+        title_id_(title_id),
+        listing_(std::move(listing)),
         buffer_size_(buffer_size) {}
 
   uint32_t WriteItems(uint8_t* buffer_data, uint32_t buffer_size,
                       uint32_t* written_count) override;
+  // The first page waits for the leaderboards, which the others are from too.
+  bool NeedsLoading() override { return UnreadLeaderboards() != nullptr; }
+  void Load(std::function<void()> loaded) override;
 
  private:
-  std::vector<uint32_t> view_ids_;
+  // What the listing is still to be read from, null once it is or without any.
+  std::shared_ptr<net::LeaderboardStore> UnreadLeaderboards();
+
+  const uint32_t title_id_;
+  // The first page can arrive while the title asks for the next.
+  std::mutex mutex_;
+  xam::StatsListing listing_;
   // The size reported to the title, which leaves room for every row.
-  uint32_t buffer_size_;
-  bool written_ = false;
+  const uint32_t buffer_size_;
 };
 
 class XMPCreateUserPlaylistEnumerator : public XEnumerator {

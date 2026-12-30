@@ -2015,3 +2015,67 @@ msgstr "Xenia-edge %s to najnowsza wersja."
 #: src/xenia/ui/app_update_wx.cc:373
 msgid "Xenia-edge Update"
 msgstr "Aktualizacja Xenia-edge"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "Nie pokazuj tego więcej"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "Użycie sieci"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"Aby obsługiwać funkcje gry wieloosobowej online, Xenia Edge łączy się z kilkoma publicznymi serwerami w Internecie. Są to tak zwane przekaźniki Nostr, które służą do dobierania graczy, czyli znajdowania innych osób będących online w danej grze. Aplikacja używa ich także do sprawdzania, w których grach są obecnie gracze online.\n"
+"\n"
+"Jak każdy serwer, z którym się łączysz, przekaźniki widzą Twój adres IP. Widzą go również gracze, z którymi nawiązujesz sesję online, ponieważ połączenia Live są typu P2P. Samo sprawdzenie liczby graczy online nie łączy Cię z innymi graczami.\n"
+"\n"
+"Wyniki z gier z rankingami Live są publikowane wraz z Twoim Gamertagiem na przekaźnikach, gdzie każdy może je zobaczyć.\n"
+"\n"
+"Aby grać tylko w sieci lokalnej i nie łączyć się z publicznymi serwerami, włącz network_live_local_only. Aby całkowicie wyłączyć obsługę sieci, ustaw network_transport = \"off\"."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge nie zawiera żadnych aktualizacji gier ani linków do nich. Może sprawdzić, czy XboxUnity (xboxunity.net), strona społeczności, ma aktualizację dla tej gry. Jeśli zostanie znaleziona, możesz ją pobrać, a plik pochodzi bezpośrednio z XboxUnity.\n"
+"\n"
+"Ta funkcja jest oferowana dla wygody, zaleca się, aby zawsze używać aktualizacji gier uzyskanych z własnej konsoli. Jeśli masz już aktualizację gry, możesz ją zainstalować z pliku."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "Zestaw słuchawkowy"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "Wyjście: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "Wyjście: %s (niepodłączone)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "Wyjście: Brak"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "&Głos"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "Głośność: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "Zatrzymaj uruchomioną grę i wróć do interfejsu konsoli Xbox"

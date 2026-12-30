@@ -10,6 +10,7 @@
 #ifndef XENIA_KERNEL_XAM_XDBF_SPA_INFO_H_
 #define XENIA_KERNEL_XAM_XDBF_SPA_INFO_H_
 
+#include "xenia/kernel/xam/xam_avatar.h"
 #include "xenia/kernel/xam/xdbf/xdbf_io.h"
 
 #include <map>
@@ -105,6 +106,11 @@ constexpr inline std::string GetViewTypeName(const uint32_t view_type) {
       return "";
   }
 }
+
+// Live fills in the columns of a view from this ID up itself, except the
+// rating.
+constexpr uint16_t kFirstLiveColumn = 0xFFFA;
+
 constexpr inline std::string AttributeIdToName(const uint16_t id) {
   switch (id) {
     case std::numeric_limits<uint16_t>::max():
@@ -243,18 +249,15 @@ struct AchievementTableEntry {
 };
 static_assert_size(AchievementTableEntry, 0x24);
 
-// One item the title can give players' avatars (the XGAA table). An award made
-// for each body has an entry for each, with the same award index in the asset
-// ID (see avatar_award.h). Read by davicarlos
-// (https://github.com/davicarlos/kixenia) from xam 17559 (0x8190DEE0).
+// An award that comes in an asset for each body has an entry for each.
 struct AvatarAwardTableEntry {
-  uint8_t asset_id[16];
+  X_AVATAR_ASSET_ID asset_id;
   xe::be<uint16_t> label_id;
   xe::be<uint16_t> description_id;
   xe::be<uint16_t> unearned_id;
   xe::be<uint16_t> unk16;
-  xe::be<uint32_t> image_id;  // In the image section.
-  xe::be<uint32_t> flags;     // AchievementFlags
+  xe::be<uint32_t> image_id;
+  xe::be<uint32_t> flags;  // AchievementFlags
   xe::be<uint32_t> subcategory;
 };
 static_assert_size(AvatarAwardTableEntry, 0x24);
@@ -304,9 +307,6 @@ class SpaInfo : public XdbfFile {
   const std::vector<const AvatarAwardTableEntry*>& GetAvatarAwards() const {
     return avatar_awards_;
   }
-  // The entries of the award the title gives as |award_id|.
-  std::vector<const AvatarAwardTableEntry*> GetAvatarAwards(
-      uint32_t award_id) const;
 
   std::vector<const XdbfContextTableEntry*> GetContexts() const {
     return contexts_;

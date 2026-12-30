@@ -2907,9 +2907,9 @@ bool MetalCommandProcessor::RequestDrawSharedMemoryRanges(
   return true;
 }
 
-void MetalCommandProcessor::ComputeDrawViewportInfo(
+bool MetalCommandProcessor::ComputeDrawViewportInfo(
     const RegisterFile& regs, const Shader* pixel_shader,
-    reg::RB_DEPTHCONTROL normalized_depth_control,
+    bool primitive_polygonal, reg::RB_DEPTHCONTROL normalized_depth_control,
     draw_util::ViewportInfo& viewport_info_out) {
   constexpr uint32_t kViewportBoundsMax = 32767;
   bool convert_z_to_float24 = ::cvars::depth_float24_convert_in_pixel_shader;
@@ -2940,6 +2940,8 @@ void MetalCommandProcessor::ComputeDrawViewportInfo(
     previous_viewport_info_args_ = gviargs;
     previous_viewport_info_ = viewport_info_out;
   }
+  return draw_util::ApplyConstantPolygonOffsetToViewport(
+      regs, gviargs, primitive_polygonal, viewport_info_out);
 }
 
 void MetalCommandProcessor::ApplyViewportAndScissor(
@@ -3512,7 +3514,8 @@ bool MetalCommandProcessor::EncodeDraw(
           ? guest_spirv_shader_cache_->GetPixelShaderModification(
                 *metal_pixel_shader, interpolator_mask, ps_param_gen_pos,
                 normalized_depth_control, normalized_color_mask,
-                /*apply_polygon_offset_in_shader=*/false)
+                /*apply_polygon_offset_in_shader=*/false,
+                PipelineGeometryShader::kNone)
           : 0);
   SpirvShaderTranslator::Modification vertex_shader_modification(
       guest_spirv_shader_cache_->GetVertexShaderModification(
@@ -3642,15 +3645,16 @@ bool MetalCommandProcessor::EncodeDraw(
   }
 
   draw_util::ViewportInfo viewport_info;
-  ComputeDrawViewportInfo(regs, metal_pixel_shader, normalized_depth_control,
-                          viewport_info);
+  const bool depth_bias_constant_in_viewport =
+      ComputeDrawViewportInfo(regs, metal_pixel_shader, primitive_polygonal,
+                              normalized_depth_control, viewport_info);
   ApplyViewportAndScissor(regs, viewport_info);
 
   if (bound_pipeline_state_ != pipeline) {
     current_render_encoder_->setRenderPipelineState(pipeline);
     bound_pipeline_state_ = pipeline;
   }
-  ApplyRasterizerState(primitive_polygonal);
+  ApplyRasterizerState(primitive_polygonal, depth_bias_constant_in_viewport);
   ApplyDepthStencilState(primitive_polygonal, normalized_depth_control);
 
   UpdateSpirvSystemConstantValues(
@@ -4441,7 +4445,8 @@ void MetalCommandProcessor::ApplyDepthStencilState(
   }
 }
 
-void MetalCommandProcessor::ApplyRasterizerState(bool primitive_polygonal) {
+void MetalCommandProcessor::ApplyRasterizerState(
+    bool primitive_polygonal, bool depth_bias_constant_in_viewport) {
   SCOPE_profile_cpu_f("gpu");
   if (!current_render_encoder_ || !render_target_cache_) {
     return;
@@ -4492,7 +4497,9 @@ void MetalCommandProcessor::ApplyRasterizerState(bool primitive_polygonal) {
                                     xenos::DepthRenderTargetFormat::kD24S8
                                 ? draw_util::kD3D10PolygonOffsetFactorUnorm24
                                 : draw_util::kD3D10PolygonOffsetFactorFloat24;
-  float depth_bias_constant = polygon_offset * depth_bias_factor;
+  float depth_bias_constant = depth_bias_constant_in_viewport
+                                  ? 0.0f
+                                  : polygon_offset * depth_bias_factor;
   float depth_bias_slope =
       polygon_offset_scale * xenos::kPolygonOffsetScaleSubpixelUnit *
       float(std::max(render_target_cache_->draw_resolution_scale_x(),
@@ -4802,6 +4809,9 @@ void MetalCommandProcessor::UpdateSpirvSystemConstantValues(
   if (pa_cl_vte_cntl.vtx_w0_fmt) {
     flags |= SpirvShaderTranslator::kSysFlag_WNotReciprocal;
   }
+  if (!pa_cl_vte_cntl.vport_x_scale_ena && !pa_cl_vte_cntl.vport_y_scale_ena) {
+    flags |= SpirvShaderTranslator::kSysFlag_PixelSpaceVertices;
+  }
 
   // Primitive type.
   if (primitive_polygonal) {
@@ -4858,6 +4868,9 @@ void MetalCommandProcessor::UpdateSpirvSystemConstantValues(
   }
   if (cvars::draw_resolution_native_distortion_lod) {
     flags |= SpirvShaderTranslator::kSysFlag_NativeDistortionLod;
+  }
+  if (cvars::draw_resolution_scaled_noise_textures) {
+    flags |= SpirvShaderTranslator::kSysFlag_ScaledNoiseTextures;
   }
 
   // Vertex index loading for VS-based primitive expansion (point sprites,

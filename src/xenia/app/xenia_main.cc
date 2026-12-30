@@ -46,9 +46,6 @@
 #if !XE_PLATFORM_ANDROID
 #include "xenia/apu/sdl/sdl_audio_system.h"
 #endif  // !XE_PLATFORM_ANDROID
-#if XE_PLATFORM_WIN32
-#include "xenia/apu/xaudio2/xaudio2_audio_system.h"
-#endif  // XE_PLATFORM_WIN32
 
 // Available graphics systems:
 #include "xenia/gpu/null/null_graphics_system.h"
@@ -123,6 +120,7 @@ DECLARE_uint32(launch_flags);
 DECLARE_string(launch_data);
 DECLARE_string(launch_xbox_disc);
 DECLARE_string(launch_package);
+DECLARE_string(launch_back_uri);
 
 #if XE_PLATFORM_WIN32 && XE_ARCH_AMD64 == 1
 DEFINE_bool(enable_rdrand_ntdll_patch, false,
@@ -369,9 +367,6 @@ EmulatorApp::~EmulatorApp() {
 std::unique_ptr<apu::AudioSystem> EmulatorApp::CreateAudioSystem(
     cpu::Processor* processor) {
   Factory<apu::AudioSystem, cpu::Processor*> factory;
-#if XE_PLATFORM_WIN32
-  factory.Add<apu::xaudio2::XAudio2AudioSystem>("xaudio2");
-#endif  // XE_PLATFORM_WIN32
 #if !XE_PLATFORM_ANDROID
   factory.Add<apu::sdl::SDLAudioSystem>("sdl");
 #endif  // !XE_PLATFORM_ANDROID
@@ -584,7 +579,15 @@ void EmulatorApp::OnDestroy() {
   // The profiler needs to shut down before the graphics context.
   Profiler::Shutdown();
 
-  // The exit below skips what tells other instances this one is going.
+  // The exit below skips what sends the last scores and tells other instances
+  // this one is going.
+  if (emulator_ && emulator_->kernel_state()) {
+    if (auto xam =
+            emulator_->kernel_state()->GetKernelModule<kernel::xam::XamModule>(
+                "xam.xex")) {
+      xam->FinishLeaderboards();
+    }
+  }
   net::LeaveInternet(std::chrono::seconds(1));
 
   // The exit below skips closing the Kinect, which would go on streaming.
@@ -786,6 +789,7 @@ void EmulatorApp::EmulatorThread() {
   if (!cvars::launch_xbox_disc.empty()) {
     emulator_->InsertXboxGame(xe::to_path(cvars::launch_xbox_disc));
   }
+  emulator_->set_back_uri(cvars::launch_back_uri);
 
   if (!path.empty()) {
     // Normalize the path and make absolute.

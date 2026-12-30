@@ -2015,3 +2015,67 @@ msgstr "Xenia-edge %s en yeni sürüm."
 #: src/xenia/ui/app_update_wx.cc:373
 msgid "Xenia-edge Update"
 msgstr "Xenia-edge Güncellemesi"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "Bunu bir daha gösterme"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "Ağ Kullanımı"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"Çevrimiçi çok oyunculu özellikleri desteklemek için Xenia Edge, internetteki birkaç genel sunucuya bağlanır. Bunlara Nostr aktarıcıları denir ve her oyunda çevrimiçi olan diğer oyuncuları bulmak üzere eşleştirme için kullanılır. Uygulama bunları, şu anda çevrimiçi oyuncusu olan oyunları belirlemek için de kullanır.\n"
+"\n"
+"Bağlandığınız her sunucu gibi aktarıcılar da IP adresinizi görebilir. Live bağlantıları P2P olduğundan, çevrimiçi oturum kurduğunuz oyuncular da görebilir. Yalnızca kaç oyuncunun çevrimiçi olduğuna bakmak sizi diğer oyunculara bağlamaz.\n"
+"\n"
+"Live skor tabloları olan oyunlardaki skorlar, oyuncu etiketinizle birlikte herkesin görebileceği aktarıcılarda yayımlanır.\n"
+"\n"
+"Yalnızca yerel ağınızda oynamak ve genel sunuculara bağlanmamak için network_live_local_only ayarını açın. Ağ özelliklerini tamamen kapatmak için network_transport = \"off\" olarak ayarlayın."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge herhangi bir oyun güncellemesi veya bunlara bağlantı içermez. Bir topluluk web sitesi olan XboxUnity'de (xboxunity.net) bu oyun için güncelleme olup olmadığını denetleyebilir. Bulunursa indirmeyi seçebilirsiniz; dosya doğrudan XboxUnity'den gelir.\n"
+"\n"
+"Bu işlev kolaylık sağlamak için sunulur, her zaman kendi konsolunuzdan aldığınız oyun güncellemelerini kullanmanız önerilir. Oyun güncellemesi zaten sizde varsa dosyadan yükleyebilirsiniz."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "Mikrofonlu Kulaklık"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "Çıkış: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "Çıkış: %s (bağlı değil)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "Çıkış: Yok"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "&Mikrofonlar"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "Ses Düzeyi: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "Çalışan oyunu durdur ve Xbox Panosu'na dön"

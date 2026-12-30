@@ -2014,3 +2014,67 @@ msgstr "Xenia-edge %s najnovija je verzija."
 #: src/xenia/ui/app_update_wx.cc:373
 msgid "Xenia-edge Update"
 msgstr "Ažuriranje programa Xenia-edge"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "Ne prikazuj ovo više"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "Korištenje mreže"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"Kako bi podržala mrežne značajke za više igrača, Xenia Edge povezuje se s nekoliko javnih poslužitelja na internetu. Oni se nazivaju Nostr releji i služe za uparivanje igrača, odnosno pronalaženje drugih igrača koji su na mreži u pojedinoj igri. Aplikacija ih koristi i kako bi utvrdila u kojim su igrama igrači trenutačno na mreži.\n"
+"\n"
+"Kao i svaki poslužitelj s kojim se povežete, releji mogu vidjeti vašu IP adresu. Mogu je vidjeti i igrači s kojima uspostavite mrežnu sesiju jer su Live veze P2P. Sama provjera broja igrača na mreži ne povezuje vas s drugim igračima.\n"
+"\n"
+"Rezultati iz igara s Live ljestvicama objavljuju se zajedno s vašim gamertagom na relejima, gdje ih svatko može vidjeti.\n"
+"\n"
+"Da biste igrali samo na lokalnoj mreži i ne povezivali se s javnim poslužiteljima, uključite network_live_local_only. Da biste potpuno isključili umrežavanje, postavite network_transport = \"off\"."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge ne sadrži ažuriranja naslova ni poveznice na njih. Može provjeriti ima li XboxUnity (xboxunity.net), web-mjesto zajednice, ažuriranje za ovu igru. Ako se pronađe, možete ga odlučiti preuzeti, a dolazi izravno s XboxUnityja.\n"
+"\n"
+"Ova se funkcija nudi radi praktičnosti, preporučuje se da uvijek koristite ažuriranja naslova koja ste dobili s vlastite konzole. Ako već imate ažuriranje naslova, možete ga instalirati iz datoteke."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "Slušalice s mikrofonom"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "Izlaz: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "Izlaz: %s (nije povezan)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "Izlaz: Nijedan"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "&Glas"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "Glasnoća: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "Zaustavi pokrenuti naslov i vrati se na nadzornu ploču za Xbox"

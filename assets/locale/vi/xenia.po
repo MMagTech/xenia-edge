@@ -2011,3 +2011,67 @@ msgstr "Xenia-edge %s là phiên bản mới nhất."
 #: src/xenia/ui/app_update_wx.cc:373
 msgid "Xenia-edge Update"
 msgstr "Cập nhật Xenia-edge"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "Không hiển thị lại thông báo này"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "Sử dụng mạng"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"Để hỗ trợ các tính năng nhiều người chơi trực tuyến, Xenia Edge kết nối với một số máy chủ công cộng trên Internet. Các máy chủ này được gọi là relay Nostr và được dùng để hỗ trợ ghép trận, giúp tìm những người chơi khác đang trực tuyến trong mỗi trò chơi. Ứng dụng cũng dùng chúng để xác định những trò chơi hiện có người chơi trực tuyến.\n"
+"\n"
+"Giống như mọi máy chủ mà bạn kết nối, các relay có thể thấy địa chỉ IP của bạn. Những người chơi mà bạn thiết lập phiên trực tuyến cùng cũng có thể thấy, vì các kết nối Live là P2P. Việc chỉ kiểm tra số người chơi đang trực tuyến không kết nối bạn với người chơi khác.\n"
+"\n"
+"Điểm số từ các trò chơi có bảng xếp hạng Live được đăng cùng với gamertag của bạn lên các relay, nơi bất kỳ ai cũng có thể xem.\n"
+"\n"
+"Để chỉ chơi trên mạng cục bộ và không kết nối với các máy chủ công cộng, hãy bật network_live_local_only. Để tắt hoàn toàn kết nối mạng, hãy đặt network_transport = \"off\"."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge không bao gồm bất kỳ bản cập nhật tựa game nào hay liên kết đến chúng. Ứng dụng có thể kiểm tra xem XboxUnity (xboxunity.net), một trang web cộng đồng, có bản cập nhật cho trò chơi này hay không. Nếu tìm thấy, bạn có thể chọn tải xuống, và tệp được tải trực tiếp từ XboxUnity.\n"
+"\n"
+"Chức năng này được cung cấp để thuận tiện cho bạn, bạn nên luôn sử dụng các bản cập nhật tựa game lấy từ máy console của chính mình. Nếu đã có bản cập nhật tựa game, bạn có thể cài đặt từ tệp."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "Tai nghe"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "Đầu ra: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "Đầu ra: %s (chưa kết nối)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "Đầu ra: Không có"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "G&iọng nói"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "Âm lượng: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "Dừng tựa game đang chạy và quay lại Bảng điều khiển Xbox"

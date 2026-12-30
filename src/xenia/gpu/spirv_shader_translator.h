@@ -44,7 +44,7 @@ class SpirvShaderTranslator : public ShaderTranslator {
     // version number! Backends add it to their dated
     // PipelineDescription::kVersion, so bumping either one is enough. Only
     // ever raise it, a reverted layout change needs another bump.
-    static constexpr uint32_t kVersion = 30;
+    static constexpr uint32_t kVersion = 31;
 
     enum class DepthStencilMode : uint32_t {
       kNoModifiers,
@@ -137,6 +137,8 @@ class SpirvShaderTranslator : public ShaderTranslator {
       // Dynamically indexable register count from SQ_PROGRAM_CNTL. Max 64.
       uint32_t dynamic_addressable_register_count : 7;
       uint32_t param_gen_enable : 1;
+      // Without param_gen_enable, 1 + the interpolator the geometry shader
+      // passes the bounds of, or 0 (see GetBoundsInterpolator).
       uint32_t param_gen_interpolator : 4;
       // If param_gen_enable is set, this must be set for point primitives, and
       // must not be set for other primitive types - enables the point sprite
@@ -206,22 +208,28 @@ class SpirvShaderTranslator : public ShaderTranslator {
     kSysFlag_ConvertColor2ToGamma_Shift,
     kSysFlag_ConvertColor3ToGamma_Shift,
 
-    // Unused, 7 bits.
+    // Whether the vertex positions are in guest pixels, with no viewport scale,
+    // as in 2D drawing.
+    kSysFlag_PixelSpaceVertices_Shift,
+
+    // Unused, 6 bits.
     kSysFlag_Unused_Shift,
 
     // Whether color target N is k_2_10_10_10_FLOAT or
     // k_2_10_10_10_FLOAT_AS_16_16_16_16, which convert the color to 7e3 before
     // blending. Its host float16 render target would blend whatever it's
     // given.
-    kSysFlag_ConvertColor0To7e3_Shift = kSysFlag_Unused_Shift + 7,
+    kSysFlag_ConvertColor0To7e3_Shift = kSysFlag_Unused_Shift + 6,
     kSysFlag_ConvertColor1To7e3_Shift,
     kSysFlag_ConvertColor2To7e3_Shift,
     kSysFlag_ConvertColor3To7e3_Shift,
 
-    // The draw_resolution_scaled_texture_offsets and
-    // draw_resolution_native_distortion_lod options, for toggling at run time.
+    // The draw_resolution_scaled_texture_offsets,
+    // draw_resolution_native_distortion_lod and
+    // draw_resolution_scaled_noise_textures options, for toggling at run time.
     kSysFlag_ScaledTextureOffsets_Shift,
     kSysFlag_NativeDistortionLod_Shift,
+    kSysFlag_ScaledNoiseTextures_Shift,
 
     kSysFlag_Count,
 
@@ -254,9 +262,11 @@ class SpirvShaderTranslator : public ShaderTranslator {
     kSysFlag_ConvertColor1ToGamma = 1u << kSysFlag_ConvertColor1ToGamma_Shift,
     kSysFlag_ConvertColor2ToGamma = 1u << kSysFlag_ConvertColor2ToGamma_Shift,
     kSysFlag_ConvertColor3ToGamma = 1u << kSysFlag_ConvertColor3ToGamma_Shift,
+    kSysFlag_PixelSpaceVertices = 1u << kSysFlag_PixelSpaceVertices_Shift,
     kSysFlag_ConvertColor0To7e3 = 1u << kSysFlag_ConvertColor0To7e3_Shift,
     kSysFlag_ScaledTextureOffsets = 1u << kSysFlag_ScaledTextureOffsets_Shift,
     kSysFlag_NativeDistortionLod = 1u << kSysFlag_NativeDistortionLod_Shift,
+    kSysFlag_ScaledNoiseTextures = 1u << kSysFlag_ScaledNoiseTextures_Shift,
   };
   static_assert(kSysFlag_Count <= 32, "Too many flags in the system constants");
 
@@ -368,6 +378,7 @@ class SpirvShaderTranslator : public ShaderTranslator {
     //   bits 4:5 = xenos::TextureSign
     // bit 24 = normalized num_format
     // bit 26 = point sampled fetch constant
+    // bit 27 = texture_util::IsPossiblyTiledNoise with resolution scaling
     // Zero means no conversion.
     // Appended at the very tail (std140 uint4 [35]) so it disturbs neither the
     // xenos_draw.glsli tessellation offsets nor the interpreter [34] slot.
@@ -406,6 +417,8 @@ class SpirvShaderTranslator : public ShaderTranslator {
   // zero for the others, as 32-bit specialization constants with the index of
   // the dword here as the ID. They replace the system constants if enabled is
   // set, which lets the host compiler drop the paths the textures don't need.
+  // Part of the Vulkan pipeline storage, so update
+  // VulkanPipelineCache::PipelineDescription::kVersion if anything is changed.
   struct TextureStateSpecialization {
     uint32_t texture_swizzled_signs[8];
     uint32_t texture_integer_scale_bits[32];
@@ -595,6 +608,9 @@ class SpirvShaderTranslator : public ShaderTranslator {
     // The most interpolators the vertex shader passes with a flat copy of each,
     // 0 to leave flat interpolators to precise interpolation.
     uint32_t max_flat_copy_interpolators = 0;
+    // The most interpolators the backend's geometry shader passes with a flat
+    // copy of each and the bounds of one, 0 if it has no geometry shaders.
+    uint32_t max_bounds_interpolators = 0;
 
     bool allow_float_contraction = false;
 
@@ -669,6 +685,15 @@ class SpirvShaderTranslator : public ShaderTranslator {
     return AreInterpolatorsFlat(pixel_modification) &&
            !precise_interpolation_ && interpolator_count &&
            interpolator_count <= features_.max_flat_copy_interpolators;
+  }
+
+  // The interpolator the geometry shader passes the lowest and the highest
+  // values of in the primitive, or UINT32_MAX.
+  static uint32_t GetBoundsInterpolator(Modification pixel_modification) {
+    return !pixel_modification.pixel.param_gen_enable &&
+                   pixel_modification.pixel.param_gen_interpolator
+               ? pixel_modification.pixel.param_gen_interpolator - 1
+               : UINT32_MAX;
   }
 
   static constexpr uint32_t GetSharedMemoryStorageBufferCountLog2(
@@ -924,6 +949,10 @@ class SpirvShaderTranslator : public ShaderTranslator {
   // Whether the PsParamGen position is truncated to the guest pixel's, rather
   // than keeping the host pixel's place within the guest pixel.
   bool IsPsParamGenPositionGuestPixel() const;
+  // Whether the PsParamGen position is zero for all pixels to turn off the
+  // dithering of shadow map lookups, whose pattern is only averaged out when
+  // the result is read at the guest resolution.
+  bool IsPsParamGenPositionDitheringDisabled() const;
 
   // Must be called before emitting any SPIR-V operations that must be in a
   // block in translator callbacks to ensure that if the last instruction added
@@ -1168,6 +1197,10 @@ class SpirvShaderTranslator : public ShaderTranslator {
   spv::Id TextureFetchLod(const ParsedTextureFetchInstruction& instr,
                           spv::Id fetch_constant_word_4_signed,
                           bool ignore_register_lod);
+  // The floored `layer` of a stacked texture of `layer_count` layers (floats)
+  // within it by the ClampMode `clamp_mode`, the border modes as the edge ones.
+  spv::Id ClampStackedLayer(spv::Id layer, spv::Id layer_count,
+                            spv::Id clamp_mode);
   // getBCF's lane 0 and lanes 1 to 3.
   void TextureBorderColorFrac(const ParsedTextureFetchInstruction& instr,
                               spv::Id& lane_0_out, spv::Id& lanes_1_3_out);
@@ -1209,18 +1242,25 @@ class SpirvShaderTranslator : public ShaderTranslator {
   // Whether the main pixel shader runs at host pixels that may be away from the
   // guest pixel center.
   bool IsGuestPixelCenterCorrectionPossible() const;
-  // Whether point sampled fetches at an interpolated coordinate may need to
-  // pick the guest texel sampled at the guest pixel center, rather than at the
-  // host pixel. Without texture_point_snap, only textures that aren't
-  // resolution-scaled do, in draws that may be snapped to whole guest pixels.
+  // Whether fetches at an interpolated coordinate may need the guest pixel
+  // center. Point sampled fetches pick the guest texel sampled there, rather
+  // than at the host pixel. Without texture_point_snap, only textures that
+  // aren't resolution-scaled do, in draws that may be snapped to whole guest
+  // pixels or have their vertices in guest pixels and don't minify the texture.
+  // Filtered fetches use it to detect textures drawn one to one.
   bool IsGuestPixelCenterFetchNeeded() const;
   // Whether interpolants that may reach a vertex fetch address are taken at the
   // guest pixel center, rather than at the host pixel.
   bool IsGuestPixelCenterVertexFetchNeeded() const;
+  // Whether a fetch may be of a noise texture tiled over the screen that
+  // offsets other fetches, which is repeated for every host pixel.
+  bool IsTiledNoiseFetchPossible() const;
 
-  // Axes (bit 0 for X, bit 1 for Y) along which all fetches of the texture in
-  // the shader have the same nonzero offset.
-  uint32_t GetSharedTextureOffsetAxes(uint32_t fetch_constant_index) const;
+  // The part of the X and Y offsets of the fetches of the texture in the shader
+  // that moves the whole image, such as to line the texels up with the pixels,
+  // rather than spaces the samples of a filter.
+  std::array<float, 2> GetTextureAlignmentOffset(
+      uint32_t fetch_constant_index) const;
 
   // A device and cvar constant, not draw state.
   bool precise_interpolation_;
@@ -1395,6 +1435,10 @@ class SpirvShaderTranslator : public ShaderTranslator {
   std::array<spv::Id, xenos::kMaxInterpolators>
       input_interpolators_first_vertex_;
   spv::Id input_interpolators_equal_;
+
+  // PS, the lowest and the highest values (float4) of the interpolator from
+  // GetBoundsInterpolator in the primitive.
+  std::array<spv::Id, 2> input_interpolator_bounds_;
 
   // The specialization constant for each dword of TextureStateSpecialization,
   // spv::NoResult until something uses it.

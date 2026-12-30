@@ -2015,3 +2015,67 @@ msgstr "Xenia-edge %s சமீபத்திய பதிப்பாகும
 #: src/xenia/ui/app_update_wx.cc:373
 msgid "Xenia-edge Update"
 msgstr "Xenia-edge புதுப்பிப்பு"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "இதை மீண்டும் காட்ட வேண்டாம்"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "நெட்வொர்க் பயன்பாடு"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"ஆன்லைன் மல்டிபிளேயர் அம்சங்களை ஆதரிக்க, Xenia Edge இணையத்தில் உள்ள பல பொது சேவையகங்களுடன் இணைகிறது. இவை Nostr ரிலேக்கள் எனப்படும்; ஒவ்வொரு விளையாட்டிலும் ஆன்லைனில் உள்ள பிற வீரர்களைக் கண்டறியும் மேட்ச்மேக்கிங்கிற்கு இவை பயன்படுகின்றன. தற்போது எந்த விளையாட்டுகளில் வீரர்கள் ஆன்லைனில் உள்ளனர் என்பதை அறியவும் பயன்பாடு இவற்றைப் பயன்படுத்துகிறது.\n"
+"\n"
+"நீங்கள் இணைக்கும் எந்தச் சேவையகத்தையும் போலவே, ரிலேக்களும் உங்கள் IP முகவரியைப் பார்க்க முடியும். Live இணைப்புகள் P2P என்பதால், நீங்கள் ஆன்லைன் அமர்வை ஏற்படுத்தும் வீரர்களும் அதைப் பார்க்க முடியும். எத்தனை வீரர்கள் ஆன்லைனில் உள்ளனர் என்பதைப் பார்ப்பது மட்டும் உங்களைப் பிற வீரர்களுடன் இணைக்காது.\n"
+"\n"
+"Live தரவரிசைப் பட்டியல்கள் உள்ள விளையாட்டுகளின் மதிப்பெண்கள் உங்கள் கேமர்டாக்குடன் ரிலேக்களில் வெளியிடப்படும்; அங்கு யார் வேண்டுமானாலும் அவற்றைப் பார்க்க முடியும்.\n"
+"\n"
+"உங்கள் உள்ளூர் நெட்வொர்க்கில் மட்டும் விளையாடவும் பொது சேவையகங்களுடன் இணையாமல் இருக்கவும், network_live_local_only ஐ இயக்கவும். நெட்வொர்க்கிங்கை முழுவதுமாக முடக்க, network_transport = \"off\" என அமைக்கவும்."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge இல் எந்தத் தலைப்பு புதுப்பிப்புகளோ அவற்றுக்கான இணைப்புகளோ இல்லை. சமூக இணையதளமான XboxUnity (xboxunity.net) இல் இந்த விளையாட்டுக்கான புதுப்பிப்பு உள்ளதா என்பதை இது சரிபார்க்க முடியும். ஒன்று கிடைத்தால், அதைப் பதிவிறக்க நீங்கள் தேர்வுசெய்யலாம்; அது நேரடியாக XboxUnity இலிருந்து வரும்.\n"
+"\n"
+"இந்த வசதி உங்கள் சௌகரியத்திற்காக வழங்கப்படுகிறது, எப்போதும் உங்கள் சொந்த கன்சோலிலிருந்து பெற்ற தலைப்பு புதுப்பிப்புகளையே பயன்படுத்துவது பரிந்துரைக்கப்படுகிறது. தலைப்பு புதுப்பிப்பு ஏற்கனவே உங்களிடம் இருந்தால், அதைக் கோப்பிலிருந்து நிறுவலாம்."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "ஹெட்செட்"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "வெளியீடு: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "வெளியீடு: %s (இணைக்கப்படவில்லை)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "வெளியீடு: எதுவுமில்லை"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "குரல்(&E)"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "ஒலி அளவு: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "இயங்கும் தலைப்பை நிறுத்தி Xbox கட்டுப்பாட்டகத்திற்குத் திரும்பு"

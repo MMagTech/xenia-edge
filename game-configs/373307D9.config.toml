@@ -7,7 +7,3 @@
 # A Kinect game: lets its Kinect (NUI) runtime start. Needs a Kinect for Xbox
 # 360 on Linux (see tools/kinect/).
 allow_nui_initialization = true
-
-[Kernel]
-# Lets its avatar system start, if it uses one.
-allow_avatar_initialization = true

@@ -10,10 +10,11 @@
 #ifndef XENIA_KERNEL_XAM_USER_TRACKER_H_
 #define XENIA_KERNEL_XAM_USER_TRACKER_H_
 
-#include <array>
 #include <chrono>
+#include <optional>
 #include <set>
 #include <span>
+#include <string>
 
 #include "xenia/xbox.h"
 
@@ -59,18 +60,8 @@ class UserTracker {
 
   // User related methods
   bool UnlockAchievement(uint64_t xuid, uint32_t achievement_id);
-  // Records the running title's avatar award in the user's profile, as the
-  // console's xam does (0x819121D0). True if the user had not earned it yet.
-  bool AwardAvatarAsset(uint64_t xuid, uint32_t award_id);
-  // Its name in the user's language, empty if the title has no such award.
-  std::string GetAvatarAwardName(uint32_t award_id) const;
-  // The asset IDs of the running title's award, one for each body.
-  std::vector<std::array<uint8_t, 16>> GetAvatarAwardAssets(
-      uint32_t award_id) const;
-  // The GPD entries (X_XDBF_GPD_AVATAR_AWARD and its strings) of a title's
-  // avatar awards, in the order the console's xam lists them.
-  std::vector<std::vector<uint8_t>> GetUserTitleAvatarAwards(
-      uint64_t xuid, uint32_t title_id) const;
+  // The name of the award, or nothing when the user doesn't newly earn it.
+  std::optional<std::string> EarnAvatarAward(uint64_t xuid, uint32_t award_id);
   void RefreshTitleSummary(uint64_t xuid, uint32_t title_id);
 
   // Context
@@ -92,7 +83,7 @@ class UserTracker {
   std::optional<UserSetting> GetSetting(UserProfile* user, uint32_t title_id,
                                         uint32_t setting_id) const;
 
-  bool GetUserSetting(uint64_t xuid, uint32_t title_id, uint32_t setting_id,
+  bool GetUserSetting(UserProfile* user, uint32_t title_id, uint32_t setting_id,
                       X_USER_PROFILE_SETTING* setting_ptr,
                       uint32_t& extended_data_address) const;
   std::pair<uint32_t, uint32_t> GetUserSubscriptionData(
@@ -112,14 +103,21 @@ class UserTracker {
   std::span<const uint8_t> GetAchievementIcon(uint64_t xuid, uint32_t title_id,
                                               uint32_t achievement_id) const;
 
+  // Avatar awards
+  std::vector<AvatarAward> GetUserTitleAvatarAwards(uint64_t xuid,
+                                                    uint32_t title_id) const;
+
   // Images
   bool UpdateUserIcon(uint64_t xuid, std::span<const uint8_t> icon_data);
 
   std::span<const uint8_t> GetIcon(uint64_t xuid, uint32_t title_id,
                                    XTileType tile_type, uint64_t tile_id) const;
+  bool WriteIcon(uint64_t xuid, uint32_t title_id, XTileType tile_type,
+                 std::span<const uint8_t> png);
 
  private:
   bool IsUserTracked(uint64_t xuid) const;
+  XLanguage GetTitleLanguage() const;
 
   void UpdateSettingValue(uint64_t xuid, uint32_t title_id,
                           UserSettingId setting_id, int32_t difference);
@@ -129,10 +127,6 @@ class UserTracker {
   void UpdateTitleGpdFile();
   void UpdateProfileGpd();
   void UpdateMissingAchievemntsIcons();
-  // Adds an avatar award of the running title to its GPD, not earned yet.
-  void AddAvatarAward(GpdInfoTitle* title_gpd,
-                      const AvatarAwardTableEntry* award) const;
-  XLanguage GetTitleLanguage() const;
 
   void FlushUserData(const uint64_t xuid);
 

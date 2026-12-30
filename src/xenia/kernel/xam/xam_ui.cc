@@ -44,6 +44,7 @@
 #include "xenia/ui/imgui_dialog.h"
 #include "xenia/ui/imgui_drawer.h"
 #include "xenia/ui/imgui_guest_notification.h"
+#include "xenia/ui/imgui_host_notification.h"
 
 #include "xenia/kernel/xam/live_friends.h"
 #include "xenia/kernel/xam/ui/create_profile_ui.h"
@@ -86,7 +87,6 @@ DEFINE_bool(kinect_first_player_signed_in, false,
 
 DECLARE_int32(license_mask);
 DECLARE_bool(quit_on_title_exit);
-DECLARE_bool(allow_avatar_initialization);
 
 // From a request's completion to XN_SYS_UI false. The UI counts as active
 // until then and refuses a new request.
@@ -112,6 +112,18 @@ bool xeXamShowDialog(const std::function<T*()>& create_dialog,
       dialog->Then(closed_fence);
     }
   });
+}
+
+void ShowToast(KernelState* kernel_state, std::string title, std::string text) {
+  auto* emulator = kernel_state->emulator();
+  if (!emulator->display_window()) {
+    return;
+  }
+  auto* imgui_drawer = emulator->imgui_drawer();
+  emulator->display_window()->app_context().CallInUIThread(
+      [imgui_drawer, title = std::move(title), text = std::move(text)]() {
+        new xe::ui::HostNotificationWindow(imgui_drawer, title, text, 0);
+      });
 }
 
 // TODO(gibbed): This is all one giant WIP that seems to work better than the
@@ -2847,9 +2859,7 @@ static bool OpenNuiProfile(uint32_t user_index, NuiProfileChoice back_from,
   const Emulator* emulator = kernel_state()->emulator();
   auto* page = new ui::NuiProfileUI(
       emulator->imgui_drawer(), emulator->input_system(), user,
-      GetGamerscore(user),
-      cvars::allow_avatar_initialization && AvatarEditorInstalled(), back_from,
-      back_from_title);
+      GetGamerscore(user), AvatarEditorInstalled(), back_from, back_from_title);
   // Any player's hand, as only the user is named.
   page->EnableKinectCursor(0, KinectCursor::Start::kAfterMove);
   page->set_close_callback(

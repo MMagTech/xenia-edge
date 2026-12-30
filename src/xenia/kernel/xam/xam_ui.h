@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <string>
 #include <string_view>
 
 #include "xenia/kernel/util/shim_utils.h"
@@ -149,6 +150,8 @@ class KinectCursor {
   std::chrono::steady_clock::time_point auto_start_;
   int32_t auto_button_ = -1;
 };
+// Shows a toast from any thread.
+void ShowToast(KernelState* kernel_state, std::string title, std::string text);
 
 class MessageBoxDialog : public XamGamepadDialog {
  public:

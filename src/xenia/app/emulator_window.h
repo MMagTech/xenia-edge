@@ -22,6 +22,7 @@
 #include "xenia/app/game_library.h"
 #include "xenia/emulator.h"
 #include "xenia/gpu/command_processor.h"
+#include "xenia/kernel/voice_devices.h"
 #include "xenia/kernel/xam/indie_game.h"
 #include "xenia/ui/imgui_audio_dialog.h"
 #include "xenia/ui/imgui_confirm_dialog.h"
@@ -44,11 +45,6 @@
 class wxTimer;
 
 namespace xe {
-namespace helper {
-namespace sdl {
-class SDLMicrophone;
-}  // namespace sdl
-}  // namespace helper
 namespace kernel {
 namespace xam {
 class DashMouse;
@@ -108,6 +104,11 @@ class EmulatorWindow {
   ui::Window* window() const { return window_.get(); }
   ui::ImGuiDrawer* imgui_drawer() const { return imgui_drawer_.get(); }
 
+  // The choices a settings dropdown offers for a cvar while it shows |value|,
+  // empty if the cvar isn't edited with one.
+  std::vector<std::string> GetSettingChoices(const std::string& name,
+                                             const std::string& value);
+
   ui::Presenter* GetGraphicsSystemPresenter() const;
   void SetupGraphicsSystemPresenterPainting();
   void ShutdownGraphicsSystemPresenterPainting();
@@ -126,8 +127,10 @@ class EmulatorWindow {
   // With |boot_animation| the boot animation plays before the title starts.
   void LaunchTitleInNewProcess(const std::filesystem::path& path_to_file,
                                bool boot_animation = false);
+  // |launch_data| is for a title that replaces the running one.
   xe::X_STATUS RunTitle(const std::filesystem::path& path_to_file,
-                        bool boot_animation = false);
+                        bool boot_animation = false,
+                        std::vector<uint8_t> launch_data = {});
   // Joins the Live session a friend let the user join from Discord, starting
   // its game from the library unless it's running.
   void JoinFromDiscord(const kernel::xam::JoinTicket& ticket);
@@ -257,7 +260,7 @@ class EmulatorWindow {
   void OnMouseUp(const ui::MouseEvent& e);
   void OnMouseMove(const ui::MouseEvent& e);
   void OnMouseWheel(const ui::MouseEvent& e);
-  // The dashboard's mouse input, while it takes the game window's mouse.
+  // The mouse input of a title that takes the game window's mouse.
   kernel::xam::DashMouse* GetDashMouse() const;
   bool HasOpenDialogs() const;
   // The mouse as fractions of the guest output, clamped to it, with whether
@@ -265,6 +268,12 @@ class EmulatorWindow {
   bool GetGuestOutputMousePosition(const ui::MouseEvent& e, float& x_out,
                                    float& y_out, bool& inside_out) const;
   void FileClose();
+  // Whether leaving the running title by hand goes to the dashboard, which
+  // itself leaves for the game list.
+  bool ReturnsToDashboard() const;
+  const char* GetReturnLabel() const;
+  void ConfirmReturn();
+  void ConfirmStopTitle(const char* title, bool to_dashboard);
   void UpdateAddGamesMenuState();
   void UpdateStartDashboardMenuState();
   void InstallContent();
@@ -306,6 +315,8 @@ class EmulatorWindow {
   // title, or to quit the emulator. Null without it, for the box to ask with.
   ui::ImGuiDialog* AskToLeaveWithKinect(
       bool quit, std::function<void(bool confirmed)> answer);
+  // A Guide menu, which ToggleContextMenu closes while it's open.
+  ui::ImGuiContextMenu* CreateGuideMenu();
   void ShowCompatibility();
   void ShowLiveSessions();
   void ShowFAQ();
@@ -373,10 +384,10 @@ class EmulatorWindow {
   // Tells the counts the library got apart from those of a counter since
   // replaced.
   uint64_t session_counts_generation_ = 0;
+  // The library connects to no relays until the user has seen the notice.
+  enum class NetworkNotice { kDone, kPending, kShowing };
+  NetworkNotice network_notice_ = NetworkNotice::kDone;
   std::unique_ptr<WxToolbarState> wx_toolbar_state_;
-  // Lists the recording devices and refreshes the toolbar's microphone icon
-  // when one connects or disconnects.
-  std::unique_ptr<helper::sdl::SDLMicrophone> microphone_;
   // True when the app was started with --target and the title hasn't been
   // explicitly stopped yet — keeps the render pane visible during the gap
   // between the window appearing and on_launch firing.
@@ -392,6 +403,7 @@ class EmulatorWindow {
   ui::MenuItem* file_stop_menu_item_ = nullptr;
   ui::MenuItem* profile_menu_ = nullptr;
   ui::MenuItem* controllers_menu_ = nullptr;
+  ui::MenuItem* voice_menu_ = nullptr;
   ui::MenuItem* config_menu_ = nullptr;
   ui::MenuItem* tools_menu_ = nullptr;
   ui::MenuItem* audio_menu_ = nullptr;
@@ -413,20 +425,21 @@ class EmulatorWindow {
   // Sync the toolbar's audio icon (bucket) and slider value from cvars::volume.
   void RefreshAudioIcon();
   void ToggleMute();
-  // Creates it on first use, once the input system has initialized SDL on its
-  // own thread. Null if that fails.
-  helper::sdl::SDLMicrophone* GetMicrophone();
-  // Whether the device in cvars::microphone is connected.
-  bool IsMicrophoneConnected();
-  // Syncs the toolbar's microphone icon and tooltip from cvars::microphone and
-  // whether that device is connected.
+  // Syncs the toolbar's microphone icon and tooltip with the USB microphone
+  // selected and whether it's connected.
   void RefreshMicrophoneIcon();
-  // Lists the recording devices connected now, to pick the one titles see as a
-  // USB microphone, or none.
-  void PopulateMicrophoneMenu(ui::MenuItem* parent);
   void ShowMicrophonePopupMenu();
+  // Rebuilds the Voice menu and syncs the toolbar's microphone icon.
+  void RefreshVoiceMenu();
+  // Lists the host devices to select for |device|.
+  void PopulateVoiceDeviceMenu(ui::MenuItem* parent,
+                               kernel::VoiceDevice device);
+  // The Guide menu's voice chat menu, and the list of host devices it opens.
+  void ShowVoiceChatMenu();
+  void ShowVoiceChatDeviceMenu(kernel::VoiceDevice device);
   // An empty name selects none.
-  void SelectMicrophone(const std::string& device_name);
+  void SelectVoiceDevice(kernel::VoiceDevice device, const std::string& name);
+  void SelectHeadsetVolume(uint32_t percent);
   void ShowProfilePopupMenu();
   // Show or hide the icon toolbar pane and persist the preference.
   void SetToolbarVisible(bool visible);
@@ -439,6 +452,8 @@ class EmulatorWindow {
   // Counts each title's sessions over the internet while the library is on
   // screen, if the network settings let titles play there.
   void UpdateSessionCounts(bool library_shown);
+  // Explains the connections to the relays, then lets the library make them.
+  void ShowNetworkNotice();
   // Whether xenia may activate its window or move the focus into it on its
   // own: never while hidden (disable_ui) and unattended only while it already
   // has the focus, as nobody asked for it.
@@ -457,7 +472,8 @@ class EmulatorWindow {
   // Returns whether it does.
   bool QuitOnTitleExit();
   // StopTitleAndReturnToList, or with DashboardIsHome, starts the dashboard in
-  // place of the title. Returns true when the dashboard is on its way.
+  // place of the title, on the page it was left on. Returns true when the
+  // dashboard is on its way.
   bool StopTitleAndReturnHome();
 };
 

@@ -39,6 +39,7 @@ constexpr fourcc_t kXdbfSignatureXpbm = make_fourcc("XPBM");
 constexpr fourcc_t kXdbfSignatureXgaa = make_fourcc("XGAA");
 
 constexpr uint64_t kXdbfIdTitle = 0x8000;
+constexpr uint64_t kXdbfIdAvatarFullBody = 0x8007;
 constexpr uint64_t kXdbfIdXstc = 0x58535443;
 constexpr uint64_t kXdbfIdXach = 0x58414348;
 constexpr uint64_t kXdbfIdXprp = 0x58505250;

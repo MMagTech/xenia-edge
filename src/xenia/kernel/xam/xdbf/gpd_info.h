@@ -17,6 +17,7 @@
 #include "xenia/base/byte_order.h"
 #include "xenia/kernel/util/xfiletime.h"
 #include "xenia/kernel/xam/user_data.h"
+#include "xenia/kernel/xam/xam_avatar.h"
 #include "xenia/kernel/xam/xdbf/xdbf_io.h"
 
 namespace xe {
@@ -31,8 +32,8 @@ enum class GpdSection : uint16_t {
   kSetting = 0x3,
   kTitle = 0x4,  // Dashboard Gpd exclusive
   kString = 0x5,
+  kAvatarAward = 0x6,           // TitleGpd exclusive
   kProtectedAchievement = 0x6,  // GFWL only
-  kAvatarAward = 0x6,           // TitleGpd exclusive, on the console
 };
 
 enum class AchievementTypeFlags : uint32_t {
@@ -80,18 +81,16 @@ struct X_XDBF_GPD_ACHIEVEMENT {
 };
 static_assert_size(X_XDBF_GPD_ACHIEVEMENT, 0x1C);
 
-// An avatar award in a title's GPD, as xam 17559 writes it (0x8192D558). The
-// layout was first read by davicarlos (https://github.com/davicarlos/kixenia).
 struct X_XDBF_GPD_AVATAR_AWARD {
-  xe::be<uint32_t> struct_size;
-  uint8_t asset_id[16];
+  xe::be<uint32_t> magic;
+  X_AVATAR_ASSET_ID asset_id;
   xe::be<uint32_t> image_id;
   xe::be<uint32_t> flags;  // AchievementFlags
-  xe::be<uint64_t> unlock_time;
+  X_FILETIME unlock_time;
   xe::be<uint32_t> subcategory;
-  xe::be<uint32_t> unknown;
+  xe::be<uint32_t> unk28;
   // wchar_t* name;
-  // wchar_t* description;
+  // wchar_t* earned_description;
   // wchar_t* unearned_description;
 };
 static_assert_size(X_XDBF_GPD_AVATAR_AWARD, 0x2C);
@@ -177,7 +176,9 @@ class GpdInfo : public XdbfFile {
   bool IsValid() const { return !free_entries_.empty(); }
   // r/w image, setting, string.
   std::span<const uint8_t> GetImage(uint64_t id) const;
+  // Leaves an image that is already there.
   void AddImage(uint32_t id, std::span<const uint8_t> image_data);
+  void UpsertImage(uint32_t id, std::span<const uint8_t> image_data);
 
   X_XDBF_GPD_SETTING_HEADER* GetSetting(uint32_t id);
   std::span<const uint8_t> GetSettingData(uint32_t id);

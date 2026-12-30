@@ -2017,3 +2017,67 @@ msgstr "Xenia-edge %s は最新バージョンです。"
 #: src/xenia/ui/app_update_wx.cc:373
 msgid "Xenia-edge Update"
 msgstr "Xenia-edge アップデート"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "今後このメッセージを表示しない"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "ネットワークの使用"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"オンライン マルチプレイヤー機能のため、Xenia Edge はインターネット上の複数の公開サーバーに接続します。これらは Nostr リレーと呼ばれ、各ゲームでオンラインの他のプレイヤーを見つけるマッチメイキングに使用されます。また、現在オンラインのプレイヤーがいるゲームを調べるためにも使用されます。\n"
+"\n"
+"接続先のどのサーバーとも同じように、リレーにはあなたの IP アドレスが見えます。Live の接続は P2P のため、オンライン セッションを確立した相手のプレイヤーにも見えます。オンラインのプレイヤー数を確認するだけでは、他のプレイヤーに接続することはありません。\n"
+"\n"
+"Live のランキングに対応したゲームのスコアは、ゲーマータグとともにリレーに投稿され、誰でも見ることができます。\n"
+"\n"
+"ローカル ネットワークのみでプレイし、公開サーバーに接続しないようにするには、network_live_local_only をオンにしてください。ネットワーク機能を完全にオフにするには、network_transport = \"off\" に設定してください。"
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge には、タイトルアップデートもそのリンクも含まれていません。コミュニティの Web サイトである XboxUnity (xboxunity.net) に、このゲームのタイトルアップデートがあるかどうかを確認できます。見つかった場合はダウンロードを選択でき、ファイルは XboxUnity から直接ダウンロードされます。\n"
+"\n"
+"この機能は利便性のために提供されています。常にご自身の本体から取得したタイトルアップデートを使用することをお勧めします。タイトルアップデートを既にお持ちの場合は、ファイルからインストールできます。"
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "ヘッドセット"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "出力: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "出力: %s (未接続)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "出力: なし"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "ボイス(&E)"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "音量: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "実行中のタイトルを停止してダッシュボードに戻る"

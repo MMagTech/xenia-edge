@@ -16,7 +16,6 @@
 #include "xenia/base/png_utils.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/util/shim_utils.h"
-#include "xenia/kernel/xam/avatar_award.h"
 #include "xenia/kernel/xam/user_data.h"
 #include "xenia/kernel/xam/user_property.h"
 #include "xenia/kernel/xam/user_settings.h"
@@ -39,6 +38,7 @@ bool UserTracker::AddUser(uint64_t xuid) {
 
   if (spa_data_) {
     AddTitleToPlayedList(xuid);
+    UpdateTitleGpdFile();
   }
   return true;
 }
@@ -124,115 +124,62 @@ bool UserTracker::UnlockAchievement(uint64_t xuid, uint32_t achievement_id) {
   return true;
 }
 
+// Counts an award's asset, which can be for both bodies.
+static void CountAvatarAward(X_XDBF_GPD_TITLE_PLAYED* title, uint8_t gender,
+                             uint8_t X_XDBF_AVATARAWARDS_COUNTER::* counter) {
+  title->all_avatar_awards.*counter += 1;
+  title->male_avatar_awards.*counter +=
+      gender & X_AVATAR_BODY_TYPE::Male ? 1 : 0;
+  title->female_avatar_awards.*counter +=
+      gender & X_AVATAR_BODY_TYPE::Female ? 1 : 0;
+}
+
+std::optional<std::string> UserTracker::EarnAvatarAward(uint64_t xuid,
+                                                        uint32_t award_id) {
+  if (!IsUserTracked(xuid)) {
+    XELOGW("{}: User is not on tracking list!", __func__);
+    return std::nullopt;
+  }
+
+  auto user = kernel_state()->xam_state()->GetUserProfile(xuid);
+  if (!user || !spa_data_) {
+    return std::nullopt;
+  }
+
+  auto title_info = user->dashboard_gpd_.GetTitleInfo(spa_data_->title_id());
+  if (!title_info) {
+    return std::nullopt;
+  }
+
+  auto title_gpd = &user->games_gpd_[spa_data_->title_id()];
+  const XLanguage language = GetTitleLanguage();
+  std::optional<std::string> name;
+  for (const auto& award : spa_data_->GetAvatarAwards()) {
+    if (award->asset_id.index != award_id) {
+      continue;
+    }
+    if (!title_gpd->EarnAvatarAward(award->asset_id, user->IsLiveEnabled(),
+                                    Clock::QueryGuestSystemTime())) {
+      continue;
+    }
+    title_gpd->AddImage(award->image_id, spa_data_->GetIcon(award->image_id));
+    CountAvatarAward(title_info, award->asset_id.gender,
+                     &X_XDBF_AVATARAWARDS_COUNTER::earned);
+    name = spa_data_->GetStringTableEntry(language, award->label_id);
+  }
+
+  if (name) {
+    title_info->flags = title_info->flags | 0x10;
+    XELOGI("Player: {} Earned Avatar Award: {}", user->name(), *name);
+    FlushUserData(xuid);
+  }
+  return name;
+}
+
 XLanguage UserTracker::GetTitleLanguage() const {
   return spa_data_->GetExistingLanguage(
       static_cast<XLanguage>(kernel_state()->xconfig()->ReadSetting<uint32_t>(
           kernel::XCONFIG_USER_CATEGORY, kernel::XCONFIG_USER_LANGUAGE)));
-}
-
-void UserTracker::AddAvatarAward(GpdInfoTitle* title_gpd,
-                                 const AvatarAwardTableEntry* award) const {
-  const XLanguage language = GetTitleLanguage();
-  auto string = [&](uint16_t id) {
-    return xe::to_utf16(spa_data_->GetStringTableEntry(language, id));
-  };
-  title_gpd->AddAvatarAward(award, string(award->label_id),
-                            string(award->description_id),
-                            string(award->unearned_id));
-}
-
-// The way awards are recorded was read by davicarlos and is ported from
-// Kixenia (https://github.com/davicarlos/kixenia).
-bool UserTracker::AwardAvatarAsset(uint64_t xuid, uint32_t award_id) {
-  if (!IsUserTracked(xuid)) {
-    XELOGW("{}: User is not on tracking list!", __func__);
-    return false;
-  }
-  auto user = kernel_state()->xam_state()->GetUserProfile(xuid);
-  if (!user || !spa_data_) {
-    return false;
-  }
-  const auto definitions = spa_data_->GetAvatarAwards(award_id);
-  if (definitions.empty()) {
-    XELOGW("{}: the title has no avatar award {}", __func__, award_id);
-    return false;
-  }
-  const uint32_t title_id = spa_data_->title_id();
-  auto title_info = user->dashboard_gpd_.GetTitleInfo(title_id);
-  auto title_gpd = user->games_gpd_.find(title_id);
-  if (!title_info || title_gpd == user->games_gpd_.end()) {
-    return false;
-  }
-  avatar_award::BodyCounts earned;
-  for (const AvatarAwardTableEntry* award : definitions) {
-    AddAvatarAward(&title_gpd->second, award);
-    auto entry = title_gpd->second.GetAvatarAwardEntry(
-        avatar_award::GpdKey(award->asset_id));
-    if (!entry || !avatar_award::CanAward(entry->flags)) {
-      continue;
-    }
-    entry->flags =
-        avatar_award::AwardedFlags(award->flags, user->IsLiveEnabled());
-    entry->unlock_time = Clock::QueryGuestSystemTime();
-    earned.Add(avatar_award::BodyType(award->asset_id));
-    const auto image = spa_data_->GetIcon(award->image_id);
-    if (!image.empty()) {
-      title_gpd->second.AddImage(award->image_id, image);
-    }
-  }
-  if (!earned.all) {
-    return false;
-  }
-  title_info->all_avatar_awards.earned += earned.all;
-  title_info->male_avatar_awards.earned += earned.male;
-  title_info->female_avatar_awards.earned += earned.female;
-  title_info->flags = title_info->flags | 0x10;
-  XELOGI("Player: {} Earned Avatar Award: {}", user->name(),
-         GetAvatarAwardName(award_id));
-  FlushUserData(xuid);
-  return true;
-}
-
-std::string UserTracker::GetAvatarAwardName(uint32_t award_id) const {
-  if (!spa_data_) {
-    return {};
-  }
-  const auto definitions = spa_data_->GetAvatarAwards(award_id);
-  return definitions.empty()
-             ? std::string()
-             : spa_data_->GetStringTableEntry(GetTitleLanguage(),
-                                              definitions.front()->label_id);
-}
-
-std::vector<std::array<uint8_t, 16>> UserTracker::GetAvatarAwardAssets(
-    uint32_t award_id) const {
-  std::vector<std::array<uint8_t, 16>> assets;
-  if (spa_data_) {
-    for (const auto* award : spa_data_->GetAvatarAwards(award_id)) {
-      std::copy_n(award->asset_id, 16, assets.emplace_back().begin());
-    }
-  }
-  return assets;
-}
-
-std::vector<std::vector<uint8_t>> UserTracker::GetUserTitleAvatarAwards(
-    uint64_t xuid, uint32_t title_id) const {
-  std::vector<std::vector<uint8_t>> awards;
-  auto user = kernel_state()->xam_state()->GetUserProfile(xuid);
-  if (!user) {
-    return awards;
-  }
-  const auto title_gpd = user->games_gpd_.find(title_id);
-  if (title_gpd == user->games_gpd_.cend()) {
-    return awards;
-  }
-  // The console lists them from the last one written (0x8192A0F8).
-  const auto ids = title_gpd->second.GetAvatarAwardIds();
-  for (auto id = ids.rbegin(); id != ids.rend(); ++id) {
-    const auto data = title_gpd->second.GetAvatarAwardData(*id);
-    awards.emplace_back(data.begin(), data.end());
-  }
-  return awards;
 }
 
 void UserTracker::FlushUserData(const uint64_t xuid) {
@@ -268,14 +215,18 @@ void UserTracker::AddTitleToPlayedList(uint64_t xuid) {
     return;
   }
 
-  if (!spa_data_->include_in_profile() || spa_data_->is_system_app()) {
-    return;
+  // Titles that aren't listed still keep their settings in a GPD.
+  const uint32_t title_id = spa_data_->title_id();
+  if (title_id != kDashboardID && !user->games_gpd_.contains(title_id)) {
+    GpdInfoTitle gpd(title_id, user->LoadGpd(title_id));
+    if (!gpd.IsValid()) {
+      gpd = GpdInfoTitle(title_id);
+    }
+    user->games_gpd_.emplace(title_id, std::move(gpd));
   }
 
-  const uint32_t title_id = spa_data_->title_id();
-  if (!user->games_gpd_.contains(title_id)) {
-    user->games_gpd_.emplace(title_id, GpdInfoTitle(title_id));
-    UpdateTitleGpdFile();
+  if (!spa_data_->include_in_profile() || spa_data_->is_system_app()) {
+    return;
   }
 
   const uint64_t current_time = Clock::QueryGuestSystemTime();
@@ -490,9 +441,7 @@ void UserTracker::UpdateTitleGpdFile() {
       continue;
     }
 
-    auto user_language = spa_data_->GetExistingLanguage(
-        static_cast<XLanguage>(kernel_state()->xconfig()->ReadSetting<uint32_t>(
-            kernel::XCONFIG_USER_CATEGORY, kernel::XCONFIG_USER_LANGUAGE)));
+    const XLanguage user_language = GetTitleLanguage();
 
     // First add achievements because of lowest ID
     for (const auto& entry : spa_data_->GetAchievements()) {
@@ -500,9 +449,8 @@ void UserTracker::UpdateTitleGpdFile() {
       game_gpd->second.AddAchievement(&details);
     }
 
-    // And what the title can give the player's avatar, not earned yet.
-    for (const auto* award : spa_data_->GetAvatarAwards()) {
-      AddAvatarAward(&game_gpd->second, award);
+    for (const auto& award : spa_data_->GetAvatarAwards()) {
+      game_gpd->second.AddAvatarAward(award, spa_data_, user_language);
     }
 
     // Then add game icon
@@ -541,15 +489,15 @@ void UserTracker::UpdateProfileGpd() {
                                            &title_updated_data);
     }
 
-    avatar_award::BodyCounts awards;
-    for (const auto* award : spa_data_->GetAvatarAwards()) {
-      awards.Add(avatar_award::BodyType(award->asset_id));
-    }
-    title_data = user->dashboard_gpd_.GetTitleInfo(spa_data_->title_id());
-    if (title_data && title_data->all_avatar_awards.possible < awards.all) {
-      title_data->all_avatar_awards.possible = awards.all;
-      title_data->male_avatar_awards.possible = awards.male;
-      title_data->female_avatar_awards.possible = awards.female;
+    const auto& awards = spa_data_->GetAvatarAwards();
+    if (title_data->all_avatar_awards.possible < awards.size()) {
+      title_data->all_avatar_awards.possible = 0;
+      title_data->male_avatar_awards.possible = 0;
+      title_data->female_avatar_awards.possible = 0;
+      for (const auto& award : awards) {
+        CountAvatarAward(title_data, award->asset_id.gender,
+                         &X_XDBF_AVATARAWARDS_COUNTER::possible);
+      }
     }
 
     FlushUserData(user_xuid);
@@ -584,6 +532,21 @@ std::vector<Achievement> UserTracker::GetUserTitleAchievements(
 
   return achievements;
 };
+
+std::vector<AvatarAward> UserTracker::GetUserTitleAvatarAwards(
+    uint64_t xuid, uint32_t title_id) const {
+  const auto user = kernel_state()->xam_state()->GetUserProfile(xuid);
+  if (!user) {
+    return {};
+  }
+
+  const auto game_gpd = user->games_gpd_.find(title_id);
+  if (game_gpd == user->games_gpd_.cend()) {
+    return {};
+  }
+
+  return game_gpd->second.GetAvatarAwards();
+}
 
 std::span<const uint8_t> UserTracker::GetAchievementIcon(
     uint64_t xuid, uint32_t title_id, uint32_t achievement_id) const {
@@ -725,15 +688,10 @@ std::optional<UserSetting> UserTracker::GetSetting(UserProfile* user,
   return UserSetting::GetDefaultSetting(setting_id);
 }
 
-bool UserTracker::GetUserSetting(uint64_t xuid, uint32_t title_id,
+bool UserTracker::GetUserSetting(UserProfile* user, uint32_t title_id,
                                  uint32_t setting_id,
                                  X_USER_PROFILE_SETTING* setting_ptr,
                                  uint32_t& extended_data_address) const {
-  auto user = kernel_state()->xam_state()->GetUserProfile(xuid);
-  if (!user) {
-    return false;
-  }
-
   auto setting = GetSetting(user, title_id, setting_id);
   if (!setting) {
     return false;
@@ -1020,7 +978,17 @@ std::span<const uint8_t> UserTracker::GetIcon(uint64_t xuid, uint32_t title_id,
     case XTileType::kLocalGamerTileSmall:
     case XTileType::kPersonalGamerTile:
     case XTileType::kPersonalGamerTileSmall:
+    case XTileType::kAvatarGamerTile:
+    case XTileType::kAvatarGamerTileSmall:
       return user->GetProfileIcon(tile_type);
+    case XTileType::kAvatarFullBody: {
+      const auto gpd = user->GetGpd(title_id);
+      if (!gpd) {
+        return {};
+      }
+
+      return gpd->GetImage(kXdbfIdAvatarFullBody);
+    }
 
     default:
       XELOGW("{}: Unsupported tile_type: {:08X} for title: {:08X} Id: {:16X}",
@@ -1028,6 +996,39 @@ std::span<const uint8_t> UserTracker::GetIcon(uint64_t xuid, uint32_t title_id,
   }
 
   return {};
+}
+
+bool UserTracker::WriteIcon(uint64_t xuid, uint32_t title_id,
+                            XTileType tile_type, std::span<const uint8_t> png) {
+  auto user = kernel_state()->xam_state()->GetUserProfile(xuid);
+  if (!user || png.empty()) {
+    return false;
+  }
+
+  switch (tile_type) {
+    case XTileType::kGamerTile:
+    case XTileType::kGamerTileSmall:
+    case XTileType::kPersonalGamerTile:
+    case XTileType::kPersonalGamerTileSmall:
+    case XTileType::kAvatarGamerTile:
+    case XTileType::kAvatarGamerTileSmall:
+      user->WriteProfileIcon(tile_type, png);
+      return true;
+    case XTileType::kAvatarFullBody: {
+      const auto gpd = user->GetGpd(title_id);
+      if (!gpd) {
+        return false;
+      }
+
+      gpd->UpsertImage(kXdbfIdAvatarFullBody, png);
+      return user->WriteGpd(title_id);
+    }
+
+    default:
+      XELOGW("{}: Unsupported tile_type: {:08X} for title: {:08X}", __func__,
+             static_cast<uint32_t>(tile_type), title_id);
+      return false;
+  }
 }
 
 void UserTracker::RefreshTitleSummary(uint64_t xuid, uint32_t title_id) {

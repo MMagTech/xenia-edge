@@ -161,6 +161,13 @@ DEFINE_bool(
     "resolution. Fixes dotted or noisy distortion at higher resolution scales, "
     "but those textures lose upscaled detail.",
     "GPU");
+DEFINE_bool(
+    draw_resolution_scaled_noise_textures, true,
+    "Repeat small noise textures that effects like ambient occlusion and "
+    "shadow filtering tile over the screen for every upscaled pixel, instead "
+    "of stretching them with the resolution scale. Makes the grid they leave "
+    "finer at higher resolution scales.",
+    "GPU");
 DEFINE_uint32(
     draw_resolution_scale_threshold, 0,
     "Surface pitch in pixels at or below render targets skip being upscaled "
@@ -664,16 +671,20 @@ void RenderTargetCache::LearnNativePitchClass(uint32_t pitch_tiles_at_32bpp,
           : "upscaling them breaks a texture made from their resolve");
 }
 
-void RenderTargetCache::LearnDrawPitchClassAtNextUpdate() {
+void RenderTargetCache::LearnDrawPitchClassAtNextUpdate(uint32_t source_width) {
   if (!learn_downsamples_) {
     return;
   }
   auto rb_surface_info = register_file().Get<reg::RB_SURFACE_INFO>();
   // Half-resolution and wider surfaces also hold effects that gain from
   // upscaling, like ambient occlusion and shadows. Narrower ones are blur and
-  // luminance chains.
-  if (uint32_t(rb_surface_info.surface_pitch) * 2 >=
-      widest_color_surface_pitch_) {
+  // luminance chains. The scene may be narrower than the widest surface, such
+  // as the one the UI is drawn to, but not half as wide, unlike the chains.
+  uint32_t full_width = widest_color_surface_pitch_;
+  if (source_width * 2 > full_width) {
+    full_width = std::min(full_width, source_width);
+  }
+  if (uint32_t(rb_surface_info.surface_pitch) * 2 >= full_width) {
     return;
   }
   // Same pitch normalization as in Update.
@@ -1221,8 +1232,6 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
       // Truncation gives the float24 value at or below the depth so
       // kGreaterEqual and kLess against float24 depth pass for the same
       // samples without the conversion. The draw keeps the early depth test.
-      // Depth written by such a draw has the host precision, which kEqual and
-      // kNotEqual tests of converted depth don't match.
       bool depth_test_precision_independent =
           !cvars::depth_float24_round &&
           (normalized_depth_control.zfunc ==
@@ -1236,8 +1245,14 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
         for (Transfer& transfer : last_update_transfers_[0]) {
           transfer.host_depth_source = nullptr;
         }
-      } else {
-        // The transfers restore the host depth where it matches.
+      }
+      if (!depth_float24_guest_precision ||
+          (!last_update_depth_float24_converted_ &&
+           normalized_depth_control.z_enable &&
+           normalized_depth_control.z_write_enable)) {
+        // The transfers restore the host depth where it matches or the draw
+        // writes depth of the host precision. Later kEqual tests must compare
+        // unconverted depth to match it.
         SetFloat24GuestPrecision(depth_key, rt_starts_tiles[i],
                                  rt_lengths_tiles[i], false);
       }

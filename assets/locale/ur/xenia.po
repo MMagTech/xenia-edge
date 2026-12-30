@@ -2012,3 +2012,67 @@ msgstr "Xenia-edge %s تازہ ترین ورژن ہے۔"
 #: src/xenia/ui/app_update_wx.cc:373
 msgid "Xenia-edge Update"
 msgstr "Xenia-edge اپڈیٹ"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "اسے دوبارہ نہ دکھائیں"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "نیٹ ورک کا استعمال"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"آن لائن ملٹی پلیئر خصوصیات کے لیے Xenia Edge انٹرنیٹ پر کئی عوامی سرورز سے منسلک ہوتا ہے۔ انہیں Nostr ریلے کہا جاتا ہے اور یہ میچ میکنگ کے لیے استعمال ہوتے ہیں تاکہ ہر گیم میں آن لائن موجود دوسرے کھلاڑی مل سکیں۔ ایپ ان کے ذریعے یہ بھی معلوم کرتی ہے کہ کن گیمز میں اس وقت کھلاڑی آن لائن ہیں۔\n"
+"\n"
+"ہر اس سرور کی طرح جس سے آپ منسلک ہوتے ہیں، ریلے آپ کا IP پتہ دیکھ سکتے ہیں۔ وہ کھلاڑی بھی اسے دیکھ سکتے ہیں جن کے ساتھ آپ آن لائن سیشن قائم کرتے ہیں، کیونکہ Live کنکشن P2P ہوتے ہیں۔ صرف یہ دیکھنے سے کہ کتنے کھلاڑی آن لائن ہیں، دوسرے کھلاڑیوں سے کنکشن نہیں ہوتا۔\n"
+"\n"
+"Live لیڈر بورڈز والی گیمز کے اسکور آپ کے گیمر ٹیگ کے ساتھ ریلے پر پوسٹ کیے جاتے ہیں، جہاں کوئی بھی انہیں دیکھ سکتا ہے۔\n"
+"\n"
+"صرف اپنے مقامی نیٹ ورک پر کھیلنے اور عوامی سرورز سے منسلک نہ ہونے کے لیے network_live_local_only آن کریں۔ نیٹ ورکنگ مکمل طور پر بند کرنے کے لیے network_transport = \"off\" سیٹ کریں۔"
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge میں کوئی ٹائٹل اپڈیٹ یا ان کے لنکس شامل نہیں ہیں۔ یہ چیک کر سکتا ہے کہ آیا ایک کمیونٹی ویب سائٹ XboxUnity (xboxunity.net) کے پاس اس گیم کے لیے کوئی اپڈیٹ ہے۔ اگر مل جائے تو آپ اسے ڈاؤن لوڈ کرنے کا انتخاب کر سکتے ہیں، اور وہ براہ راست XboxUnity سے آتی ہے۔\n"
+"\n"
+"یہ سہولت صرف آسانی کے لیے فراہم کی گئی ہے، تجویز ہے کہ ہمیشہ اپنے کنسول سے حاصل کردہ ٹائٹل اپڈیٹس استعمال کریں۔ اگر ٹائٹل اپڈیٹ آپ کے پاس پہلے سے ہے تو آپ اسے فائل سے انسٹال کر سکتے ہیں۔"
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "ہیڈسیٹ"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "آؤٹ پٹ: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "آؤٹ پٹ: %s (منسلک نہیں)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "آؤٹ پٹ: کوئی نہیں"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "آواز(&E)"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "والیوم: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "چلتے ہوئے ٹائٹل کو روکیں اور ڈیش بورڈ پر واپس جائیں"

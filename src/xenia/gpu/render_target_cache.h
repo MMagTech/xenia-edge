@@ -35,6 +35,7 @@ DECLARE_bool(direct_host_resolve);
 DECLARE_bool(depth_float24_round);
 DECLARE_bool(depth_float24_convert_in_pixel_shader);
 DECLARE_bool(draw_resolution_native_distortion_lod);
+DECLARE_bool(draw_resolution_scaled_noise_textures);
 DECLARE_bool(draw_resolution_scaled_texture_offsets);
 DECLARE_string(edram_tile_count);
 DECLARE_bool(gamma_render_target_as_unorm16);
@@ -121,8 +122,9 @@ class RenderTargetCache {
   // Learns the pitch class of the current draw at the next update, for a draw
   // downsampling an upscaled image, which aliases when it's upscaled too. Not
   // right away, as the draw must not mix scales. Only for surfaces narrower
-  // than half of the widest drawn with color.
-  void LearnDrawPitchClassAtNextUpdate();
+  // than half of the image if it's the size of the scene, or else of the widest
+  // surface drawn with color.
+  void LearnDrawPitchClassAtNextUpdate(uint32_t source_width);
   // Same for RB_SURFACE_INFO
   bool IsDrawScaleNative() const;
   // Scale of the current draw, the global scale or 1x1 under the threshold.
@@ -193,8 +195,8 @@ class RenderTargetCache {
                                            bool pixel_memexport_used,
                                            bool storage_warm_up_running);
   std::string GetLastUpdateDrawTargetName() const;
-  // Call after a resolve that copied the last update's render target to
-  // `address`, for GetPipelineStandInWaitReason.
+  // Records a resolve of the last update's render target to `address`, for
+  // GetPipelineStandInWaitReason.
   void TrackLastUpdateDrawTargetResolve(uint64_t frame, uint32_t address);
 
   // Writes the EDRAM contents into the trace, so a replay starts from the same
@@ -982,11 +984,9 @@ class RenderTargetCache {
   // render target, as nothing is kept then.
   static constexpr uint64_t kDrawTargetRecurringFrames = 4;
   bool TrackLastUpdateDrawTarget(uint64_t frame);
-  // Whether the last update's render target was resolved in one of the
-  // kDrawTargetRecurringFrames frames before to an address nothing had been
-  // resolved to for as long. A pass redrawn every frame resolves to the same
-  // few textures, one-off renders sharing a render target each to their own.
-  // 584D07D1 draws its item pictures so, up to eight in successive frames.
+  // Whether the last update's render target was resolved to a new texture
+  // within kDrawTargetRecurringFrames, as one-off renders sharing a render
+  // target in successive frames are (584D07D1 item pictures).
   bool IsLastUpdateDrawTargetResolvedToNewTexture(uint64_t frame) const;
   // Whether the last update's render target is at most
   // kDrawTargetSmallPitchTiles wide (160 pixels without MSAA). That's generated
@@ -1007,8 +1007,7 @@ class RenderTargetCache {
   std::unordered_map<RenderTargetKey, std::pair<uint64_t, uint64_t>,
                      RenderTargetKey::Hasher>
       draw_target_last_frames_;
-  // The latest frame each render target was resolved to a new texture in. See
-  // IsLastUpdateDrawTargetResolvedToNewTexture.
+  // The latest frame each render target was resolved to a new texture in.
   std::unordered_map<RenderTargetKey, uint64_t, RenderTargetKey::Hasher>
       draw_target_new_texture_frames_;
   // The latest frame each address was resolved to in.

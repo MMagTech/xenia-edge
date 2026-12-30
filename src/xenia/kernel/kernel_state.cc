@@ -30,6 +30,7 @@
 #include "xenia/kernel/usb_microphone.h"
 #include "xenia/kernel/user_module.h"
 #include "xenia/kernel/util/shim_utils.h"
+#include "xenia/kernel/voice_headset.h"
 #include "xenia/kernel/xam/xam_live.h"
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/kernel/xam/xam_private.h"
@@ -101,6 +102,7 @@ KernelState::KernelState(Emulator* emulator)
   xenia_assert(fixed_alloc_worked);
 
   usb_microphone_ = std::make_unique<UsbMicrophone>(this);
+  voice_headset_ = std::make_unique<VoiceHeadset>(this);
 }
 
 nui::PsCamDevice* KernelState::pscam_device() {
@@ -167,8 +169,9 @@ KernelState::~KernelState() {
   guest_scheduler_->Shutdown();
   // Guest code may have re-armed one since.
   XTimer::CancelAll();
-  // Its recording thread queues DPCs.
+  // Their recording and playback threads queue DPCs.
   usb_microphone_.reset();
+  voice_headset_.reset();
   for (auto& dpcs : processor_dpcs_) {
     dpcs.thread.reset();
     dpcs.event.reset();
@@ -1526,6 +1529,32 @@ void KernelState::PendOverlapped(uint32_t overlapped_ptr) {
   }
 }
 
+std::function<void(std::function<X_RESULT(uint32_t&, uint32_t&)>)>
+KernelState::PendCancelableOverlapped(uint32_t overlapped_ptr) {
+  PendOverlapped(overlapped_ptr);
+  const X_HANDLE thread_handle = XThread::GetCurrentThreadHandle();
+  const auto id = cancelable_overlapped_.Add(overlapped_ptr, thread_handle);
+  return [this, overlapped_ptr, thread_handle,
+          id](std::function<X_RESULT(uint32_t&, uint32_t&)> callback) {
+    if (!cancelable_overlapped_.Claim(overlapped_ptr, id)) {
+      return;
+    }
+    uint32_t extended_error, length;
+    const X_RESULT result = callback(extended_error, length);
+    CompleteOverlappedEx(overlapped_ptr, result, extended_error, length,
+                         thread_handle);
+  };
+}
+
+void KernelState::CancelOverlapped(uint32_t overlapped_ptr) {
+  if (const auto thread_handle =
+          cancelable_overlapped_.Cancel(overlapped_ptr)) {
+    CompleteOverlappedEx(overlapped_ptr, X_ERROR_CANCELLED,
+                         X_HRESULT_FROM_WIN32(X_ERROR_CANCELLED), 0,
+                         *thread_handle);
+  }
+}
+
 void KernelState::CompleteOverlappedImmediate(uint32_t overlapped_ptr,
                                               X_RESULT result) {
   // TODO(gibbed): there are games that check 'length' of overlapped as
@@ -1541,6 +1570,14 @@ void KernelState::CompleteOverlappedImmediateEx(uint32_t overlapped_ptr,
                                                 uint32_t length) {
   CompleteOverlappedEx(overlapped_ptr, result, extended_error, length,
                        XThread::GetCurrentThreadHandle());
+}
+
+void KernelState::RunDeferred(std::function<void()> function) {
+  {
+    std::lock_guard lock(dispatch_mutex_);
+    dispatch_queue_.push_back(std::move(function));
+  }
+  dispatch_cond_.notify_all();
 }
 
 void KernelState::CompleteOverlappedDeferred(
@@ -1586,9 +1623,8 @@ void KernelState::CompleteOverlappedDeferredEx(
     std::function<void()> post_callback) {
   PendOverlapped(overlapped_ptr);
   const X_HANDLE thread_handle = XThread::GetCurrentThreadHandle();
-  std::lock_guard lock(dispatch_mutex_);
-  dispatch_queue_.push_back([this, completion_callback, overlapped_ptr,
-                             thread_handle, pre_callback, post_callback]() {
+  RunDeferred([this, completion_callback, overlapped_ptr, thread_handle,
+               pre_callback, post_callback]() {
     if (pre_callback) {
       pre_callback();
     }
@@ -1600,7 +1636,6 @@ void KernelState::CompleteOverlappedDeferredEx(
       post_callback();
     }
   });
-  dispatch_cond_.notify_all();
 }
 
 // this only gets triggered once per ms at most, so fields other than tick count

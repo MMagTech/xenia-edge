@@ -9,11 +9,7 @@
 
 #include "xenia/kernel/xam/xdbf/spa_info.h"
 
-#include <algorithm>
 #include <tuple>
-
-#include "xenia/base/logging.h"
-#include "xenia/kernel/xam/avatar_award.h"
 
 namespace xe {
 namespace kernel {
@@ -110,36 +106,23 @@ void SpaInfo::LoadAchievements() {
 }
 
 void SpaInfo::LoadAvatarAwards() {
-  const auto section =
+  auto section =
       GetEntry(static_cast<uint16_t>(SpaSection::kMetadata), kXdbfIdXgaa);
-  if (!section || section->data.size() < sizeof(XdbfSectionHeaderEx)) {
+  if (!section) {
     return;
   }
-  const auto header =
-      reinterpret_cast<const XdbfSectionHeaderEx*>(section->data.data());
-  if (header->magic != kXdbfSignatureXgaa || header->version != 1) {
-    XELOGW("SPA: an avatar award table of an unknown version");
-    return;
-  }
-  const size_t count = std::min<size_t>(
-      header->count, (section->data.size() - sizeof(XdbfSectionHeaderEx)) /
-                         sizeof(AvatarAwardTableEntry));
-  const auto entries = reinterpret_cast<const AvatarAwardTableEntry*>(
-      section->data.data() + sizeof(XdbfSectionHeaderEx));
-  for (size_t i = 0; i < count; ++i) {
-    avatar_awards_.push_back(&entries[i]);
-  }
-}
 
-std::vector<const AvatarAwardTableEntry*> SpaInfo::GetAvatarAwards(
-    uint32_t award_id) const {
-  std::vector<const AvatarAwardTableEntry*> found;
-  for (const auto* award : avatar_awards_) {
-    if (avatar_award::AwardIndex(award->asset_id) == award_id) {
-      found.push_back(award);
-    }
+  auto section_header =
+      reinterpret_cast<const XdbfSectionHeaderEx*>(section->data.data());
+  assert_true(section_header->magic == kXdbfSignatureXgaa);
+  assert_true(section_header->version == 1);
+
+  auto awards = reinterpret_cast<const AvatarAwardTableEntry*>(
+      section->data.data() + sizeof(XdbfSectionHeaderEx));
+
+  for (uint32_t i = 0; i < section_header->count; i++) {
+    avatar_awards_.push_back(&awards[i]);
   }
-  return found;
 }
 
 void SpaInfo::LoadProperties() {

@@ -2018,3 +2018,67 @@ msgstr "Το Xenia-edge %s είναι η νεότερη έκδοση."
 #: src/xenia/ui/app_update_wx.cc:373
 msgid "Xenia-edge Update"
 msgstr "Ενημέρωση Xenia-edge"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "Να μην εμφανιστεί ξανά"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "Χρήση δικτύου"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"Για την υποστήριξη των διαδικτυακών λειτουργιών για πολλούς παίκτες, το Xenia Edge συνδέεται σε αρκετούς δημόσιους διακομιστές στο διαδίκτυο. Ονομάζονται αναμεταδότες Nostr και χρησιμοποιούνται για την αντιστοίχιση παικτών, ώστε να βρίσκετε άλλους παίκτες που είναι συνδεδεμένοι σε κάθε παιχνίδι. Η εφαρμογή τους χρησιμοποιεί επίσης για να εντοπίζει τα παιχνίδια με παίκτες που είναι συνδεδεμένοι αυτήν τη στιγμή.\n"
+"\n"
+"Όπως κάθε διακομιστής στον οποίο συνδέεστε, οι αναμεταδότες μπορούν να δουν τη διεύθυνση IP σας. Το ίδιο και οι παίκτες με τους οποίους δημιουργείτε μια διαδικτυακή συνεδρία, καθώς οι συνδέσεις Live είναι P2P. Ο απλός έλεγχος του πλήθους των συνδεδεμένων παικτών δεν σας συνδέει με άλλους παίκτες.\n"
+"\n"
+"Οι βαθμολογίες από παιχνίδια με πίνακες κατάταξης Live δημοσιεύονται μαζί με το gamertag σας στους αναμεταδότες, όπου μπορεί να τις δει οποιοσδήποτε.\n"
+"\n"
+"Για να παίζετε μόνο στο τοπικό σας δίκτυο και να μη συνδέεστε στους δημόσιους διακομιστές, ενεργοποιήστε το network_live_local_only. Για να απενεργοποιήσετε εντελώς τη δικτύωση, ορίστε network_transport = \"off\"."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Το Xenia Edge δεν περιλαμβάνει ενημερώσεις τίτλων ούτε συνδέσμους προς αυτές. Μπορεί να ελέγξει αν το XboxUnity (xboxunity.net), ένας ιστότοπος της κοινότητας, διαθέτει ενημέρωση για αυτό το παιχνίδι. Αν βρεθεί, μπορείτε να επιλέξετε τη λήψη της, η οποία γίνεται απευθείας από το XboxUnity.\n"
+"\n"
+"Αυτή η λειτουργία προσφέρεται για διευκόλυνση, συνιστάται να χρησιμοποιείτε πάντα ενημερώσεις τίτλων που έχετε αποκτήσει από τη δική σας κονσόλα. Αν έχετε ήδη την ενημέρωση τίτλου, μπορείτε να την εγκαταστήσετε από αρχείο."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "Ακουστικά με μικρόφωνο"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "Έξοδος: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "Έξοδος: %s (μη συνδεδεμένη)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "Έξοδος: Καμία"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "Φωνή(&E)"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "Ένταση: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "Διακοπή του τίτλου που εκτελείται και επιστροφή στον πίνακα εργαλείων Xbox"

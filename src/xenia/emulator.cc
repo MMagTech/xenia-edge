@@ -44,6 +44,7 @@
 #include "xenia/kernel/smc.h"
 #include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/user_module.h"
+#include "xenia/kernel/voice_devices.h"
 #include "xenia/kernel/xam/achievement_manager.h"
 #include "xenia/kernel/xam/content_manager.h"
 #include "xenia/kernel/xam/indie_game.h"
@@ -60,6 +61,7 @@
 #include "xenia/kernel/xbdm/xbdm_module.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_module.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_private.h"
+#include "xenia/kernel/xboxkrnl/xboxkrnl_threading.h"
 #include "xenia/kernel/xconfig.h"
 #include "xenia/kernel/xfile.h"
 #include "xenia/kernel/xthread.h"
@@ -122,6 +124,11 @@ DEFINE_CVar(launch_package, "",
             "Used internally for title-to-title launches.",
             "General", true, std::string);
 
+DEFINE_CVar(launch_back_uri, "",
+            "URI that a title restart request goes back to when it exits. "
+            "Used internally for title-to-title launches.",
+            "General", true, std::string);
+
 DEFINE_bool(dump_xex, false, "Dump the main XEX to current directory on launch",
             "General");
 
@@ -145,9 +152,10 @@ DEFINE_bool(allow_game_relative_writes, false,
 // Emulator rather than in xenia_main.cc - the trace dumps, trace viewers and
 // demos all host an Emulator without linking the app.
 #if XE_PLATFORM_WIN32
-#define APU_OPTIONS "[xaudio2, sdl, nop]"
+#define APU_OPTIONS "[sdl, nop]"
 #define GPU_OPTIONS "[vulkan, null]"
-DEFINE_string(apu, "xaudio2", "Audio system. Use: " APU_OPTIONS, "APU");
+DEFINE_string(apu, "sdl", "Audio system. Use: " APU_OPTIONS, "APU");
+UPDATE_from_string(apu, 2026, 12, 24, 17, "xaudio2");
 DEFINE_string(gpu, "vulkan", "Graphics system. Use: " GPU_OPTIONS, "GPU");
 UPDATE_from_string(gpu, 2026, 11, 30, 1, "d3d12");
 #elif XE_PLATFORM_MAC
@@ -173,12 +181,24 @@ DEFINE_bool(quit_on_title_exit, false,
             "General");
 
 DEFINE_bool(kinect_when_required, false,
-            "Switch Kinect and avatars on (allow_nui_initialization and "
-            "allow_avatar_initialization) by themselves for a title that says "
-            "it needs a Kinect, so that it needs no config of its own. Other "
-            "titles, those that can also use a Kinect among them, stay as "
-            "they are. A value given on the command line still counts.",
+            "Switch Kinect on (allow_nui_initialization) by itself for a "
+            "title that says it needs a Kinect, so that it needs no config of "
+            "its own. Other titles, those that can also use a Kinect among "
+            "them, stay as they are. A value given on the command line still "
+            "counts.",
             "Kernel");
+
+// Avatars are on whenever the system files are installed, and come from
+// those. The two settings they had are still taken on the command line, so
+// that front ends and scripts that pass them go on starting.
+DEFINE_transient_bool(allow_avatar_initialization, true,
+                      "No longer used: avatars are on whenever the system "
+                      "files are installed.",
+                      "Kernel");
+DEFINE_transient_path(avatar_asset_pack_path, "",
+                      "No longer used: avatars come from the installed system "
+                      "files.",
+                      "Kernel");
 
 DEFINE_path(xefu_path, "",
             "Folder with XeFu, the Xbox 360's original Xbox emulator: xbox.xex "
@@ -228,6 +248,7 @@ Emulator::Emulator(const std::filesystem::path& command_line,
       audio_media_player_(),
       graphics_system_(),
       input_system_(),
+      voice_devices_(std::make_unique<kernel::VoiceDevices>(this)),
       export_resolver_(),
       file_system_(),
       kernel_state_(),
@@ -295,6 +316,7 @@ void Emulator::Shutdown() {
   // Keep input_system_ alive across relaunch — it's bound to the persistent
   // window and SDL requires init/quit on the same thread.
   if (!relaunching_) {
+    voice_devices_.reset();
     input_system_.reset();
   }
   graphics_system_.reset();
@@ -1665,8 +1687,7 @@ X_STATUS Emulator::InstallContentPackage(
 void Emulator::RelaunchTitle(const std::string& host_path,
                              const std::string& launch_module,
                              uint32_t launch_flags,
-                             std::vector<uint8_t> launch_data,
-                             bool keep_xbox_game,
+                             std::vector<uint8_t> launch_data, bool from_title,
                              const std::string& package_path) {
   // Each UI launch and guest launch request relaunches on its own thread, so a
   // burst of them queues here. One a newer request replaced while it waited is
@@ -1735,8 +1756,9 @@ void Emulator::RelaunchTitle(const std::string& host_path,
 
   Shutdown();
   // After Shutdown() closes the title, which reads the game while it's open.
-  if (!keep_xbox_game) {
+  if (!from_title) {
     EjectXboxGame();
+    set_back_uri({});
   }
   SetupAgain();
   if (const X_STATUS result = SetupSubsystems(); XFAILED(result)) {
@@ -1834,8 +1856,9 @@ void Emulator::ResetTitle() {
   }
 
   Shutdown();
-  // Nothing is left in the drive for the next launch.
+  // Nothing is left for the next launch.
   EjectXboxGame();
+  set_back_uri({});
   SetupAgain();
 
   relaunching_ = false;
@@ -2564,16 +2587,13 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
   const bool boot_animation = std::exchange(boot_animation_requested_, false);
   launch_declined_ = false;
   if (cvars::kinect_when_required && RequiresKinect(module_path)) {
-    XELOGI("The title needs a Kinect, switching Kinect and avatars on");
-    // Until the next title's config is loaded.
-    for (const char* name :
-         {"allow_nui_initialization", "allow_avatar_initialization"}) {
-      // Defined elsewhere, out of reach for OVERRIDE_bool.
-      auto* var =
-          dynamic_cast<cvar::ConfigVar<bool>*>(cvar::ConfigVars->at(name));
-      if (var) {
-        var->SetGameConfigValue(true);
-      }
+    XELOGI("The title needs a Kinect, switching Kinect on");
+    // Until the next title's config is loaded. Defined elsewhere, out of reach
+    // for OVERRIDE_bool.
+    auto* var = dynamic_cast<cvar::ConfigVar<bool>*>(
+        cvar::ConfigVars->at("allow_nui_initialization"));
+    if (var) {
+      var->SetGameConfigValue(true);
     }
   }
   // Before PrepareLaunch mounts the system files.
@@ -2682,8 +2702,9 @@ bool Emulator::PlayBootAnimation() {
   uint32_t logo = 0;
   title->GetOptHeader(XEX_HEADER_XBOX360_LOGO, &logo);
   // Does what xam's title startup routine does before the entry point.
+  // Not on CPU 3, where the higher-priority animation thread would starve it.
   auto loader = kernel::object_ref<kernel::XHostThread>(new kernel::XHostThread(
-      kernel_state_.get(), 128 * 1024, 0,
+      kernel_state_.get(), 128 * 1024, kernel::xboxkrnl::AffinityCpu0,
       [this, xboxkrnl, animation, logo, main_thread = main_thread_]() {
         if (auto animation_thread = xboxkrnl->StartBootAnimation(
                 animation, /*main_thread=*/false)) {

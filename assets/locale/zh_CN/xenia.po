@@ -2007,3 +2007,67 @@ msgstr "Xenia-edge %s 是最新版本。"
 #: src/xenia/ui/app_update_wx.cc:373
 msgid "Xenia-edge Update"
 msgstr "Xenia-edge 更新"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "不再显示此消息"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "网络使用"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"为支持在线多人游戏功能，Xenia Edge 会连接到互联网上的多个公共服务器。这些服务器称为 Nostr 中继，用于协助匹配，以便在每个游戏中找到其他在线玩家。应用还会通过它们识别当前有玩家在线的游戏。\n"
+"\n"
+"与您连接的任何服务器一样，中继可以看到您的 IP 地址。由于 Live 连接采用 P2P 方式，与您建立在线会话的玩家也可以看到。仅查看在线玩家人数不会连接到其他玩家。\n"
+"\n"
+"支持 Live 排行榜的游戏会将得分连同您的玩家标签一起发布到中继，任何人都可以看到。\n"
+"\n"
+"若要仅在本地网络上游戏而不连接到公共服务器，请开启 network_live_local_only。若要完全关闭网络功能，请设置 network_transport = \"off\"。"
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge 不包含任何游戏更新，也不包含指向它们的链接。它可以检查社区网站 XboxUnity (xboxunity.net) 是否有此游戏的更新。如果找到，您可以选择下载，文件直接来自 XboxUnity。\n"
+"\n"
+"此功能仅为方便使用而提供，建议您始终使用从自己的主机获取的游戏更新。如果您已有游戏更新，可以从文件安装。"
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "耳麦"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "输出: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "输出: %s (未连接)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "输出: 无"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "语音(&E)"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "音量: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "停止当前游戏并返回 Xbox 操作面板"

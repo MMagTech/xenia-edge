@@ -115,7 +115,6 @@ class VulkanPipelineCache : public GuestSpirvShaderCache::Host {
     std::shared_ptr<const PipelineCreationArguments> creation_arguments;
     // Its copies for specific texture state, only for the draw thread.
     TextureStatePipeline* texture_state_pipelines = nullptr;
-    uint32_t texture_state_pipeline_count = 0;
 
     Pipeline(const PipelineLayoutProvider* pipeline_layout_provider,
              uint32_t alpha_7e3_companion_blends)
@@ -139,8 +138,7 @@ class VulkanPipelineCache : public GuestSpirvShaderCache::Host {
               other.creation_sequence.load(std::memory_order_acquire)),
           alpha_7e3_companion_blends(other.alpha_7e3_companion_blends),
           creation_arguments(other.creation_arguments),
-          texture_state_pipelines(other.texture_state_pipelines),
-          texture_state_pipeline_count(other.texture_state_pipeline_count) {}
+          texture_state_pipelines(other.texture_state_pipelines) {}
 
     // Move constructor
     Pipeline(Pipeline&& other) noexcept
@@ -159,8 +157,7 @@ class VulkanPipelineCache : public GuestSpirvShaderCache::Host {
               other.creation_sequence.load(std::memory_order_acquire)),
           alpha_7e3_companion_blends(other.alpha_7e3_companion_blends),
           creation_arguments(std::move(other.creation_arguments)),
-          texture_state_pipelines(other.texture_state_pipelines),
-          texture_state_pipeline_count(other.texture_state_pipeline_count) {}
+          texture_state_pipelines(other.texture_state_pipelines) {}
 
     // Deleted copy assignment to prevent accidental copying
     Pipeline& operator=(const Pipeline&) = delete;
@@ -247,8 +244,13 @@ class VulkanPipelineCache : public GuestSpirvShaderCache::Host {
   SpirvShaderTranslator::Modification GetCurrentPixelShaderModification(
       const Shader& shader, uint32_t interpolator_mask, uint32_t param_gen_pos,
       reg::RB_DEPTHCONTROL normalized_depth_control,
-      uint32_t normalized_color_mask,
-      bool apply_polygon_offset_in_shader) const;
+      uint32_t normalized_color_mask, bool apply_polygon_offset_in_shader,
+      const PrimitiveProcessor::ProcessingResult& primitive_processing_result)
+      const;
+  PipelineGeometryShader GetCurrentGeometryShader(
+      const PrimitiveProcessor::ProcessingResult& primitive_processing_result,
+      reg::RB_DEPTHCONTROL normalized_depth_control,
+      uint32_t normalized_color_mask) const;
 
   // GuestSpirvShaderCache::Host, also for the viewport.
   bool raw_clipping_supported() const override;
@@ -428,8 +430,8 @@ class VulkanPipelineCache : public GuestSpirvShaderCache::Host {
       }
     };
 
-    // Bumped for depth_float24_convert.
-    static constexpr uint32_t kVersion = 0x20261204;
+    // Bumped for PipelineStoredDescription::texture_state.
+    static constexpr uint32_t kVersion = 0x20261223;
   });
 
   // Pipeline storage constants.
@@ -440,6 +442,9 @@ class VulkanPipelineCache : public GuestSpirvShaderCache::Host {
   XEPACKEDSTRUCT(PipelineStoredDescription, {
     uint64_t description_hash;
     PipelineDescription description;
+    // If enabled, this is the copy of the pipeline for the texture state,
+    // stored after the pipeline itself.
+    SpirvShaderTranslator::TextureStateSpecialization texture_state;
   });
 
   // creation threads, with everything needed from caches pre-looked-up.
@@ -457,6 +462,11 @@ class VulkanPipelineCache : public GuestSpirvShaderCache::Host {
     // The copy of the pipeline to create, or null to create the pipeline
     // itself.
     TextureStatePipeline* texture_state_pipeline = nullptr;
+
+    // Whether this creates the pipeline itself, not a copy of it.
+    bool IsFor(const Pipeline* requested_pipeline) const {
+      return !texture_state_pipeline && &pipeline->second == requested_pipeline;
+    }
   };
 
   // Can be called from multiple threads. use_try_claim atomically claims the
@@ -469,7 +479,17 @@ class VulkanPipelineCache : public GuestSpirvShaderCache::Host {
   // Translates shaders in parallel for storage loading.
   void TranslateShadersForStorage(
       const std::set<std::pair<uint64_t, uint64_t>>& translations_needed);
-  // Queues the creation of a pipeline loaded from storage for
+  // Writes a pipeline, or with texture_state.enabled its copy, to the storage
+  // if it's active.
+  void StorePipelineDescription(
+      const PipelineDescription& description,
+      const SpirvShaderTranslator::TextureStateSpecialization& texture_state);
+  // Adds a copy of a pipeline for the texture state, returning what to create
+  // it with.
+  PipelineCreationArguments AddTextureStatePipeline(
+      Pipeline& pipeline,
+      const SpirvShaderTranslator::TextureStateSpecialization& texture_state);
+  // Queues the creation of a pipeline or a copy of one loaded from storage for
   // ReplayStoredPipelines. Returns nullptr, or why it didn't.
   const char* QueueStoredPipeline(
       const PipelineStoredDescription& pipeline_stored_description);
@@ -666,9 +686,6 @@ class VulkanPipelineCache : public GuestSpirvShaderCache::Host {
 
   // Previously used pipeline, to avoid lookups if the state wasn't changed.
   std::pair<const PipelineDescription, Pipeline>* last_pipeline_ = nullptr;
-  // A shader's textures may have many different states over a game, most of
-  // them rare.
-  static constexpr uint32_t kMaxTextureStatePipelinesPerPipeline = 8;
   // Few at once, for the pipelines draws wait for not to queue behind them.
   static constexpr uint32_t kMaxPendingTextureStatePipelines = 4;
   // A deque, as pipelines and queued requests have pointers to the elements.

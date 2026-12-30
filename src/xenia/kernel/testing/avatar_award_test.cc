@@ -8,223 +8,252 @@
  */
 
 #include <array>
+#include <concepts>
 #include <cstdint>
-#include <cstring>
+#include <span>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
-#include "xenia/base/memory.h"
-#include "xenia/kernel/xam/avatar_assets.h"
-#include "xenia/kernel/xam/avatar_award.h"
+#include "xenia/kernel/xam/avatar_items.h"
 #include "xenia/kernel/xam/xdbf/gpd_info_title.h"
+#include "xenia/kernel/xam/xdbf/spa_info.h"
 
 #include "third_party/catch/include/catch.hpp"
+#include "third_party/mbedtls/include/mbedtls/sha1.h"
 
 namespace {
 
 using namespace xe::kernel::xam;
-using namespace xe::kernel::xam::avatar_award;
+using xe::XLanguage;
 
-constexpr uint32_t kTitle = 0x12345678;
+constexpr uint32_t kTitleId = 0x12345678;
+constexpr uint32_t kAchieved = uint32_t(AchievementFlags::kAchieved);
+constexpr uint32_t kAchievedOnline =
+    uint32_t(AchievementFlags::kAchievedOnline);
+constexpr uint32_t kNotAchievable = uint32_t(AchievementFlags::kNotAchievable);
 
-// A made-up award: a hat, index 5.
-AvatarAwardTableEntry MakeAward(uint8_t body_type, uint32_t flags = 0x8) {
-  AvatarAwardTableEntry award = {};
-  const uint8_t id[16] = {
-      0x00, 0x00, 0x00, 0x40, 0x00, 0x05, 0xC1, uint8_t(0x90 | body_type),
-      0xCF, 0x01, 0x02, 0x03, 0x12, 0x34, 0x56, 0x78};
-  std::memcpy(award.asset_id, id, sizeof(id));
-  award.image_id = 0x77;
-  award.flags = flags;
-  award.subcategory = 0x1F8;
-  return award;
-}
-
-std::vector<uint8_t> ToVector(std::span<const uint8_t> data) {
-  return {data.begin(), data.end()};
-}
-
-std::vector<uint8_t> MakeEntry(uint8_t body_type, bool earned,
-                               uint32_t flags = 0x8) {
-  GpdInfoTitle gpd(kTitle);
-  const auto award = MakeAward(body_type, flags);
-  gpd.AddAvatarAward(&award, u"Hat", u"You did it", u"Do it");
-  auto* entry = gpd.GetAvatarAwardEntry(GpdKey(award.asset_id));
-  if (earned) {
-    entry->flags = AwardedFlags(award.flags, false);
-    entry->unlock_time = 0x0102030405060708ull;
+// Big-endian data.
+struct Bytes : std::vector<uint8_t> {
+  Bytes& Add(std::integral auto value) {
+    for (size_t i = sizeof(value); i--;) {
+      push_back(uint8_t(value >> (8 * i)));
+    }
+    return *this;
   }
-  return ToVector(gpd.GetAvatarAwardData(GpdKey(award.asset_id)));
-}
-
-uint32_t Load(const uint8_t* p) { return xe::load_and_swap<uint32_t>(p); }
-
-std::u16string LoadString(const uint8_t* p) {
-  std::u16string string;
-  while (const uint16_t c = xe::load_and_swap<uint16_t>(p)) {
-    string.push_back(char16_t(c));
-    p += 2;
+  Bytes& Add(std::string_view text) {
+    insert(end(), text.begin(), text.end());
+    return *this;
   }
-  return string;
+};
+
+X_AVATAR_ASSET_ID MakeId(uint16_t index, uint8_t gender) {
+  X_AVATAR_ASSET_ID id = {};
+  id.slots = AvatarSlotShirt;
+  id.index = index;
+  id.source = 0x81;
+  id.gender = uint8_t(0xC0 | gender);
+  id.origin[0] = 0xC1C2C3C4;
+  id.origin[1] = kTitleId;
+  return id;
 }
 
-TEST_CASE("Avatar award asset IDs", "[avatar_award]") {
-  const auto award = MakeAward(2);
-  REQUIRE(Slots(award.asset_id) == 0x40);
-  REQUIRE(AwardIndex(award.asset_id) == 5);
-  REQUIRE(Source(award.asset_id) == kSourceAward);
-  REQUIRE(BodyType(award.asset_id) == 2);
-  REQUIRE(TitleId(award.asset_id) == kTitle);
-  REQUIRE(GpdKey(award.asset_id) == 0x1234567800050200ull);
+struct Award {
+  uint16_t index;
+  uint8_t gender;
+  uint32_t flags;
+};
+
+// The data of a title with the awards, which all have the same strings.
+std::vector<uint8_t> TitleData(std::span<const Award> awards) {
+  Bytes text;
+  text.Add("XSTR").Add(1u).Add(0u).Add(uint16_t(3));
+  for (const auto& [id, string] :
+       {std::pair<uint16_t, std::string_view>{1, "Shirt"},
+        {2, "You did it"},
+        {3, "Do it"}}) {
+    text.Add(id).Add(uint16_t(string.size())).Add(string);
+  }
+  Bytes table;
+  table.Add("XGAA").Add(1u).Add(0u).Add(uint16_t(awards.size()));
+  for (const Award& award : awards) {
+    const X_AVATAR_ASSET_ID id = MakeId(award.index, award.gender);
+    table.Add(id.slots.get()).Add(id.index.get()).Add(id.source).Add(id.gender);
+    table.Add(id.origin[0].get()).Add(id.origin[1].get());
+    table.Add(uint16_t(1)).Add(uint16_t(2)).Add(uint16_t(3)).Add(uint16_t(0));
+    table.Add(9u).Add(award.flags).Add(0x64u);
+  }
+  Bytes file;
+  file.Add("XDBF").Add(0x10000u).Add(2u).Add(2u).Add(0u).Add(0u);
+  file.Add(uint16_t(3)).Add(uint64_t(1)).Add(0u).Add(uint32_t(text.size()));
+  file.Add(uint16_t(1)).Add(uint64_t(0x58474141));
+  file.Add(uint32_t(text.size())).Add(uint32_t(table.size()));
+  file.insert(file.end(), text.begin(), text.end());
+  file.insert(file.end(), table.begin(), table.end());
+  return file;
 }
 
-TEST_CASE("Avatar awards are earned once", "[avatar_award]") {
-  REQUIRE(CanAward(0x8));
-  REQUIRE_FALSE(CanAward(AwardedFlags(0x8, false)));
-  REQUIRE_FALSE(CanAward(0x40000));
-  REQUIRE(AwardedFlags(0x8, false) == 0x120008);
-  REQUIRE(AwardedFlags(0x8, true) == 0x130008);
-  BodyCounts counts;
-  counts.Add(1);
-  counts.Add(2);
-  counts.Add(3);
-  REQUIRE(counts.all == 3);
-  REQUIRE(counts.male == 2);
-  REQUIRE(counts.female == 2);
-}
+TEST_CASE("Avatar awards of a title", "[avatar_award]") {
+  constexpr Award kAwards[] = {{2, 1, 8}, {2, 2, 8}, {3, 3, kNotAchievable}};
+  std::vector<uint8_t> data = TitleData(kAwards);
+  SpaInfo spa(data);
+  spa.Load();
+  REQUIRE(spa.GetAvatarAwards().size() == 3);
 
-TEST_CASE("Avatar awards in a title's GPD", "[avatar_award]") {
-  GpdInfoTitle gpd(kTitle);
-  const auto male = MakeAward(1);
-  const auto female = MakeAward(2);
-  gpd.AddAvatarAward(&male, u"Hat", u"You did it", u"Do it");
-  gpd.AddAvatarAward(&female, u"Hat", u"You did it", u"Do it");
-  REQUIRE(gpd.GetAvatarAwardIds().size() == 2);
-  auto* entry = gpd.GetAvatarAwardEntry(GpdKey(male.asset_id));
-  REQUIRE(entry);
-  REQUIRE(entry->struct_size == 0x2C);
-  REQUIRE(entry->image_id == 0x77);
-  REQUIRE(entry->flags == 0x8);
-  entry->flags = AwardedFlags(entry->flags, false);
-  // The next start of the title leaves it earned.
-  gpd.AddAvatarAward(&male, u"Hat", u"You did it", u"Do it");
-  REQUIRE(gpd.GetAvatarAwardIds().size() == 2);
-  // Written out and read back.
-  GpdInfoTitle loaded(kTitle, gpd.Serialize());
-  REQUIRE(loaded.GetAvatarAwardIds().size() == 2);
-  entry = loaded.GetAvatarAwardEntry(GpdKey(male.asset_id));
-  REQUIRE(entry);
-  REQUIRE(entry->flags == 0x120008);
-  REQUIRE(loaded.GetAvatarAwardEntry(GpdKey(female.asset_id))->flags == 0x8);
-  REQUIRE(ToVector(loaded.GetAvatarAwardData(GpdKey(male.asset_id))) ==
-          ToVector(gpd.GetAvatarAwardData(GpdKey(male.asset_id))));
-}
+  GpdInfoTitle gpd(kTitleId);
+  for (const auto* award : spa.GetAvatarAwards()) {
+    gpd.AddAvatarAward(award, &spa, XLanguage::kEnglish);
+  }
+  // Reads the awards back as the next start of the title does.
+  const auto reload = [&gpd] { gpd = GpdInfoTitle(kTitleId, gpd.Serialize()); };
+  reload();
 
-TEST_CASE("Avatar award enumerator records", "[avatar_award]") {
-  const std::vector<std::vector<uint8_t>> entries = {MakeEntry(1, true),
-                                                     MakeEntry(2, false)};
-  REQUIRE(RecordsSize(2, 0) == 104);
-  REQUIRE(RecordsSize(2, 7) == 1032);
-
-  SECTION("Without strings") {
-    std::vector<uint8_t> buffer(104, 0xEE);
-    const auto result = WriteRecords(buffer, 0x1000, 2, 0, 0, entries);
-    REQUIRE(result.error == 0);
-    REQUIRE(result.written == 2);
-    REQUIRE(result.consumed == 2);
-    REQUIRE(Load(&buffer[0]) == 5);
-    REQUIRE(!std::memcmp(&buffer[4], MakeAward(1).asset_id, 16));
-    REQUIRE(Load(&buffer[20]) == 0);
-    REQUIRE(Load(&buffer[32]) == 0x77);
-    // Earned offline: no time.
-    REQUIRE(Load(&buffer[36]) == 0);
-    REQUIRE(Load(&buffer[44]) == 0x120008);
-    REQUIRE(Load(&buffer[48]) == 0x1F8);
-    REQUIRE(Load(&buffer[52 + 44]) == 0x8);
+  SECTION("Each body has an award of its own to earn") {
+    REQUIRE(gpd.GetAvatarAwards().size() == 3);
+    CHECK(gpd.EarnAvatarAward(MakeId(2, 1), false, 5));
+    reload();
+    const auto* male = gpd.GetAvatarAwardEntry(MakeId(2, 1));
+    const auto* female = gpd.GetAvatarAwardEntry(MakeId(2, 2));
+    REQUIRE(male);
+    REQUIRE(female);
+    CHECK((male->flags & kAchieved) != 0);
+    CHECK((male->flags & kAchievedOnline) == 0);
+    CHECK(male->unlock_time.low_part == 5);
+    CHECK((female->flags & kAchieved) == 0);
+    CHECK(female->unlock_time.low_part == 0);
   }
 
-  SECTION("With strings") {
-    std::vector<uint8_t> buffer(RecordsSize(2, 7), 0xEE);
-    const auto result = WriteRecords(buffer, 0x1000, 2, 7, 0, entries);
-    REQUIRE(result.written == 2);
-    REQUIRE(LoadString(&buffer[Load(&buffer[20]) - 0x1000]) == u"Hat");
-    REQUIRE(LoadString(&buffer[Load(&buffer[24]) - 0x1000]) == u"You did it");
-    REQUIRE(LoadString(&buffer[Load(&buffer[52 + 28]) - 0x1000]) == u"Do it");
+  SECTION("An award is earned once") {
+    CHECK(gpd.EarnAvatarAward(MakeId(2, 2), true, 5));
+    CHECK_FALSE(gpd.EarnAvatarAward(MakeId(2, 2), false, 6));
+    const auto* award = gpd.GetAvatarAwardEntry(MakeId(2, 2));
+    REQUIRE(award);
+    CHECK((award->flags & kAchievedOnline) != 0);
+    CHECK(award->unlock_time.low_part == 5);
   }
 
-  SECTION("The end and small buffers") {
-    std::vector<uint8_t> buffer(104);
-    REQUIRE(WriteRecords(buffer, 0, 2, 0, 1, entries).written == 1);
-    REQUIRE(WriteRecords(buffer, 0, 2, 0, 2, entries).error == 18);
-    REQUIRE(WriteRecords(buffer, 0, 3, 0, 0, entries).error == 122);
-    REQUIRE(WriteRecords(buffer, 0, 2, 7, 0, entries).error == 122);
+  SECTION("Awards that can't be earned") {
+    CHECK_FALSE(gpd.EarnAvatarAward(MakeId(3, 3), false, 5));
+    CHECK_FALSE(gpd.EarnAvatarAward(MakeId(4, 3), false, 5));
+  }
+
+  SECTION("Adding the awards again keeps the earned ones") {
+    REQUIRE(gpd.EarnAvatarAward(MakeId(2, 1), false, 5));
+    for (const auto* award : spa.GetAvatarAwards()) {
+      gpd.AddAvatarAward(award, &spa, XLanguage::kEnglish);
+    }
+    const auto awards = gpd.GetAvatarAwards();
+    REQUIRE(awards.size() == 3);
+    CHECK((gpd.GetAvatarAwardEntry(MakeId(2, 1))->flags & kAchieved) != 0);
+    for (const AvatarAward& award : awards) {
+      CHECK(award.name == u"Shirt");
+      CHECK(award.earned_description == u"You did it");
+      CHECK(award.unearned_description == u"Do it");
+    }
   }
 }
 
-TEST_CASE("Avatar awards in the item list", "[avatar_award]") {
-  std::vector<uint8_t> record(kAvatarEnumRecordSize, 0xEE);
-  InstalledItem item;
-  item.installed = true;
-  item.skeleton_mask = 3;
-  const auto earned = MakeEntry(1, true);
+std::u16string Text(std::span<const xe::be<char16_t>> characters) {
+  std::u16string text;
+  for (const char16_t character : characters) {
+    if (!character) {
+      break;
+    }
+    text += character;
+  }
+  return text;
+}
 
-  SECTION("The filter") {
-    auto listed = [&](const std::vector<uint8_t>& entry, uint32_t slots,
-                      uint8_t gender, uint32_t flags) {
-      return WriteAwardEnumRecord(entry, slots, gender, flags, kTitle, u"Game",
-                                  item, record.data());
-    };
-    REQUIRE(listed(earned, 0x1FFFFFF, 1, 1));
-    REQUIRE_FALSE(listed(earned, 0x1FFFFFF, 2, 1));
-    REQUIRE_FALSE(listed(earned, 0x8, 1, 1));
-    REQUIRE(listed(MakeEntry(1, false), 0x40, 1, 1));
-    REQUIRE_FALSE(listed(MakeEntry(1, false), 0x40, 1, kListEarnedOnly));
-    REQUIRE(listed(earned, 0x40, 1, kListEarnedOnly));
+TEST_CASE("An avatar award in the list of items", "[avatar_award]") {
+  constexpr Award kAwards[] = {{1, 1, 8}, {2, 2, 0}, {3, 3, 0x1000008}};
+  std::vector<uint8_t> data = TitleData(kAwards);
+  SpaInfo spa(data);
+  spa.Load();
+  GpdInfoTitle gpd(kTitleId);
+  for (const auto* award : spa.GetAvatarAwards()) {
+    gpd.AddAvatarAward(award, &spa, XLanguage::kEnglish);
+  }
+  TitleInfo title = {};
+  title.id = kTitleId;
+  title.title_name = u"Title";
+  const auto get_info = [&](size_t index, bool with_names) {
+    return GetAvatarAwardInfo(gpd.GetAvatarAwards()[index], title, with_names);
+  };
+  using Info = X_AVATAR_ASSET_INFO;
+
+  SECTION("Unearned") {
+    const Info info = get_info(0, true);
+    CHECK(info.flags == (Info::kListed | Info::kAward));
+    CHECK(info.slots == AvatarSlotShirt);
+    CHECK(info.gender == X_AVATAR_BODY_TYPE::Male);
+    CHECK(info.title_id == kTitleId);
+    CHECK(Text(info.name) == u"Shirt");
+    CHECK(Text(info.title_name) == u"Title");
+    CHECK(Text(info.description) == u"Do it");
   }
 
-  SECTION("An earned one that is stored") {
-    REQUIRE(WriteAwardEnumRecord(earned, 0x40, 1, 1, kTitle, u"Game", item,
-                                 record.data()));
-    REQUIRE(!std::memcmp(record.data(), MakeAward(1).asset_id, 16));
-    REQUIRE(Load(&record[0x10]) == 0x40);
-    REQUIRE(record[0x14] == 1);
-    REQUIRE(Load(&record[0x18]) == 0x701);
-    REQUIRE(Load(&record[0xC0]) == 0x1F8);
-    REQUIRE(LoadString(&record[0xE4]) == u"Hat");
-    REQUIRE(LoadString(&record[0x16C]) == u"You did it");
-    REQUIRE(Load(&record[0x234]) == kTitle);
-    REQUIRE(LoadString(&record[0x238]) == u"Game");
-    REQUIRE(Load(&record[0x2B8]) == 0x01020304);
-    REQUIRE(record[0x2C0] == 3);
+  SECTION("Unearned and secret") {
+    const Info info = get_info(1, true);
+    CHECK((info.flags & Info::kSecret) != 0);
+    CHECK(Text(info.description).empty());
   }
 
-  SECTION("Ones still to earn") {
-    REQUIRE(WriteAwardEnumRecord(MakeEntry(1, false), 0x40, 1, 1, kTitle,
-                                 u"Game", {}, record.data()));
-    REQUIRE(Load(&record[0x18]) == 0x101);
-    REQUIRE(LoadString(&record[0x16C]) == u"Do it");
-    REQUIRE(record[0x2C0] == 0);
-    // Without the flag that shows it, it stays a secret.
-    REQUIRE(WriteAwardEnumRecord(MakeEntry(1, false, 0), 0x40, 1, 1, kTitle,
-                                 u"Game", {}, record.data()));
-    REQUIRE(Load(&record[0x18]) == 0x901);
-    REQUIRE(LoadString(&record[0x16C]).empty());
+  SECTION("Earned") {
+    REQUIRE(gpd.EarnAvatarAward(MakeId(2, 2), true, 5));
+    REQUIRE(gpd.EarnAvatarAward(MakeId(3, 3), false, 5));
+    const Info online = get_info(1, true);
+    CHECK((online.flags & Info::kEarned) != 0);
+    CHECK((online.flags & Info::kSecret) == 0);
+    CHECK(Text(online.description) == u"You did it");
+    CHECK(online.unlock_time.low_part == 5);
+    const Info offline = get_info(2, true);
+    CHECK((offline.flags & Info::kColorizable) != 0);
+    CHECK(offline.unlock_time.low_part == 0);
   }
 
-  SECTION("Bought items") {
-    auto id = MakeAward(3);
-    item.subcategory = 0xC8;
-    item.name = u"Shirt";
-    item.skeleton_mask = 0;
-    REQUIRE_FALSE(WriteStoredItemEnumRecord(id.asset_id, 0x40, 1, 1, item,
-                                            record.data()));
-    id.asset_id[6] = 0xC2;
-    REQUIRE(WriteStoredItemEnumRecord(id.asset_id, 0x40, 1, 1, item,
-                                      record.data()));
-    REQUIRE(Load(&record[0x18]) == 0x401);
-    REQUIRE(Load(&record[0xC0]) == 0xC8);
-    REQUIRE(LoadString(&record[0xE4]) == u"Shirt");
-    REQUIRE(record[0x2C0] == 1);
+  SECTION("Without names") {
+    const Info info = get_info(1, false);
+    CHECK((info.flags & Info::kSecret) == 0);
+    CHECK(Text(info.name).empty());
+    CHECK(Text(info.title_name).empty());
+  }
+}
+
+TEST_CASE("The avatar asset in a file from Live", "[avatar_award]") {
+  const X_AVATAR_ASSET_ID id = MakeId(2, 1);
+  const std::vector<uint8_t> asset = {'S', 'T', 'R', 'B', 1, 2, 3};
+  Bytes contents;
+  contents.Add(id.slots.get())
+      .Add(id.index.get())
+      .Add(id.source)
+      .Add(id.gender);
+  contents.Add(id.origin[0].get()).Add(id.origin[1].get());
+  contents.insert(contents.end(), asset.begin(), asset.end());
+  std::array<uint8_t, 20> sha1;
+  REQUIRE(!mbedtls_sha1(contents.data(), contents.size(), sha1.data()));
+
+  // Little-endian, unlike the ID.
+  static constexpr size_t kHeaderSize = 0x130;
+  Bytes file;
+  file.Add("YTGR").Add(0x01000000u).Add(0x30010000u).Add(uint64_t(0));
+  file.Add(uint8_t(contents.size())).Add(uint8_t(0)).Add(uint16_t(0)).Add(0u);
+  file.insert(file.end(), sha1.begin(), sha1.end());
+  file.resize(kHeaderSize);
+  file.insert(file.end(), contents.begin(), contents.end());
+
+  CHECK(ReadLiveAvatarAsset(id, file) == asset);
+  SECTION("of another item") {
+    CHECK(ReadLiveAvatarAsset(MakeId(3, 1), file).empty());
+  }
+  SECTION("damaged") {
+    file.back() ^= 1;
+    CHECK(ReadLiveAvatarAsset(id, file).empty());
+  }
+  SECTION("cut off") {
+    const size_t size =
+        GENERATE(size_t(0), size_t(0x20), kHeaderSize, kHeaderSize + 0x10);
+    CHECK(ReadLiveAvatarAsset(id, std::span(file).first(size)).empty());
   }
 }
 

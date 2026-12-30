@@ -26,12 +26,13 @@
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/kernel/xam/xam_private.h"
 #include "xenia/kernel/xam/xam_state.h"
+#include "xenia/kernel/xam/xam_ui.h"
 #include "xenia/kernel/xam/xam_xnet.h"
 #include "xenia/kernel/xconfig.h"
 #include "xenia/net/live_directory.h"
 #include "xenia/net/live_presence.h"
-#include "xenia/ui/imgui_host_notification.h"
-#include "xenia/ui/window.h"
+
+DECLARE_bool(network_live_local_only);
 
 namespace xe {
 namespace kernel {
@@ -84,6 +85,7 @@ void UpdateLiveConnection(KernelState* kernel_state) {
     if (changed) {
       ReportLiveConnection(kernel_state, online);
     }
+    xam->RestoreLeaderboards();
   } else {
     // Signing in to Live starts the title's XNet online, which needs the title
     // loaded. Starting it reports the connection.
@@ -145,6 +147,15 @@ std::vector<SessionAttribute> GamerAttributes(KernelState* kernel_state,
     attributes.push_back({kHostname, 0, std::move(name)});
   }
   return attributes;
+}
+
+std::filesystem::path StorageFolder(KernelState* kernel_state) {
+  return kernel_state->emulator()->storage_root() / "xstorage";
+}
+
+bool CanDownload(KernelState* kernel_state) {
+  return !cvars::network_live_local_only &&
+         kernel_state->emulator()->downloader();
 }
 
 std::shared_ptr<net::LiveDirectory> GetLiveDirectory(
@@ -217,19 +228,6 @@ uint64_t Now() { return Clock::QueryGuestSystemTime(); }
 const UserProfile* LiveProfile(KernelState* kernel_state, uint32_t user_index) {
   const auto* profile = kernel_state->xam_state()->GetUserProfile(user_index);
   return profile && profile->IsLiveEnabled() ? profile : nullptr;
-}
-
-// Shows a toast from any thread.
-void ShowToast(KernelState* kernel_state, std::string title, std::string text) {
-  auto* emulator = kernel_state->emulator();
-  if (!emulator->display_window()) {
-    return;
-  }
-  auto* imgui_drawer = emulator->imgui_drawer();
-  emulator->display_window()->app_context().CallInUIThread(
-      [imgui_drawer, title = std::move(title), text = std::move(text)]() {
-        new xe::ui::HostNotificationWindow(imgui_drawer, title, text, 0);
-      });
 }
 
 // The first local user signed in to Live.
@@ -416,7 +414,7 @@ void UpdateRichPresence(KernelState* kernel_state, uint32_t user_index,
 }
 
 void UpdateFriend(KernelState* kernel_state, uint32_t live_users,
-                  const net::presence::User& user, bool online) {
+                  const net::presence::User& user, bool online, bool on_lan) {
   // The sessions local users are in, where invites from friends end.
   std::vector<net::KeyId> own_sessions;
   if (auto xam = kernel_state->GetKernelModule<XamModule>("xam.xex")) {
@@ -427,7 +425,7 @@ void UpdateFriend(KernelState* kernel_state, uint32_t live_users,
     }
   }
   const auto change = kernel_state->emulator()->live_friends()->Update(
-      user, online, Now(), own_sessions);
+      user, online, Now(), own_sessions, on_lan);
   if (!change.changed) {
     return;
   }

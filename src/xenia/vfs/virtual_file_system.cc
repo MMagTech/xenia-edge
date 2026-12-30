@@ -599,7 +599,7 @@ void VirtualFileSystem::ExtractContentHeader(Device* device,
     auto file = xe::filesystem::OpenFile(header_path, "wb");
     if (xcontent_device->content_type() ==
         static_cast<uint32_t>(XContentType::kAvatarItem)) {
-      // An avatar item's slot, colors and skeletons are nowhere else.
+      // The slot, colors and skeleton of the item are only in the metadata.
       fwrite(xcontent_device->GetContainerHeader(), 1,
              sizeof(XContentContainerHeader), file);
       fclose(file);

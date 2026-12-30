@@ -310,13 +310,6 @@ class ContentManager {
   X_RESULT ResolvePackageRelativePath(const uint64_t xuid,
                                       const XCONTENT_AGGREGATE_DATA& data,
                                       std::string& relative_path);
-  // The same as a path on the host: a package file or an extracted package's
-  // folder.
-  X_RESULT ResolvePackageHostPath(const uint64_t xuid,
-                                  const XCONTENT_AGGREGATE_DATA& data,
-                                  std::filesystem::path& path) {
-    return ResolvePackagePath(xuid, data, path);
-  }
   bool ContentExists(const uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data);
   X_RESULT WriteContentHeaderFile(const uint64_t xuid,
                                   XCONTENT_AGGREGATE_DATA data);
@@ -327,6 +320,14 @@ class ContentManager {
   // Makes the package without mounting it.
   X_RESULT CreatePackage(const uint64_t xuid,
                          const XCONTENT_AGGREGATE_DATA& data);
+  // Stores a package file unless there is a package by its name.
+  X_RESULT StorePackage(const uint64_t xuid,
+                        const XCONTENT_AGGREGATE_DATA& data,
+                        std::span<const uint8_t> package);
+  // A file at the top of a package, empty when there is none.
+  std::vector<uint8_t> ReadPackageFile(const uint64_t xuid,
+                                       const XCONTENT_AGGREGATE_DATA& data,
+                                       const std::string_view name);
   X_RESULT CreateContent(const std::string_view root_name, const uint64_t xuid,
                          const XCONTENT_AGGREGATE_DATA& data);
   // Empties the package but for its thumbnail.

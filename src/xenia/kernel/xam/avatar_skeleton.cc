@@ -7,376 +7,341 @@
  ******************************************************************************
  */
 
-// By dcwestra (https://github.com/dcwestra/xenia-edge).
+#include "xenia/kernel/xam/avatar_skeleton.h"
 
-#include "xenia/kernel/xam/avatar_assets.h"
+#include <algorithm>
+#include <cmath>
+
+#include "xenia/kernel/xam/avatar_pack.h"
 
 namespace xe {
 namespace kernel {
 namespace xam {
 
-// Kinect Sports' (4D5308C9) reference avatar skeleton, which titles compare
-// XamAvatarGetAssets' skeleton with: {parent, first child, next sibling},
-// model position and rotation, local position and rotation.
-// clang-format off
-const std::array<AvatarBone, 71> kAvatarSkeleton = {{
-    {0xFF, 0x04, 0xFF,
-     {6.18537069e-06f, 0.776922405f, -0.00865915325f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {6.18537069e-06f, 0.776922405f, -0.00865915325f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f}},
-    {0x00, 0x0A, 0xFF,
-     {-8.85696863e-07f, 0.800951719f, -0.00866323616f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-7.07106756e-06f, 0.0240293145f, -4.08291817e-06f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x00, 0x07, 0x01,
-     {0.0900633037f, 0.669662237f, -4.28981366e-06f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0900571197f, -0.107260168f, 0.00865486357f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x00, 0x09, 0x02,
-     {-0.0900509283f, 0.669662237f, -4.28981366e-06f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0900571123f, -0.107260168f, 0.00865486357f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x00, 0xFF, 0x03,
-     {6.18537069e-06f, 0.807521939f, -0.00865915325f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0f, 0.0305995345f, 0.0f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x01, 0x12, 0xFF,
-     {-8.85696863e-07f, 0.91679126f, -0.0163791291f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0f, 0.115839541f, -0.00771589298f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x02, 0x0D, 0xFF,
-     {0.0900633037f, 0.38075617f, -0.0139663806f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0f, -0.288906068f, -0.0139620909f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x02, 0xFF, 0x06,
-     {0.0900633037f, 0.525209188f, -0.00649543758f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0f, -0.144453049f, -0.00649114791f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x03, 0x11, 0xFF,
-     {-0.0900509283f, 0.38075617f, -0.0139663806f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0f, -0.288906068f, -0.0139620909f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x03, 0xFF, 0x08,
-     {-0.0900509283f, 0.525209188f, -0.00649543758f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0f, -0.144453049f, -0.00649114791f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x01, 0xFF, 0x05,
-     {6.18537069e-06f, 0.862162352f, -0.0138030816f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {7.07106756e-06f, 0.0612106323f, -0.00513984542f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x06, 0x15, 0xFF,
-     {0.096292913f, 0.101584204f, -0.0412496142f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.00622960925f, -0.279171973f, -0.0272832327f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x05, 0x14, 0xFF,
-     {0.00739545096f, 1.03920102f, -0.00210676854f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.00739633664f, 0.122409761f, 0.0142723601f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x06, 0xFF, 0x0B,
-     {0.0928068757f, 0.24360083f, -0.0260178708f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.002743572f, -0.137155339f, -0.0120514901f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x05, 0x18, 0x0C,
-     {-8.85696863e-07f, 1.09056211f, -0.035199374f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0f, 0.173770845f, -0.0188202448f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x08, 0x17, 0xFF,
-     {-0.0962946862f, 0.101584204f, -0.0412496142f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0062437579f, -0.279171973f, -0.0272832327f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x05, 0x16, 0x0E,
-     {-0.00739722233f, 1.03920102f, -0.00210676854f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.00739633664f, 0.122409761f, 0.0142723601f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x08, 0xFF, 0x0F,
-     {-0.0928086489f, 0.24360083f, -0.0260178708f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.00275772065f, -0.137155339f, -0.0120514901f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x05, 0xFF, 0x10,
-     {-8.85696863e-07f, 0.960231066f, -0.021082148f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0f, 0.0434398055f, -0.00470301881f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x0E, 0xFF, 0xFF,
-     {-8.85696863e-07f, 1.19114816f, -0.0157912504f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0f, 0.100586057f, 0.0194081236f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x0C, 0x1B, 0xFF,
-     {0.125015587f, 1.0392704f, -0.0300309509f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.117620133f, 6.93798065e-05f, -0.0279241819f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x0B, 0xFF, 0xFF,
-     {0.10297507f, 0.0157091226f, 0.0728680268f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.00668215752f, -0.085875079f, 0.114117637f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x10, 0x1E, 0xFF,
-     {-0.12501736f, 1.0392704f, -0.0300309509f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.11762014f, 6.93798065e-05f, -0.0279241819f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x0F, 0xFF, 0xFF,
-     {-0.102976844f, 0.0157091226f, 0.0728680268f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.00668215752f, -0.085875079f, 0.114117637f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x0E, 0xFF, 0x13,
-     {-8.85696863e-07f, 1.12409461f, -0.0287327208f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0f, 0.0335325003f, 0.0064666532f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x14, 0x21, 0xFF,
-     {0.345137924f, 1.03407419f, -0.0292716082f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.220122337f, -0.00519621372f, 0.000759342685f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x14, 0xFF, 0x19,
-     {0.235069677f, 1.03736508f, -0.0297533423f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.110054091f, -0.00190532207f, 0.000277608633f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x14, 0xFF, 0x1A,
-     {0.129413798f, 1.0392704f, -0.0300309509f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.00439821184f, 0.0f, 0.0f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x16, 0x24, 0xFF,
-     {-0.345139682f, 1.03407419f, -0.0292716082f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.220122322f, -0.00519621372f, 0.000759342685f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x16, 0xFF, 0x1C,
-     {-0.23507145f, 1.03736508f, -0.0297533423f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.110054091f, -0.00190532207f, 0.000277608633f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x16, 0xFF, 0x1D,
-     {-0.129415557f, 1.0392704f, -0.0300309509f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.00439819694f, 0.0f, 0.0f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x19, 0xFF, 0xFF,
-     {0.458211362f, 1.03141832f, -0.0275447182f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.113073438f, -0.00265586376f, 0.00172688998f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x19, 0xFF, 0x1F,
-     {0.429941237f, 1.03235364f, -0.0281489268f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.084803313f, -0.00172054768f, 0.00112268142f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x19, 0x2B, 0x20,
-     {0.514751613f, 1.03007889f, -0.0266873967f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.169613689f, -0.00399529934f, 0.00258421153f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x1C, 0xFF, 0xFF,
-     {-0.458213151f, 1.03141832f, -0.0275447182f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.113073468f, -0.00265586376f, 0.00172688998f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x1C, 0xFF, 0x22,
-     {-0.429943025f, 1.03235364f, -0.0281489268f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0848033428f, -0.00172054768f, 0.00112268142f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x1C, 0x32, 0x23,
-     {-0.514753342f, 1.03007889f, -0.0266873967f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.169613659f, -0.00399529934f, 0.00258421153f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x21, 0x33, 0xFF,
-     {0.606873512f, 1.0057379f, 0.00936909113f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0921218991f, -0.0243409872f, 0.0360564888f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x21, 0x34, 0x25,
-     {0.608415008f, 1.00668466f, -0.0172078721f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0936633945f, -0.023394227f, 0.00947952457f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x21, 0x35, 0x26,
-     {0.602687418f, 1.00402892f, -0.0425111018f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0879358053f, -0.0260499716f, -0.0158237051f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x21, 0x36, 0x27,
-     {0.591500998f, 1.00029922f, -0.0663364679f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0767493844f, -0.0297796726f, -0.0396490693f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x21, 0xFF, 0x28,
-     {0.577655852f, 0.872831821f, -0.0266873967f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0629042387f, -0.157247066f, 0.0f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x21, 0xFF, 0x29,
-     {0.609100878f, 0.935728371f, -0.0266914796f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0943492651f, -0.0943505168f, -4.08291817e-06f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x21, 0x37, 0x2A,
-     {0.51474452f, 1.03007889f, -0.0182734001f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-7.09295273e-06f, 0.0f, 0.00841399655f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x24, 0x38, 0xFF,
-     {-0.606875241f, 1.0057379f, 0.00936909113f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0921218991f, -0.0243409872f, 0.0360564888f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x24, 0x39, 0x2C,
-     {-0.608416736f, 1.00668466f, -0.0172078721f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0936633945f, -0.023394227f, 0.00947952457f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x24, 0x3A, 0x2D,
-     {-0.602689147f, 1.00402892f, -0.0425111018f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0879358053f, -0.0260499716f, -0.0158237051f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x24, 0x3B, 0x2E,
-     {-0.5914886f, 1.00029922f, -0.0663364679f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0767352581f, -0.0297796726f, -0.0396490693f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x24, 0xFF, 0x2F,
-     {-0.57765758f, 0.872831821f, -0.0266873967f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0629042387f, -0.157247066f, 0.0f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x24, 0xFF, 0x30,
-     {-0.609102666f, 0.935728371f, -0.0266914796f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0943493247f, -0.0943505168f, -4.08291817e-06f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x24, 0x3C, 0x31,
-     {-0.514746308f, 1.03007889f, -0.0182734001f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {7.03334808e-06f, 0.0f, 0.00841399655f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x25, 0x3D, 0xFF,
-     {0.646747231f, 1.0057379f, 0.00969977211f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0398737192f, 0.0f, 0.000330680981f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x26, 0x3E, 0xFF,
-     {0.650678754f, 1.00668466f, -0.017220119f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0422637463f, 0.0f, -1.22468919e-05f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x27, 0x3F, 0xFF,
-     {0.643218815f, 1.00402892f, -0.0428050384f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0405313969f, 0.0f, -0.00029393658f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x28, 0x40, 0xFF,
-     {0.625732005f, 1.00029922f, -0.0666426569f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0342310071f, 0.0f, -0.00030618906f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x2B, 0x41, 0xFF,
-     {0.570358515f, 0.998440146f, 0.0237965863f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0556139946f, -0.0316387415f, 0.0420699865f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x2C, 0x42, 0xFF,
-     {-0.64674902f, 1.0057379f, 0.00969977211f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0398737788f, 0.0f, 0.000330680981f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x2D, 0x43, 0xFF,
-     {-0.650680542f, 1.00668466f, -0.017220119f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0422638059f, 0.0f, -1.22468919e-05f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x2E, 0x44, 0xFF,
-     {-0.643206358f, 1.00402892f, -0.0428050384f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.040517211f, 0.0f, -0.00029393658f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x2F, 0x45, 0xFF,
-     {-0.625733793f, 1.00029922f, -0.0666426569f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.034245193f, 0.0f, -0.00030618906f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x32, 0x46, 0xFF,
-     {-0.570360243f, 0.998440146f, 0.0237965863f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.055613935f, -0.0316387415f, 0.0420699865f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x33, 0xFF, 0xFF,
-     {0.675484061f, 1.0057379f, 0.00969977211f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0287368298f, 0.0f, 0.0f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x34, 0xFF, 0xFF,
-     {0.680568159f, 1.00668466f, -0.0172078721f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0298894048f, 0.0f, 1.22468919e-05f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x35, 0xFF, 0xFF,
-     {0.672563732f, 1.00402892f, -0.0428050384f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0293449163f, 0.0f, 0.0f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x36, 0xFF, 0xFF,
-     {0.650890887f, 1.00029922f, -0.0666426569f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0251588821f, 0.0f, 0.0f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x37, 0xFF, 0xFF,
-     {0.597638667f, 0.983659983f, 0.0403796323f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {0.0272801518f, -0.0147801638f, 0.0165830459f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x38, 0xFF, 0xFF,
-     {-0.675485849f, 1.0057379f, 0.00969977211f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0287368298f, 0.0f, 0.0f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x39, 0xFF, 0xFF,
-     {-0.680555761f, 1.00668466f, -0.0172078721f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0298752189f, 0.0f, 1.22468919e-05f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x3A, 0xFF, 0xFF,
-     {-0.67256546f, 1.00402892f, -0.0428050384f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0293591022f, 0.0f, 0.0f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x3B, 0xFF, 0xFF,
-     {-0.650892675f, 1.00029922f, -0.0666426569f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0251588821f, 0.0f, 0.0f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-    {0x3C, 0xFF, 0xFF,
-     {-0.597640395f, 0.983659983f, 0.0403796323f},
-     {-8.32667268e-17f, -3.12250226e-16f, -1.5959456e-16f, 1.0f},
-     {-0.0272801518f, -0.0147801638f, 0.0165830459f},
-     {0.0f, 0.0f, 0.0f, 0.99999994f}},
-}};
-// clang-format on
+constexpr uint8_t kSkeletonNxe[] = {
+    0x47, 0x00, 0x00, 0x00, 0x02, 0x44, 0xED, 0x36, 0x78, 0xD6, 0x24, 0xBF,
+    0x19, 0x66, 0x97, 0x3C, 0x94, 0xC3, 0x97, 0xBD, 0x51, 0xE4, 0x08, 0x10,
+    0xB5, 0xDB, 0x00, 0x00, 0x80, 0x93, 0x02, 0x00, 0x60, 0x95, 0x02, 0x00,
+    0xE0, 0x95, 0x02, 0x00, 0xF0, 0xAF, 0x1D, 0x4B, 0x27, 0xDF, 0x37, 0x05,
+    0xA0, 0x1D, 0x4B, 0x27, 0xDF, 0x37, 0x05, 0xA0, 0xAB, 0x0C, 0x9E, 0xDA,
+    0xE8, 0x05, 0xA0, 0x8F, 0x09, 0x9E, 0xDA, 0xE8, 0x05, 0xA0, 0x1D, 0x8B,
+    0x72, 0xE0, 0x37, 0x15, 0xA0, 0x1D, 0x0B, 0x09, 0x63, 0x9A, 0x24, 0xA0,
+    0xAB, 0xEC, 0x40, 0x4F, 0xDF, 0x24, 0xA0, 0xAB, 0x6C, 0xEF, 0x14, 0x64,
+    0x35, 0xA0, 0x8F, 0xE9, 0x40, 0x4F, 0xDF, 0x34, 0xA0, 0x8F, 0x69, 0xEF,
+    0x14, 0x64, 0x15, 0xA0, 0x1D, 0xCB, 0xBD, 0xE1, 0xCE, 0x64, 0x50, 0xC5,
+    0xAC, 0x45, 0x44, 0xD9, 0x52, 0x60, 0x3E, 0x4B, 0x36, 0xA8, 0xBD, 0x65,
+    0x80, 0xB8, 0x4C, 0xC3, 0x89, 0xDC, 0x53, 0xA0, 0x1D, 0x2B, 0x62, 0x2A,
+    0x1A, 0x83, 0x00, 0x76, 0xA9, 0x45, 0x44, 0xD9, 0x52, 0xF0, 0xFC, 0x4A,
+    0x36, 0xA8, 0xBD, 0x85, 0xD0, 0x82, 0x49, 0xC3, 0x89, 0xDC, 0x53, 0xA0,
+    0x1D, 0x4B, 0xDF, 0x64, 0x3A, 0xE4, 0xA0, 0x1D, 0x2B, 0x63, 0x6F, 0xEC,
+    0xC4, 0x20, 0x46, 0xED, 0x36, 0xA8, 0x83, 0xB3, 0x00, 0xE8, 0x0C, 0x00,
+    0xC0, 0x8D, 0x0D, 0x21, 0xF5, 0xE8, 0x36, 0xA8, 0x83, 0xF3, 0x40, 0x53,
+    0x09, 0x00, 0xC0, 0x8D, 0xED, 0xA0, 0x1D, 0x2B, 0x0D, 0x6C, 0xB5, 0x43,
+    0xB1, 0x33, 0xB0, 0x0B, 0xA8, 0x8F, 0x43, 0xF1, 0xBC, 0x4E, 0x21, 0xA8,
+    0x89, 0x43, 0x21, 0x46, 0xED, 0x36, 0xA8, 0x83, 0x63, 0x91, 0x07, 0xA6,
+    0x0B, 0xA8, 0x8F, 0x63, 0x61, 0x7E, 0x47, 0x21, 0xA8, 0x89, 0x63, 0x21,
+    0xF5, 0xE8, 0x36, 0xA8, 0x83, 0x93, 0x01, 0xFA, 0x71, 0xF1, 0xA7, 0xAF,
+    0x93, 0x71, 0x88, 0xF1, 0xF7, 0xA7, 0xA7, 0x93, 0x31, 0xDD, 0x52, 0xE4,
+    0xA7, 0xBF, 0xC3, 0x41, 0x41, 0x64, 0xF1, 0xA7, 0xAF, 0xC3, 0xD1, 0xB2,
+    0xE4, 0xF7, 0xA7, 0xA7, 0xC3, 0x21, 0x5E, 0x43, 0xE4, 0xA7, 0xBF, 0x13,
+    0x32, 0xBC, 0x34, 0xAE, 0xA6, 0x21, 0x17, 0x22, 0xC4, 0x54, 0xBA, 0x66,
+    0xA3, 0x14, 0x62, 0xA6, 0x74, 0x98, 0xA6, 0x43, 0x12, 0x32, 0x6C, 0x14,
+    0x69, 0x66, 0x07, 0x10, 0x32, 0x24, 0xB4, 0x11, 0xA0, 0xBF, 0x13, 0xC2,
+    0xC7, 0xB4, 0x32, 0xA3, 0xBF, 0x13, 0x32, 0xDD, 0x52, 0xE4, 0xA7, 0x89,
+    0x44, 0x12, 0x7F, 0x21, 0xAE, 0xA6, 0x21, 0x47, 0x22, 0x77, 0x41, 0xBA,
+    0x66, 0xA3, 0x44, 0xE2, 0x94, 0x61, 0x98, 0xA6, 0x43, 0x42, 0x12, 0xCF,
+    0x01, 0x69, 0x66, 0x07, 0x40, 0x12, 0x17, 0xA2, 0x11, 0xA0, 0xBF, 0x43,
+    0x82, 0x73, 0xA1, 0x32, 0xA3, 0xBF, 0x43, 0x22, 0x5E, 0x43, 0xE4, 0xA7,
+    0x89, 0x54, 0x82, 0x8B, 0x35, 0xAE, 0x66, 0x29, 0x67, 0xF2, 0x9F, 0x55,
+    0xBA, 0x26, 0xA3, 0x74, 0x22, 0x79, 0x75, 0x98, 0x66, 0x3C, 0x82, 0x42,
+    0x1E, 0x15, 0x69, 0x26, 0x00, 0xB0, 0x42, 0xFE, 0x53, 0x51, 0xE6, 0x7B,
+    0xC8, 0xD2, 0xAF, 0x20, 0xAE, 0x66, 0x29, 0xD7, 0x62, 0x9B, 0x40, 0xBA,
+    0x26, 0xA3, 0xE4, 0x32, 0xC2, 0x60, 0x98, 0x66, 0x3C, 0xF2, 0x12, 0x1D,
+    0x01, 0x69, 0x26, 0x00, 0x20, 0xF3, 0x3C, 0x42, 0x51, 0xE6, 0x7B, 0x38,
+    0xE3, 0x20, 0x36, 0xAE, 0xA6, 0x29, 0x47, 0x53, 0x3B, 0x56, 0xBA, 0x26,
+    0xA3, 0x54, 0xB3, 0x11, 0x76, 0x98, 0xA6, 0x3C, 0x62, 0x03, 0xA1, 0x15,
+    0x69, 0x26, 0x00, 0x70, 0x23, 0x8C, 0x14, 0x95, 0x25, 0x0A, 0x8A, 0x63,
+    0x1A, 0x20, 0xAE, 0xA6, 0x29, 0x97, 0x03, 0x00, 0x40, 0xBA, 0x26, 0xA3,
+    0xA4, 0x93, 0x29, 0x60, 0x98, 0xA6, 0x3C, 0xB2, 0x53, 0x9A, 0x00, 0x69,
+    0x26, 0x00, 0xC0, 0x23, 0xAF, 0x01, 0x95, 0x25, 0x0A, 0x0A,
+};
+
+constexpr uint8_t kSkeletonNatal[] = {
+    0x47, 0x00, 0x00, 0x00, 0x02, 0x44, 0xED, 0x36, 0x5E, 0x39, 0x2E, 0xBF,
+    0x6B, 0xB0, 0x80, 0x3C, 0xF2, 0x7B, 0x88, 0xBD, 0x51, 0xE4, 0x08, 0x10,
+    0xB5, 0xDB, 0x00, 0x00, 0x00, 0x93, 0x02, 0x00, 0xD0, 0x96, 0x02, 0x00,
+    0xE0, 0x94, 0x02, 0x00, 0xF0, 0xBF, 0xBF, 0x6B, 0x30, 0xA0, 0x9F, 0x04,
+    0xB0, 0xBF, 0x8B, 0x34, 0xA1, 0x9F, 0x04, 0xB0, 0x4D, 0x4D, 0xA7, 0x5B,
+    0x50, 0x05, 0xB0, 0x31, 0x4A, 0xA7, 0x5B, 0x50, 0x05, 0xB0, 0xBF, 0xAB,
+    0x7B, 0xA1, 0x9F, 0x14, 0xB0, 0xBF, 0x8B, 0x1A, 0x26, 0x02, 0x24, 0xB0,
+    0x4D, 0xCD, 0x6F, 0x4F, 0x33, 0x24, 0xB0, 0x4D, 0x8D, 0x8B, 0xD5, 0xCB,
+    0x34, 0xB0, 0x31, 0xCA, 0x6F, 0x4F, 0x33, 0x34, 0xB0, 0x31, 0x8A, 0x8B,
+    0xD5, 0xCB, 0x14, 0xB0, 0xBF, 0x2B, 0xCB, 0xA3, 0x36, 0x64, 0x40, 0x69,
+    0xAD, 0xA1, 0x43, 0x06, 0x52, 0x60, 0xE0, 0xAB, 0x47, 0x6B, 0x25, 0x65,
+    0xD0, 0x59, 0x0D, 0xA3, 0x49, 0x3D, 0x53, 0xB0, 0xBF, 0xAB, 0x73, 0xED,
+    0x81, 0x82, 0x20, 0x16, 0xAA, 0xA1, 0x43, 0x06, 0x52, 0x00, 0x9F, 0xAB,
+    0x47, 0x6B, 0x25, 0x85, 0x80, 0x25, 0x0A, 0xA3, 0x49, 0x3D, 0x53, 0xB0,
+    0xBF, 0xCB, 0xF0, 0x27, 0xA2, 0xE3, 0xB0, 0xBF, 0x8B, 0xB4, 0x31, 0x0E,
+    0xC4, 0x30, 0xE8, 0x6D, 0x48, 0x6B, 0xEB, 0xB2, 0xC0, 0x86, 0x0D, 0x00,
+    0xC0, 0x1F, 0x0B, 0x31, 0x97, 0x69, 0x48, 0x6B, 0xEB, 0xF2, 0x90, 0xF8,
+    0x09, 0x00, 0xC0, 0x1F, 0xEB, 0xB0, 0xBF, 0xAB, 0xDE, 0xEE, 0x05, 0x43,
+    0x01, 0xB5, 0x31, 0x10, 0xEB, 0xFA, 0x42, 0x91, 0xCE, 0xCF, 0x33, 0x2B,
+    0xF1, 0x42, 0xA1, 0xFB, 0x6D, 0x48, 0x6B, 0xEB, 0x62, 0x61, 0xCA, 0x25,
+    0x10, 0xEB, 0xFA, 0x62, 0xD1, 0xB0, 0xC7, 0x33, 0x2B, 0xF1, 0x62, 0xC1,
+    0x83, 0x69, 0x48, 0x6B, 0xEB, 0x92, 0xB1, 0xA8, 0x73, 0xF3, 0x2A, 0x1E,
+    0x93, 0xC1, 0x2B, 0x93, 0xFD, 0xEA, 0x11, 0x93, 0x91, 0xA2, 0xF4, 0xE4,
+    0xAA, 0x2F, 0xC3, 0xA1, 0xD6, 0x63, 0xF3, 0x2A, 0x1E, 0xC3, 0x91, 0x53,
+    0x84, 0xFD, 0xEA, 0x11, 0xC3, 0xC1, 0xDC, 0xE2, 0xE4, 0xAA, 0x2F, 0x13,
+    0xB2, 0x39, 0x76, 0xDD, 0xA9, 0x0F, 0x16, 0x82, 0x40, 0xB6, 0xE7, 0x29,
+    0xF1, 0x13, 0x32, 0x27, 0xF6, 0xCA, 0xA9, 0xEC, 0x11, 0xC2, 0xF5, 0x95,
+    0xA2, 0x69, 0x06, 0x10, 0x92, 0xB8, 0xB5, 0x3E, 0xA4, 0x2F, 0x13, 0x92,
+    0x43, 0x96, 0xE7, 0xA6, 0x2F, 0x13, 0x92, 0xA2, 0xF4, 0xE4, 0x6A, 0xDB,
+    0x43, 0xA2, 0x45, 0x61, 0xDD, 0xA9, 0x0F, 0x46, 0xD2, 0x3E, 0xA1, 0xE7,
+    0x29, 0xF1, 0x43, 0x22, 0x58, 0xE1, 0xCA, 0xA9, 0xEC, 0x41, 0xA2, 0x89,
+    0x81, 0xA2, 0x69, 0x06, 0x40, 0xC2, 0xC6, 0xA1, 0x3E, 0xA4, 0x2F, 0x43,
+    0xD2, 0x3B, 0x81, 0xE7, 0xA6, 0x2F, 0x43, 0xD2, 0xDC, 0xE2, 0xE4, 0x6A,
+    0xDB, 0x53, 0xF2, 0xE9, 0x76, 0xDD, 0x69, 0x16, 0x66, 0x52, 0xFB, 0xB6,
+    0xE7, 0xE9, 0xF0, 0x73, 0x52, 0xDA, 0xF6, 0xCA, 0xA9, 0xE6, 0x81, 0x12,
+    0x8D, 0x96, 0xA2, 0x29, 0x00, 0xB0, 0x52, 0x98, 0x75, 0x8E, 0x29, 0x36,
+    0xC7, 0x72, 0x95, 0x60, 0xDD, 0x69, 0x16, 0xD6, 0x12, 0x84, 0xA0, 0xE7,
+    0xE9, 0xF0, 0xE3, 0x12, 0xA5, 0xE0, 0xCA, 0xA9, 0xE6, 0xF1, 0x52, 0xF2,
+    0x80, 0xA2, 0x29, 0x00, 0x20, 0x03, 0xE7, 0x61, 0x8E, 0x29, 0x36, 0x37,
+    0xF3, 0x68, 0x77, 0xDD, 0x69, 0x16, 0x46, 0x63, 0x7F, 0xB7, 0xE7, 0x29,
+    0xF1, 0x53, 0x03, 0x5C, 0xF7, 0xCA, 0xA9, 0xE6, 0x61, 0x43, 0xFC, 0x96,
+    0xA2, 0x29, 0x00, 0x70, 0xE3, 0x10, 0x76, 0xEE, 0xA8, 0x88, 0x88, 0x73,
+    0x16, 0x60, 0xDD, 0x69, 0x16, 0x96, 0x03, 0x00, 0xA0, 0xE7, 0x29, 0xF1,
+    0xA3, 0x53, 0x23, 0xE0, 0xCA, 0xA9, 0xE6, 0xB1, 0x23, 0x83, 0x80, 0xA2,
+    0x29, 0x00, 0xC0, 0x73, 0x6E, 0x61, 0xEE, 0xA8, 0x88, 0x08,
+};
+
+using Quaternion = std::array<float, 4>;
+
+static Quaternion operator*(const Quaternion& a, const Quaternion& b) {
+  return {a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+          a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+          a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+          a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]};
+}
+
+// From the axis times half the angle.
+static Quaternion MakeRotation(const std::array<float, 3>& vector) {
+  const float half_angle = std::hypot(vector[0], vector[1], vector[2]);
+  const float scale =
+      half_angle != 0.0f ? std::sin(half_angle) / half_angle : 0.0f;
+  return {vector[0] * scale, vector[1] * scale, vector[2] * scale,
+          std::cos(half_angle)};
+}
+
+std::vector<AvatarBone> ReadAvatarSkeleton(std::span<const uint8_t> data) {
+  AvatarBitReader reader(data);
+  const uint32_t count = reader.Read(32);
+  if (count > kAvatarMaxBones) {
+    return {};
+  }
+  const AvatarLattice positions = AvatarLattice::Read(reader);
+  const AvatarLattice rotations = AvatarLattice::Read(reader);
+  std::vector<AvatarBone> bones(count);
+  for (AvatarBone& bone : bones) {
+    bone.parent = uint8_t(reader.Read(8));
+    bone.position = positions.ReadVector(reader);
+    bone.rotation = MakeRotation(rotations.ReadVector(reader));
+  }
+  if (reader.overrun()) {
+    return {};
+  }
+  for (size_t i = 0; i < bones.size(); ++i) {
+    AvatarBone& bone = bones[i];
+    bone.local_position = bone.position;
+    bone.local_rotation = bone.rotation;
+    if (bone.parent >= i) {
+      bone.parent = AvatarBone::kNone;
+      continue;
+    }
+    AvatarBone& parent = bones[bone.parent];
+    const Quaternion to_parent = {-parent.rotation[0], -parent.rotation[1],
+                                  -parent.rotation[2], parent.rotation[3]};
+    Quaternion offset = {};
+    for (size_t axis = 0; axis < 3; ++axis) {
+      offset[axis] = bone.position[axis] - parent.position[axis];
+    }
+    offset = to_parent * offset * parent.rotation;
+    std::copy_n(offset.begin(), 3, bone.local_position.begin());
+    bone.local_rotation = to_parent * bone.rotation;
+    // The last child comes first.
+    bone.next_sibling = parent.first_child;
+    parent.first_child = uint8_t(i);
+  }
+  return bones;
+}
+
+const std::vector<AvatarBone>& GetAvatarSkeleton(X_SKELETON_VERSION version) {
+  static const std::vector<AvatarBone> nxe = ReadAvatarSkeleton(kSkeletonNxe);
+  static const std::vector<AvatarBone> natal =
+      ReadAvatarSkeleton(kSkeletonNatal);
+  return version == X_SKELETON_VERSION::Nxe ? nxe : natal;
+}
+
+AvatarBoneScales GetAvatarBoneScales(float weight, float height,
+                                     X_AVATAR_BODY_TYPE body_type,
+                                     X_SKELETON_VERSION version) {
+  using Factor = std::array<float, 3>;
+  // How far the full weight or height scales each group of bones.
+  struct WeightFactors {
+    Factor hips, legs, spine, chest, neck, arms;
+  };
+  constexpr WeightFactors kHeavyMale = {{1.6f, 1.6f, 2.2f}, {1.5f, 1.0f, 1.5f},
+                                        {1.8f, 1.0f, 1.9f}, {1.5f, 1.0f, 1.4f},
+                                        {1.9f, 1.0f, 1.5f}, {1.0f, 1.5f, 1.5f}};
+  constexpr WeightFactors kHeavyFemale = {
+      {1.5f, 1.5f, 2.0f}, {1.6f, 1.0f, 1.6f}, {1.6f, 1.0f, 2.0f},
+      {1.6f, 1.0f, 1.6f}, {2.0f, 1.0f, 1.6f}, {1.0f, 1.6f, 1.6f}};
+  constexpr WeightFactors kThinMale = {
+      {0.84f, 1.0f, 0.92f}, {0.76f, 1.0f, 0.76f}, {0.68f, 1.0f, 0.68f},
+      {0.92f, 1.0f, 0.84f}, {0.76f, 1.0f, 0.76f}, {1.0f, 0.76f, 0.76f}};
+  constexpr WeightFactors kThinFemale = {
+      {0.79f, 1.0f, 0.82f}, {0.82f, 1.0f, 0.82f}, {0.82f, 1.0f, 0.7f},
+      {0.88f, 1.0f, 0.82f}, {0.82f, 1.0f, 0.82f}, {1.0f, 0.82f, 0.82f}};
+  constexpr WeightFactors kThinMaleNxe = {
+      {0.8f, 1.0f, 0.9f}, {0.7f, 1.0f, 0.7f}, {0.6f, 1.0f, 0.6f},
+      {0.9f, 1.0f, 0.8f}, {0.7f, 1.0f, 0.7f}, {1.0f, 0.7f, 0.7f}};
+  constexpr WeightFactors kThinFemaleNxe = {
+      {0.65f, 1.0f, 0.7f}, {0.7f, 1.0f, 0.7f}, {0.7f, 1.0f, 0.5f},
+      {0.8f, 1.0f, 0.7f},  {0.7f, 1.0f, 0.7f}, {1.0f, 0.7f, 0.7f}};
+  // Only this much of the heavy factors is applied.
+  constexpr float kHeavyShare = 0.6f;
+
+  AvatarBoneScales scales;
+  scales.fill({1.0f, 1.0f, 1.0f});
+  const auto scale = [&scales](size_t bone, const Factor& factor,
+                               float amount) {
+    for (size_t axis = 0; axis < 3; ++axis) {
+      scales[bone][axis] *= (factor[axis] - 1.0f) * amount + 1.0f;
+    }
+  };
+
+  const float height_amount = std::min(std::abs(height), 1.0f);
+  const bool is_short = height < 0.0f;
+  scale(0, is_short ? Factor{0.9f, 0.9f, 0.9f} : Factor{1.1f, 1.1f, 1.1f},
+        height_amount);
+  // The head keeps more of its size.
+  scale(19, is_short ? Factor{1.05f, 1.05f, 1.05f} : Factor{0.9f, 0.9f, 0.9f},
+        height_amount);
+
+  if (body_type != X_AVATAR_BODY_TYPE::Male &&
+      body_type != X_AVATAR_BODY_TYPE::Female) {
+    return scales;
+  }
+  const bool is_male = body_type == X_AVATAR_BODY_TYPE::Male;
+  const bool is_nxe = version == X_SKELETON_VERSION::Nxe;
+  float weight_amount = std::min(std::abs(weight), 1.0f);
+  const WeightFactors* factors;
+  if (weight > 0.0f) {
+    weight_amount *= kHeavyShare;
+    factors = is_male ? &kHeavyMale : &kHeavyFemale;
+  } else if (is_nxe) {
+    factors = is_male ? &kThinMaleNxe : &kThinFemaleNxe;
+  } else {
+    factors = is_male ? &kThinMale : &kThinFemale;
+  }
+  scale(4, factors->hips, weight_amount);
+  for (const size_t bone : {7, 9, 13, 17}) {
+    scale(bone, factors->legs, weight_amount);
+  }
+  scale(10, factors->spine, weight_amount);
+  scale(18, factors->chest, weight_amount);
+  scale(24, factors->neck, weight_amount);
+  for (const size_t bone : {26, 27, 29, 30, 32, 35}) {
+    scale(bone, factors->arms, weight_amount);
+  }
+  return scales;
+}
+
+namespace {
+struct BoneTransform {
+  std::array<float, 3> scale;
+  std::array<float, 3> offset;
+};
+}  // namespace
+
+static std::array<BoneTransform, kAvatarMaxBones> MakeNxeTransforms() {
+  struct Change {
+    std::array<uint8_t, 2> bones;
+    std::array<float, 3> position;
+    std::array<float, 3> scale;
+  };
+  constexpr Change kChanges[] = {
+      {{2, 3}, {1.0f, 1.0f, 1.0f}, {1.0f, 0.9301985f, 1.0f}},
+      {{6, 8},
+       {0.9301985f, 1.0f, 0.9301985f},
+       {1.0526316f, 1.0187598f, 1.0526316f}},
+      {{11, 15},
+       {0.8836885f, 0.9815856f, 0.8836885f},
+       {1.1176469f, 1.2414625f, 1.1176469f}},
+      {{14, 14}, {1.0f, 1.0f, 1.0f}, {1.1764705f, 1.1764705f, 1.1764705f}},
+      {{20, 22}, {1.0f, 1.0f, 1.0f}, {0.77055156f, 1.0526316f, 1.0526316f}},
+      {{25, 28}, {1.0f, 0.73202395f, 0.73202395f}, {1.1797924f, 1.0f, 1.0f}},
+      {{27, 30}, {1.0f, 1.0f, 1.0f}, {1.2977717f, 1.0f, 1.0f}},
+      {{31, 34},
+       {1.0f, 0.8636363f, 0.8636363f},
+       {1.1f, 1.1176469f, 1.1176469f}},
+      {{33, 36},
+       {1.0f, 0.8636363f, 0.8636363f},
+       {1.2941176f, 1.1176469f, 1.1176469f}},
+  };
+  const std::vector<AvatarBone>& bones =
+      GetAvatarSkeleton(X_SKELETON_VERSION::Natal);
+  std::array<std::array<float, 3>, kAvatarMaxBones> positions = {};
+  std::array<std::array<float, 3>, kAvatarMaxBones> scales;
+  scales.fill({1.0f, 1.0f, 1.0f});
+  for (size_t i = 0; i < bones.size(); ++i) {
+    positions[i] = bones[i].local_position;
+  }
+  for (const Change& change : kChanges) {
+    for (const uint8_t bone : change.bones) {
+      scales[bone] = change.scale;
+      for (size_t axis = 0; axis < 3; ++axis) {
+        positions[bone][axis] =
+            bones[bone].local_position[axis] * change.position[axis];
+      }
+    }
+  }
+  positions[0][1] = 0.7551987f;
+  positions[1][1] -= 0.024031019f;
+  positions[5][1] -= 0.024031019f;
+  positions[27][0] -= 0.00440244f;
+  positions[30][0] += 0.00440244f;
+
+  std::array<BoneTransform, kAvatarMaxBones> transforms = {};
+  for (size_t i = 0; i < bones.size(); ++i) {
+    for (size_t axis = 0; axis < 3; ++axis) {
+      if (bones[i].parent != AvatarBone::kNone) {
+        const size_t parent = bones[i].parent;
+        positions[i][axis] =
+            positions[i][axis] * scales[parent][axis] + positions[parent][axis];
+        scales[i][axis] *= scales[parent][axis];
+      }
+      transforms[i].scale[axis] = scales[i][axis];
+      transforms[i].offset[axis] =
+          positions[i][axis] - bones[i].position[axis] * scales[i][axis];
+    }
+  }
+  return transforms;
+}
+
+void ConvertAvatarVertexToNxe(X_AVATAR_VERTEX* vertex) {
+  static const auto transforms = MakeNxeTransforms();
+  for (size_t axis = 0; axis < 3; ++axis) {
+    const float position = vertex->position[axis];
+    float converted = 0.0f;
+    for (size_t i = 0; i < 4; ++i) {
+      const BoneTransform& bone =
+          transforms[vertex->bones[i] % transforms.size()];
+      converted += (position * bone.scale[axis] + bone.offset[axis]) *
+                   (float(vertex->bone_weights[i]) / 255.0f);
+    }
+    vertex->position[axis] = converted;
+  }
+}
 
 }  // namespace xam
 }  // namespace kernel

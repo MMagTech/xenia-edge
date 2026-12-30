@@ -18,6 +18,7 @@
 #include <utility>
 
 #include "xenia/base/logging.h"
+#include "xenia/helper/sdl/sdl_helper.h"
 
 namespace xe {
 namespace apu {
@@ -51,13 +52,12 @@ SDL_AudioStream* OpenAudioStream(std::function<SDL_AudioStream*()> open) {
   auto pending = std::make_shared<PendingOpen>();
   std::thread([pending, open = std::move(open)]() {
     SDL_AudioStream* stream = nullptr;
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+    // SDL's subsystem reference counts are kept by the helper, under its lock.
+    if (xe::helper::sdl::SDLHelper::InitAudio()) {
       stream = open();
       if (!stream) {
-        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        xe::helper::sdl::SDLHelper::QuitAudio();
       }
-    } else {
-      XELOGE("SDL: can't start audio: {}", SDL_GetError());
     }
 
     std::unique_lock<std::mutex> lock(pending->mutex);
@@ -92,7 +92,7 @@ void CloseAudioStream(SDL_AudioStream* stream) {
   // Streams made by SDL_OpenAudioDeviceStream own the logical device under
   // them, and close it when destroyed.
   SDL_DestroyAudioStream(stream);
-  SDL_QuitSubSystem(SDL_INIT_AUDIO);
+  xe::helper::sdl::SDLHelper::QuitAudio();
 }
 
 }  // namespace sdl

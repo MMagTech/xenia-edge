@@ -142,6 +142,10 @@ dword_result_t XamGetLiveHiveValueA_entry(
   X_RESULT result = 0x80151802;  // X_ONLINE_E_LOGON_NOT_LOGGED_ON
   if (!feature_name || !value_ptr || !value_buffer_size) {
     result = X_E_INVALIDARG;
+  } else if (feature_name.value() == "AvatarPhotoBoothEnabled") {
+    // Lets the Avatar Editor take gamer pictures.
+    xe::string_util::copy_truncating(value_ptr, "1", value_buffer_size);
+    result = X_ERROR_SUCCESS;
   }
 
   auto thread = kernel::XThread::GetCurrentThread();
@@ -759,7 +763,7 @@ static void StartTitle(XamModule::LoaderData& loader_data,
                         emulator->KeepsXboxGame(host_path)
                             ? xe::path_to_utf8(emulator->xbox_disc_path())
                             : std::string(),
-                        package_path);
+                        package_path, emulator->back_uri());
   }
 
   XELOGI("XamLoaderLaunchTitle: terminating to launch new title");
@@ -933,8 +937,20 @@ void XamLoaderLaunchTitleEx_entry(lpstring_t raw_name_ptr,
 }
 DECLARE_XAM_EXPORT1(XamLoaderLaunchTitleEx, kNone, kSketchy);
 
-// Launches a system extended partition file, which is how the dashboard starts
-// the Indie Player with an indie game in the launch data.
+// Launches a system extended partition file.
+static X_HRESULT LaunchSystemExtFile(std::string_view name, const void* data,
+                                     uint32_t data_size, uint32_t flags) {
+  const std::string path = FindSystemExtFile(name);
+  if (path.empty() || !kernel_state()->file_system()->ResolvePath(path)) {
+    XELOGW("{} isn't in the system files and can't be launched", name);
+    return X_HRESULT_FROM_WIN32(X_ERROR_NOT_FOUND);
+  }
+  SetLaunchData(data, data_size);
+  LaunchTitle(path, {}, flags);
+  return X_E_SUCCESS;
+}
+
+// The dashboard starts the Indie Player with an indie game in the launch data.
 X_HRESULT_result_t XdfLaunchNewImageFromCache_entry(lpstring_t name_ptr,
                                                     lpvoid_t data_ptr,
                                                     dword_t data_size,
@@ -942,50 +958,34 @@ X_HRESULT_result_t XdfLaunchNewImageFromCache_entry(lpstring_t name_ptr,
   if (!name_ptr || (data_ptr && !data_size)) {
     return X_E_INVALIDARG;
   }
-  const std::string name = name_ptr.value();
-  const std::string path = FindSystemExtFile(name);
-  if (path.empty() || !kernel_state()->file_system()->ResolvePath(path)) {
-    XELOGW("XdfLaunchNewImageFromCache: {} isn't in the system files", name);
-    return X_HRESULT_FROM_WIN32(X_ERROR_NOT_FOUND);
-  }
-  SetLaunchData(data_ptr, data_size);
-  LaunchTitle(path, {}, flags);
-  return X_E_SUCCESS;
+  return LaunchSystemExtFile(name_ptr.value(), data_ptr, data_size, flags);
 }
 DECLARE_XAM_EXPORT1(XdfLaunchNewImageFromCache, kNone, kImplemented);
 
-constexpr std::string_view kAvatarEditorName = "AvatarEditor.xex";
-
-// What the Avatar Editor is started with (0x816E2ED0): who opens it, a second
-// number, and up to 127 characters of text. The console's profile page
-// (gamerprofile.xex 0x9010FFA8) gives 0 and no text.
-static std::vector<uint8_t> AvatarEditorLaunchData(
-    uint32_t user_index, uint32_t unk, const std::u16string_view text) {
-  constexpr uint32_t kMagic = 0x45504958;  // EPIX
-  constexpr size_t kTextLength = 0x80;
-  std::vector<uint8_t> data(0xC + kTextLength * sizeof(char16_t), 0);
-  xe::store_and_swap<uint32_t>(data.data(), kMagic);
-  xe::store_and_swap<uint32_t>(data.data() + 4, user_index);
-  xe::store_and_swap<uint32_t>(data.data() + 8, unk);
-  xe::string_util::copy_and_swap_truncating(
-      reinterpret_cast<char16_t*>(data.data() + 0xC), text, kTextLength);
-  return data;
-}
+struct X_AVATAR_EDITOR_LAUNCH_DATA {
+  be<uint32_t> magic;
+  be<uint32_t> user_index;
+  be<uint32_t> unk_08;
+  be<char16_t> text[0x80];
+};
+static_assert_size(X_AVATAR_EDITOR_LAUNCH_DATA, 0x10C);
 
 X_HRESULT_result_t XamLaunchAvatarEditor_entry(dword_t user_index, dword_t unk,
                                                lpu16string_t text_ptr) {
-  const std::string path = FindSystemExtFile(kAvatarEditorName);
-  if (path.empty() || !kernel_state()->file_system()->ResolvePath(path)) {
-    XELOGW("XamLaunchAvatarEditor: it isn't in the system files");
-    return X_HRESULT_FROM_WIN32(X_ERROR_NOT_FOUND);
+  X_AVATAR_EDITOR_LAUNCH_DATA data = {};
+  data.magic = 0x45504958;  // EPIX
+  data.user_index = user_index.value();
+  data.unk_08 = unk.value();
+  if (text_ptr) {
+    xe::string_util::copy_and_swap_truncating(
+        reinterpret_cast<char16_t*>(data.text), text_ptr.value(),
+        xe::countof(data.text));
   }
-  const auto data = AvatarEditorLaunchData(
-      user_index, unk, text_ptr ? text_ptr.value() : std::u16string());
-  SetLaunchData(data.data(), uint32_t(data.size()));
-  LaunchTitle(path, {}, 0);
-  return X_E_SUCCESS;
+  return LaunchSystemExtFile("AvatarEditor.xex", &data, sizeof(data), 0);
 }
 DECLARE_XAM_EXPORT1(XamLaunchAvatarEditor, kNone, kImplemented);
+
+constexpr std::string_view kAvatarEditorName = "AvatarEditor.xex";
 
 bool AvatarEditorInstalled() {
   const std::string path = FindSystemExtFile(kAvatarEditorName);
@@ -1007,8 +1007,10 @@ bool LaunchAvatarEditorFromHost(uint32_t user_index) {
   auto& loader_data =
       kernel_state()->GetKernelModule<XamModule>("xam.xex")->loader_data();
   loader_data.launch_flags = 0;
-  const auto data = AvatarEditorLaunchData(user_index, 0, {});
-  SetLaunchData(data.data(), uint32_t(data.size()));
+  X_AVATAR_EDITOR_LAUNCH_DATA data = {};
+  data.magic = 0x45504958;  // EPIX
+  data.user_index = user_index;
+  SetLaunchData(&data, sizeof(data));
   StartTitle(loader_data, host_path, std::move(launch_path),
              std::move(package_path));
   return true;
@@ -1136,59 +1138,23 @@ X_HRESULT_result_t XamPackageManagerGetFilePathW_entry(lpu16string_t name_ptr,
 }
 DECLARE_XAM_EXPORT1(XamPackageManagerGetFilePathW, kNone, kImplemented);
 
-// Finds the installed system package that holds a file by name and gives the
-// package's path, which the caller then mounts with XamContentOpenFile. The
-// Kinect ID setup finds the system's Kinect package (FFFE07DF00000008, with
-// the skeleton tracking database and the face models) this way. System
-// packages are where installing a system update puts them: the system
-// partition's content folder, one folder per title and content type.
 X_HRESULT_result_t XamPackageManagerFindPackageContainingIndexedXEX_entry(
-    lpstring_t name_ptr, lpvoid_t path_ptr, dword_t path_count,
-    lpvoid_t unknown_ptr) {
-  if (!name_ptr || !path_ptr || !path_count) {
+    lpstring_t name_ptr, lpvoid_t path_ptr, dword_t path_size,
+    lpdword_t version_ptr) {
+  if (!name_ptr || !path_ptr || !path_size || !version_ptr) {
     return X_E_INVALIDARG;
   }
-  const std::string name = name_ptr.value();
-  const std::string content_path =
-      fmt::format("{}\\Content\\0000000000000000", kSystemExtPartition);
-  auto* content = kernel_state()->file_system()->ResolvePath(content_path);
-  if (content) {
-    for (const auto& title : content->children()) {
-      for (const auto& type : title->children()) {
-        for (const auto& package_entry : type->children()) {
-          if (package_entry->attributes() & vfs::kFileAttributeDirectory) {
-            continue;
-          }
-          auto package = vfs::XContentContainerDevice::CreateContentDevice(
-              "", package_entry.get());
-          if (!package || !package->Initialize()) {
-            continue;
-          }
-          vfs::Device& device = *package;
-          auto* root = device.ResolvePath("/");
-          if (!root || !root->GetChild(name)) {
-            continue;
-          }
-          const std::string path =
-              fmt::format("{}\\{}\\{}\\{}", content_path, title->name(),
-                          type->name(), package_entry->name());
-          if (path.size() >= path_count) {
-            return X_E_INVALIDARG;
-          }
-          char* out = path_ptr.as<char*>();
-          std::memcpy(out, path.c_str(), path.size() + 1);
-          XELOGI("XamPackageManagerFindPackageContainingIndexedXEX({}): {}",
-                 name, package_entry->name());
-          return X_E_SUCCESS;
-        }
-      }
-    }
+  const auto package = FindSystemExtPackage(name_ptr.value());
+  if (!package) {
+    return X_HRESULT_FROM_WIN32(X_ERROR_FILE_NOT_FOUND);
   }
-  XELOGI(
-      "XamPackageManagerFindPackageContainingIndexedXEX({}): no installed "
-      "system package has it",
-      name);
-  return kPackageFileNotFound;
+  if (package->path.size() >= path_size) {
+    return X_HRESULT_FROM_WIN32(X_ERROR_BUFFER_OVERFLOW);
+  }
+  xe::string_util::copy_truncating(path_ptr.as<char*>(), package->path,
+                                   path_size);
+  *version_ptr = package->version;
+  return X_E_SUCCESS;
 }
 DECLARE_XAM_EXPORT1(XamPackageManagerFindPackageContainingIndexedXEX, kNone,
                     kImplemented);
@@ -1370,31 +1336,50 @@ constexpr uint32_t kXNotificationDashboardNavigate = 0x80040021;
 // The kind of launch data that holds a URI for the dashboard to go to.
 constexpr uint32_t kNavigateLaunchDataKind = 0xC;
 
-static X_HRESULT LaunchUri(uint32_t user_index, const std::string& uri_in,
-                           uint32_t flags) {
+// What a URI for the dashboard resolves to starts with this.
+constexpr std::string_view kDashboardUriPrefix = "title:FFFE07D1:";
+
+// Resolves |uri|, which has to be for the dashboard, the only title whose
+// handler is here.
+static X_HRESULT ResolveDashboardUri(std::string& uri, bool privileged) {
   // The console picks LIVE's templates when LIVE's logon succeeded.
   const X_RESULT logon =
       kernel_state()->app_manager()->DispatchMessageSync(0xFC, 0x58003, 0, 0);
   const bool live = int32_t(logon) >= 0 && logon != 0x001510F1;
-  std::string uri = uri_in;
-  bool privileged = flags & 0x80000000;
   if (const X_HRESULT result = ResolveUri(uri, privileged, live);
       XFAILED(result)) {
-    XELOGW("XamLaunchURI: can't resolve {}: {:08X}", uri_in, result);
+    XELOGW("Can't resolve the URI {}: {:08X}", uri, result);
     return result;
   }
-  XELOGI("XamLaunchURI: {} resolves to {}", uri_in, uri);
   // A title: URI goes to the handler the console's xam has for the title,
-  // with the rest of the URI. Only the dashboard's is here.
-  const std::string prefix = fmt::format("title:{:08X}:", kDashboardID);
-  if (!xe::utf8::starts_with_case(uri, prefix)) {
-    XELOGW("XamLaunchURI: not opening {}", uri);
+  // with the rest of the URI.
+  if (!xe::utf8::starts_with_case(uri, kDashboardUriPrefix)) {
+    XELOGW("Not opening the URI {}", uri);
     return X_E_NOT_SUPPORTED;
   }
   // Only an alias or a privileged caller reaches the dashboard's handler.
-  if (!privileged) {
-    return X_E_ACCESS_DENIED;
+  return privileged ? X_E_SUCCESS : X_E_ACCESS_DENIED;
+}
+
+std::vector<uint8_t> GetDashboardUriLaunchData(uint32_t user_index,
+                                               std::string_view uri) {
+  const std::string_view rest = uri.substr(kDashboardUriPrefix.size());
+  std::vector<uint8_t> data(kMaxUriSize, 0);
+  xe::store_and_swap<uint32_t>(data.data() + 4, kNavigateLaunchDataKind);
+  xe::store_and_swap<uint32_t>(data.data() + 8, user_index);
+  std::memcpy(data.data() + 0xC, rest.data(),
+              std::min(rest.size(), kMaxUriSize - 0xC - 1));
+  return data;
+}
+
+static X_HRESULT LaunchUri(uint32_t user_index, const std::string& uri_in,
+                           uint32_t flags) {
+  std::string uri = uri_in;
+  if (const X_HRESULT result = ResolveDashboardUri(uri, flags & 0x80000000);
+      XFAILED(result)) {
+    return result;
   }
+  XELOGI("XamLaunchURI: {} resolves to {}", uri_in, uri);
   // The dashboard's handler gives the running dashboard the URI as launch
   // data with a notification when asked to with flag 4. Otherwise it launches
   // the dashboard with that launch data.
@@ -1402,16 +1387,10 @@ static X_HRESULT LaunchUri(uint32_t user_index, const std::string& uri_in,
     XELOGW("XamLaunchURI: not launching the dashboard for {}", uri);
     return X_E_NOT_SUPPORTED;
   }
-  const std::string rest = uri.substr(prefix.size());
-  std::vector<uint8_t> data(kMaxUriSize, 0);
-  xe::store_and_swap<uint32_t>(data.data() + 4, kNavigateLaunchDataKind);
-  xe::store_and_swap<uint32_t>(data.data() + 8, user_index);
-  std::memcpy(data.data() + 0xC, rest.data(),
-              std::min(rest.size(), kMaxUriSize - 0xC - 1));
   auto& loader_data =
       kernel_state()->GetKernelModule<XamModule>("xam.xex")->loader_data();
   loader_data.launch_data_present = true;
-  loader_data.launch_data = std::move(data);
+  loader_data.launch_data = GetDashboardUriLaunchData(user_index, uri);
   kernel_state()->BroadcastNotification(
       static_cast<XNotificationID>(kXNotificationDashboardNavigate),
       (user_index << 16) | kNavigateLaunchDataKind);
@@ -1443,26 +1422,17 @@ dword_result_t XamLaunchURI_entry(dword_t user_index, lpstring_t uri_ptr,
 }
 DECLARE_XAM_EXPORT1(XamLaunchURI, kNone, kSketchy);
 
-// The URI to go back to, which the console keeps with whether a system title
-// pushed it.
-static std::string back_uri_;
-static bool back_uri_from_system_title_ = false;
-
+// Keeps the URI titles exit to. The dashboard pushes the page it's on.
 dword_result_t XamPushBackURI_entry(lpstring_t uri_ptr) {
-  if (!uri_ptr) {
-    back_uri_.clear();
-    back_uri_from_system_title_ = false;
-    return X_E_SUCCESS;
+  std::string uri = uri_ptr ? uri_ptr.value() : std::string();
+  const bool too_long = uri.size() >= kMaxUriSize;
+  const bool from_dashboard = kernel_state()->title_id() == kDashboardID;
+  if (too_long ||
+      (!uri.empty() && XFAILED(ResolveDashboardUri(uri, from_dashboard)))) {
+    uri.clear();
   }
-  const std::string uri = uri_ptr.value();
-  if (uri.size() >= kMaxUriSize) {
-    back_uri_.clear();
-    back_uri_from_system_title_ = false;
-    return X_E_INSUFFICIENT_BUFFER;
-  }
-  back_uri_ = uri;
-  back_uri_from_system_title_ = IsSystemTitle(kernel_state()->title_id());
-  return X_E_SUCCESS;
+  kernel_state()->emulator()->set_back_uri(std::move(uri));
+  return too_long ? X_E_INSUFFICIENT_BUFFER : X_E_SUCCESS;
 }
 DECLARE_XAM_EXPORT1(XamPushBackURI, kNone, kImplemented);
 
@@ -2105,37 +2075,28 @@ dword_result_t XamIsOptionalMediaUpdateInstalled_entry(lpstring_t module_name,
 }
 DECLARE_XAM_EXPORT1(XamIsOptionalMediaUpdateInstalled, kNone, kImplemented);
 
-// Ordinal 0x4C1. Its name here is a fitness call's, but in xam 17559 the
-// fitness calls sit together at 0x8168F0E0 to 0x8168FD00 and go to the
-// fitness service, while 0x4C1 (0x81698BF8) fills a block that starts with
-// its own size: a null block gets E_INVALIDARG, a size other than 0x10
-// E_UNEXPECTED. Then it gives 1, whether bit 0x1000 of XboxHardwareInfo's
-// flags is set, and -1 (0x81698B78). With that bit set it asks the system
-// controller instead, and gives 0 in the last word, or -1 in the second and
-// E_FAIL when that fails. This emulator's XboxHardwareInfo flags are 0x20, so
-// the bit is clear. The Avatar Editor calls it all through a run.
-struct X_XAM_ORDINAL_4C1_INFO {
-  xe::be<uint32_t> size;
-  xe::be<uint32_t> state;
-  xe::be<uint32_t> hardware_bit;
-  xe::be<uint32_t> value;
+struct X_FITNESS_BODY_PROFILE_RECORDS {
+  be<uint32_t> size;
+  be<uint32_t> unk_04;
+  be<uint32_t> unk_08;
+  be<uint32_t> unk_0C;
 };
-static_assert_size(X_XAM_ORDINAL_4C1_INFO, 0x10);
+static_assert_size(X_FITNESS_BODY_PROFILE_RECORDS, 0x10);
 
 dword_result_t XamFitnessClearBodyProfileRecords_entry(
-    pointer_t<X_XAM_ORDINAL_4C1_INFO> info_ptr) {
-  if (!info_ptr) {
+    pointer_t<X_FITNESS_BODY_PROFILE_RECORDS> records_ptr) {
+  if (!records_ptr) {
     return X_E_INVALIDARG;
   }
-  if (info_ptr->size != sizeof(X_XAM_ORDINAL_4C1_INFO)) {
+  if (records_ptr->size != sizeof(X_FITNESS_BODY_PROFILE_RECORDS)) {
     return X_E_UNEXPECTED;
   }
-  info_ptr->state = 1;
-  info_ptr->hardware_bit = 0;
-  info_ptr->value = 0xFFFFFFFF;
+  records_ptr->unk_04 = 1;
+  records_ptr->unk_08 = 0;
+  records_ptr->unk_0C = 0xFFFFFFFF;
   return X_E_SUCCESS;
 }
-DECLARE_XAM_EXPORT1(XamFitnessClearBodyProfileRecords, kNone, kImplemented);
+DECLARE_XAM_EXPORT1(XamFitnessClearBodyProfileRecords, kNone, kStub);
 
 }  // namespace xam
 }  // namespace kernel
