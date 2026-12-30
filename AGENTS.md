@@ -20,7 +20,7 @@ The three Kinect pages and the biggest source files are long. Find the heading w
 | Building | [docs/building.md](docs/building.md), your system's part. Clone this repository, not the one named there |
 | How code should look | [docs/style_guide.md](docs/style_guide.md) |
 
-**Look up, never read through:** `src/xenia/kernel/nui/kinect_camera.cc` and `src/xenia/kernel/xam/avatar_assets.cc` (over 2,500 lines each), [CHANGELOG.md](CHANGELOG.md), and anything in `third_party/`.
+**Look up, never read through:** `src/xenia/kernel/nui/kinect_camera.cc` (over 2,500 lines), [CHANGELOG.md](CHANGELOG.md), and anything in `third_party/`.
 
 ## Before you write code
 

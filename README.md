@@ -92,7 +92,7 @@ This copy contains no games, no Microsoft files and no keys.
 1. Install the Xbox 360 system update: `Tools` > `Install System Files` > `Download & Install...`. It is one free download from Microsoft (116 MB), and avatars and voice need nothing else. Skip this and the first game that needs a Kinect offers it.
 2. Plug the Kinect in with its power and USB adapter. `libusb-1.0` must be installed; most distributions have it.
 3. Give your user access to the sensor with the udev rule in [`tools/kinect/`](tools/kinect/). The file says how to install it. Then unplug the Kinect and plug it in again.
-4. Copy the game's config from [`game-configs/`](game-configs/) into your Xenia `config/` folder. It turns on `allow_nui_initialization`, and `allow_avatar_initialization` where a game shows avatars. Both are Xenia Edge's own settings and off by default: until Kinect is turned on, games are told there is none. For a game without a config there, set them yourself.
+4. Copy the game's config from [`game-configs/`](game-configs/) into your Xenia `config/` folder. It turns on `allow_nui_initialization`, Xenia Edge's own setting, which is off by default: until Kinect is turned on, games are told there is none. For a game without a config there, set it yourself. Avatars need no setting, only the system update of step 1.
 5. Stand 2 to 3 m in front of the sensor, with your feet in view.
 
 Settings:
@@ -103,7 +103,8 @@ Settings:
 - `kinect_microphone_gain` (8): makes the average of the Kinect's four microphones louder, which games get in place of the Kinect's own mix. The four microphones themselves are never changed.
 - `kinect_sensor_echo_cancellation` (off): has the Kinect take the sound being played out of what its microphones hear, as on the console. Nothing permanent is written to the Kinect.
 - `log_kinect`: logs what games ask of the camera and the Kinect services. It also saves pictures of what the camera sees, as `kinect_*.raw` in the cache folder.
-- `avatar_asset_pack_path` and `kinect_audio_firmware_path`: the avatar package and the microphones' firmware from files of your own, in place of the installed system files' (`FFFE07DF00000002` and `FFFE07DF00000001` of a system update).
+- `kinect_audio_firmware_path`: the microphones' firmware from a file of your own, in place of the installed system files' (`FFFE07DF00000001` of a system update).
+- `allow_avatar_initialization` and `avatar_asset_pack_path` are no longer used. Both are still taken on the command line, and do nothing, so that an older start line keeps working.
 
 ### Title keys file
 

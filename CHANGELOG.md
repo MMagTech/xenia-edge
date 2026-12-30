@@ -6,6 +6,30 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## 2026-12-30: Xenia Edge's latest, and its avatars
+
+Based on Xenia Edge [`ae5d45d21`](https://github.com/has207/xenia-edge/commit/ae5d45d21).
+
+Not tried on a TV: hidden runs only. Not in a release yet.
+
+### What you'll notice
+
+- **Everything Xenia Edge added since 2026-12-22**, 78 changes: headset voice chat, Live leaderboards, the mouse in the Avatar Editor, the dashboard coming back at the page a game was started from, and many fixes to pictures drawn above the Xbox 360's resolution.
+- **Avatars need no setting.** They are on whenever the Xbox 360 system update is installed. `allow_avatar_initialization` is gone from the game configs.
+- **Avatars come from the system update only.** An avatar pack from a game's disc, or one named with `avatar_asset_pack_path`, is no longer read. Without the system update a game gets no avatars, and a note says "Avatars need the system files".
+- **A profile without an avatar gets a made-up one that isn't saved.** It was saved to the profile the first time a game asked. It is still the same avatar every time, until one is made in the Avatar Editor.
+- **Avatar items of a few early games can be worn**, Left 4 Dead 2's among them: Xenia Edge asks Microsoft's server for the later form of the item, as the console did. With `network_live_local_only` on, nothing is asked for, and they stay as before: listed, but not worn.
+
+### Technical changes
+
+- **The avatar code is Xenia Edge's own**, which was written from this copy's, and ours was taken out for it: `avatar_award.*`, `avatar_stored_items.*` and `xam_avatar_award_enum.cc` are gone, and `avatar_assets.*`, `avatar_skeleton.cc`, `xam_avatar.cc` and `xam_image.cc` are Edge's files. So are `XamLaunchAvatarEditor`, `XamUserProfileSync` and `XamPackageManagerFindPackageContainingIndexedXEX`, and the two fixes of 2026-12-28 and 2026-12-29 (item pictures, the header of an installed item), which Edge took.
+- **`allow_avatar_initialization` and `avatar_asset_pack_path` are still taken on the command line and do nothing**, because the emulator refuses to start with a setting it doesn't know, and front ends pass the first today. Neither is written to the config file.
+- **`kinect_when_required` switches `allow_nui_initialization` only.**
+- **Avatars saved before 2026-12-20 with head and body in each other's place are no longer put right** when read. Every build since then saved them the right way round.
+- **In the Kinect look, only the newest of the emulator's own notes is shown.** Edge now stacks them; our painted note has room for one.
+- **The console's dashboard now carries the signed-in player's avatar**, as in Xenia Edge. On a slow computer that can halve the dashboard's speed with Kinect on, and a wave is then missed more often: see "Known problems" in docs/kinect.md.
+- **Left for later:** Edge's new Voice Chat menu isn't in the Kinect Guide's menu yet. It is in the emulator's own menu bar.
+
 ## 2026-12-29: "Install Content" and bought avatar items
 
 Based on Xenia Edge [`26bd53a16`](https://github.com/has207/xenia-edge/commit/26bd53a16).

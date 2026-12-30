@@ -2,7 +2,7 @@
 
 This page is for anyone who wants to test, fix or review Kinect support, or Xbox 360 avatars, in this copy of Xenia. How the Xbox 360 itself does these things is in [kinect-console.md](kinect-console.md). How to log, record, replay and compare is in [kinect-testing.md](kinect-testing.md). Setting a Kinect up is in the [README](../README.md#kinect-for-xbox-360).
 
-Kinect is off until a game's own config turns it on with `allow_nui_initialization = true`. While it is off, games are told there is no Kinect, as on Xenia Edge without this work, and the sensor is left alone. Avatars need `allow_avatar_initialization = true`. [`game-configs/`](../game-configs/) has these for most of the games below; for others, add them yourself.
+Kinect is off until a game's own config turns it on with `allow_nui_initialization = true`. While it is off, games are told there is no Kinect, as on Xenia Edge without this work, and the sensor is left alone. Avatars need no setting: they are Xenia Edge's own, and work once the Xbox 360 system update is installed. [`game-configs/`](../game-configs/) has the Kinect line for most of the games below; for others, add it yourself.
 
 The goal is one Kinect that works for every game. We find out what the console does, do the same, and fix nothing for a single game. The work is built on [dcwestra's fork](https://github.com/dcwestra/xenia-edge) of Xenia Edge.
 
@@ -37,17 +37,16 @@ Updated 2026-12-29. Everything was checked on Linux with one Kinect for Xbox 360
 | Serial number | Every sensor gives a game the same made-up number, twelve zeros, so a game can't tell one person's Kinect from another's | Read back in the code only |
 | Voice | Built by dcwestra. The Kinect's own microphones. The Kinect's own way of keeping the TV's sound out of the microphones is there but off by default, see [Known problems](#known-problems) | Played: spoken commands worked in the console's dashboard, with the firmware from the installed system files sent to a Kinect that had been without power. In Dance Central 3's menus "Xbox" worked with the game's music playing, after the Tuner's sound part. Hidden runs of the same game, a recorded "Xbox" over the game's own music in a made-up room, after the Tuner's sound part: heard 6 times of 8, before 2026-12-25 once of 8. **Not checked: "Xbox, pause" during a dance, very loud music, other people talking** |
 | The dashboard by hand and voice | With the console's system files installed, the console's own dashboard takes a wave, follows the hand, turns pages with a swipe and opens a tile when the hand is held on it. It listens for "Xbox" and the words on the screen. "Open Tray" asks first: back, or browse files. The second opens the computer's own file window, which only a keyboard or a mouse can work, so it is grayed out and only they choose it: a hand or a controller has Back. A button on a controller puts the hand away, in the dashboard and in our screens over it, until the next wave: a rule of ours, stricter than the console's, see [kinect-console.md](kinect-console.md#the-dashboard-by-hand-and-voice). What needs Microsoft's servers stays shut | Hidden runs: a drawn person waved, turned pages and opened a tile, and a computer's voice went from page to page. Replay: a real person's wave and their "Xbox" were both taken. Played with a real Kinect: "Xbox" opened the bar and a spoken command was taken, though "open games" opened the tray. By hand: a wave, and the "Open Tray" box opened and closed; by voice "Xbox, open tray" and "Xbox, close tray". With a controller alone, into the Avatar Editor and back: no hand came up. Hidden runs only: the wave that brings the hand back after a button |
-| Avatars in games | Built from the console's avatar pack, the one in the installed system files or else a disc's: the vertices, seams, height, weight and edge light as on the console, and the console's own idle movements | Played, with a disc's pack: the player's avatar in Kinect Sports looked right. With the pack from the installed system files: hidden runs, the same picture |
-| The dashboard's avatar on the card's screens | Moves by the console's own idle animations, read from the installed system files. Discs' avatar packs don't have them | Hidden run |
+| Avatars in games | Xenia Edge's own avatar code since 2026-12-30, which was written from this work. Built from the console's avatar pack in the installed system files: the vertices, seams, height, weight and edge light as on the console, and the console's own idle movements. A disc's pack isn't read any more | Played, on our own code before it: the player's avatar in Kinect Sports looked right. On Edge's code, hidden runs only, the build before beside it: the same pictures in Kinect Sports, Kinect Adventures! and 58410A71 |
+| The dashboard's avatar on the card's screens | Moves by the console's own idle animations, read from the installed system files | Hidden run, on our own code |
 | Random avatars, the Avatar Editor's starting points among them | Dressed with the console's own chances, hair to go with the skin | Hidden run: 100 avatars. Played: a few pages of the Avatar Editor's |
 | Hair under a hat | With a hat on, the flatter hair that belongs to the hairstyle is drawn, as on the console. The full hair is back when the hat comes off | Hidden runs: eight hats, each with another hairstyle, on a man and a woman in the Avatar Editor; hat off and on again; saved; and the player's avatar in Kinect Sports. Played: a hat with one hairstyle in the Avatar Editor. Not checked with bought or awarded hair |
 | 360 Avatar Editor (584D07D1) | Starts, lists the pack's items, shows and moves the avatar, saves outfits and the avatar | Played with a controller: two outfits saved, one loaded, one deleted. "Save and Exit": hidden run on this code, played on an earlier build. The men's items: hidden run only |
 | Avatar awards and props that games give | Kept with the profile, and the item itself stored from the game's disc, as on the console. The Avatar Editor lists them and the avatar wears them | Hidden runs, awards given by a test: three items from Fruit Ninja Kinect and the trophy from Kinect Sports. Listed, put on, saved, and still on after a new start. Not yet seen from a game giving one by itself |
 | Bought avatar items (packages from the Xbox Live Marketplace) | Listed and worn beside the pack's own, put there with Tools > "Install Content" or by copying the package into `content/0000000000000000/<title ID>/00009000/`. Nothing asks who bought them | Hidden runs. Copied by hand: 15 items listed for a man and 13 for a woman, with costumes, a tee, a mask, a hoodie, jeans and a prop looked at on the avatar; saved, still on after a new start, and worn in a level of 58410A71. Installed from the menu, three packages picked at once: a costume and a prop, put on in the Avatar Editor. Not checked on a TV, or with files off a real console's drive |
-| Avatars saved by older builds | Older builds stored an avatar's head and body in each other's place. This is put right the first time the avatar is read, and saved back | Hidden run |
 | PNG pictures (`XamPngDecode`) | Decoded as the console does, except interlaced ones and the form that fills a texture header | Hidden run: the Avatar Editor's 108 calls |
 
-"This code" is these changes as they were on 2026-12-21. They were put in a clean order afterwards. The code has changed since. Added on 2026-12-23: the Kinect Guide's "Leave game" button, the Guide gesture on by default, and avatar awards and props. Last, the test for a stopped color stream was changed, and log lines were added. That change was not checked on a sensor: see the Color window row.
+"This code" is these changes as they were on 2026-12-21. They were put in a clean order afterwards. The code has changed since. Added on 2026-12-23: the Kinect Guide's "Leave game" button, the Guide gesture on by default, and avatar awards and props. Last, the test for a stopped color stream was changed, and log lines were added. That change was not checked on a sensor: see the Color window row. On 2026-12-30 Xenia Edge's code up to `ae5d45d21` was brought in, with its avatar code in place of ours. That state was checked in hidden runs only, beside the build before it; the rows that were checked again say so.
 
 **If you used an older build:** a value saved in your config file beats a new default. If yours says `kinect_color_exposure = false` or `kinect_guide_gesture = false`, change it to `true`.
 
@@ -87,7 +86,7 @@ Things the console does that this code doesn't, looked at and left. Anyone is we
 | The dashboard's Preferences tile (`XamShowOptionsUI`) | It opens nothing | A page of the console's Guide, for notifications, vibration, voice and the family timer. Not looked into further yet | Finding out which of its settings do something here |
 | Typing by hand | The on-screen keyboard is worked with a controller or a real keyboard. A hand presses Cancel and Done | The console's keyboard takes no hand either, and its keys are too small for one | Keys large enough for a hand, on more pages |
 | The on-screen keyboard's other sets of keys | One set for every box: letters, digits, symbols and accents. A real keyboard types anything | A game can ask the console for others, those of other languages among them. Which flag means which set wasn't read | Reading `vk.xex` further, from 0x917D9600 |
-| Avatar items from a few early games, Left 4 Dead 2's among them | Listed once earned, but the avatar can't put them on | As on a 360 with the last update: the disc has them for the first avatar skeleton only, and newer ones came from Xbox Live | Not wanted |
+| Avatar items from a few early games, Left 4 Dead 2's among them | The disc has them for the first avatar skeleton only. Xenia Edge's code asks Microsoft's server for the later form, as a 360 did. With `network_live_local_only` on, they are listed once earned, but the avatar can't put them on | Not checked here: nobody has earned one on this code | Somebody trying it |
 | The calibration card step | A correction already stored in the sensor is used. With the console's system files installed, the console's own card program runs inside the dashboard, opened from the Kinect Tuner menu. Its result is kept in a file on the computer and used from then on, never written to the sensor | With a real Kinect and a printed card, at full detail: all four targets passed and the result was saved. That run used a lens number 9% too small for the picture the card was found in, so its correction pulled depth 9% too near. With the right one, its measurements agree with the sensor's factory depth within about 1 to 3% | A card run with the corrected lens number |
 | The Kinect Tuner's sound part | With the console's system files installed, the console's own sound check runs inside the dashboard, opened from the Kinect Tuner menu. The chat microphone switch it sets is kept in console setting 7/9 | With a real Kinect: every step passes, the background noise test and the microphone calibration (tones through the speakers). In December 2026 the noise test turned down a quiet room; since 2026-12-25 it passed in that room, and the whole part was played to its end on a TV with a real Kinect. The calibration's result is kept in a file on the computer. Sending it to the sensor's working memory at every start, as the console does, is written and off by default (`kinect_send_microphone_calibration`): a real sensor took it twice and its microphones went on as before, but it made no difference | Trying the sensor's own cleaned-up mix (`kinect_sensor_echo_cancellation`, which sends the calibration too) with the TV loud, see [Known problems](#known-problems) |
 
@@ -100,6 +99,8 @@ Small, and open. None stops a game.
 - **Hands in front of the chest are picked up less** in Fruit Ninja Kinect than hands out to the sides: tracked 7 to 85 percent of the time against 81 to 97, over five played runs on four builds. A hand close to the body is hard for the depth camera, and no console was there to compare.
 - **Avatar Editor: light skin on the feet of a dark-skinned avatar** in open shoes. Seen once on a TV. Not seen again in a hidden look at 35 ready-made avatars, and the cause isn't known.
 - **Avatar Editor: dark faces are hard to read.** When this was seen the screen was dimmed, and avatars still lacked the edge light. Not looked at on a TV since.
+- **Dashboard: slower with Kinect on, on a slow computer.** Since 2026-12-30 the console's dashboard gets the signed-in player's avatar from Xenia Edge's avatar code, right after sign-in, and draws it in every picture. Hidden runs on a Ryzen 5 5560U: about 18 ms a picture where it was 11, which misses the screen's refresh, so the dashboard ran at about 28 pictures a second where it had about 50, and a drawn person's wave was taken in 2 runs of 5 where it had been 5 of 5. Without the avatar's system file it is as before. Not measured on a faster computer, where 18 ms may come under the refresh's 16.7.
+- **Dashboard: slower with Kinect on, on a slow computer.** Since 2026-12-30 the console's dashboard gets the signed-in player's avatar from Xenia Edge's avatar code, right after sign-in, and draws it in every picture. Hidden runs on a Ryzen 5 5560U: about 18 ms a picture where it was 11, which misses the screen's refresh, so the dashboard ran at about 28 pictures a second where it had about 50, and a drawn person's wave was taken in 2 runs of 5 where it had been 5 of 5. Without the avatar's system file it is as before. Not measured on a faster computer, where 18 ms may come under the refresh's 16.7.
 - **Dashboard: the card's box and the avatar's legs go through each other** on the first of the calibration card's screens.
 - **Joy Ride: a square bubble over a player's head stays black** at times during play. Which picture belongs in it isn't known.
 - **More tracking frames lost in two replays.** In one replay each, Kinect Adventures! and Fantasia: Music Evolved lost about 8 percent of the tracked frames, against 2.5 percent or less on a build of the day before. Seen once, not repeated and not looked into yet.
@@ -160,7 +161,7 @@ For a launcher, a front end or a service that starts this emulator on a machine 
 |---|---|---|
 | `system_update_file = "/path/SystemUpdate_17559_USB.zip"` | The screen that offers the system update | Installs the update from that file when the emulator starts, before a game, if its files aren't installed yet. If they are, the file isn't looked at. It must be Microsoft's own file, unchanged (115,992,188 bytes, SHA-256 `38885a3ab6b9854fb4fa31d5ddf21a4fddfd4cfb25e219060cfb0c2fb31f208f`), and it is left where it is. A web address isn't taken |
 | `first_profile_name = "Player One"` | "No Profiles Found" | With no profile at all, makes one by that name and signs it in. Up to 15 letters, digits and single spaces, a letter first. With any other name the box comes as before, and the log says why |
-| `kinect_when_required = true` | A config for each game | Switches `allow_nui_initialization` and `allow_avatar_initialization` on for a game marked as needing a Kinect. All other games stay as they are, those that can also use a Kinect among them. A value on the command line comes first |
+| `kinect_when_required = true` | A config for each game | Switches `allow_nui_initialization` on for a game marked as needing a Kinect. All other games stay as they are, those that can also use a Kinect among them. A value on the command line comes first |
 | `kinect_first_player_signed_in = true` | The first "Who is playing?" | The first Kinect player a game asks about is the profile in `logged_profile_slot_0_xuid`. Everyone after them gets the names. For a front end that knows who pressed Play |
 
 - If `system_update_file` can't be installed, no game starts and the emulator ends with an exit code: 66 no such file, 65 not that update or damaged, 73 couldn't be written (no room, or no right to). The log says which. In every other case it ends with 0, as before.
@@ -179,7 +180,7 @@ For a launcher, a front end or a service that starts this emulator on a machine 
 
 ### Where things are
 
-Each file opens with a comment on what it holds. Search it before reading it through: `nui/kinect_camera.cc` and `xam/avatar_assets.cc` have over 2,500 lines each.
+Each file opens with a comment on what it holds. Search it before reading it through: `nui/kinect_camera.cc` has over 2,500 lines.
 
 **The Kinect**, under `src/xenia/kernel/`
 
@@ -218,16 +219,18 @@ Each file opens with a comment on what it holds. Search it before reading it thr
 | `nui/nui_hud.*`, `nui/nui_hand_cursor.h` | The hand cursor of our own screens, cleaned up by the rules of the console's, the Guide gesture, the log of tracked bodies |
 | `xam/xam_info.cc` | Opening the dashboard's own Tuner parts |
 
-**Avatars**
+**Avatars**, Xenia Edge's own files since 2026-12-30. Fixes to them go to Edge.
 
 | File | Its job |
 |---|---|
 | `xam/xam_avatar.cc` | The calls games make |
-| `xam/avatar_assets.*` | Reading the avatar pack and building the models, animations and random avatars |
-| `xam/avatar_skeleton.cc` | The skeleton games compare theirs with |
-| `xam/avatar_award.*`, `xam/avatar_stored_items.*`, `xam/xam_avatar_award_enum.cc` | Avatar awards: their records and lists, and the items stored from games |
+| `xam/avatar_pack.*` | Reading the avatar pack of the installed system files |
+| `xam/avatar_manifest.*` | What a profile saves of an avatar, and random avatars |
+| `xam/avatar_assets.*`, `xam/avatar_animation.*` | Building the models and reading the animations |
+| `xam/avatar_skeleton.*` | The skeleton games compare theirs with |
+| `xam/avatar_items.*` | Avatar awards, the items stored from games, bought items, and the older items asked of Xbox Live |
 | `xam/user_tracker.*`, `xam/xdbf/` | The player's profile files, where awards are kept |
-| `xam/xam_image.cc` | `XamPngDecode` |
+| `xam/xam_image.cc` | `XamPngDecode` and `XamPngEncodeEx` |
 
 **Around them**
 
@@ -236,7 +239,7 @@ Each file opens with a comment on what it holds. Search it before reading it thr
 | `xconfig.*` | The console's settings. The Tuner's result goes to `xconfig/console_nui.bin` in the storage folder |
 | `xboxkrnl/title_keys.*`, `xboxkrnl/xboxkrnl_crypt.cc` | The title keys file, and where a game's key is looked up in it |
 | `xam/test_input_script.*` | For tests: a controller played from a file |
-| `testing/kinect_depth_test.cc`, `avatar_award_test.cc`, `nui_hand_cursor_test.cc`, `nui_hud_test.cc`, `title_keys_test.cc`, `../apu/testing/audio_capture_queue_test.cc` | The unit tests of this work |
+| `testing/kinect_depth_test.cc`, `nui_hand_cursor_test.cc`, `nui_hud_test.cc`, `title_keys_test.cc`, `../apu/testing/audio_capture_queue_test.cc` | The unit tests of this work |
 | [`tools/kinect/testkit/`](../tools/kinect/testkit/) | Recording, replay, comparing builds, and a drawn person who stands in for a player |
 | [`game-configs/`](../game-configs/) | The settings Kinect games start with |
 
@@ -266,6 +269,7 @@ Each is also named in the code, beside what came from it.
 - **Followed closely, written again**: an avatar's height and weight, with its tables of numbers; joining an avatar's seams; the chances and colors of random avatars; choosing the players a game follows; the depth table; averaging the motor's readings.
 - **Methods and facts**: reading the motor in the background, the command that stops it, forgetting the floor, turning the tilt readings to the floor, calling the game's tilt code on the asking thread, reading the sensor's calibration, the grid an avatar's vertices sit on, turning avatars for the other handedness, the later layout of the avatar pack, that every avatar part gets an edge light, the Tuner's saved setting, the layout of the color settings, and the color chip's start values and tone curve.
 - dcwestra's microphone code follows Kixenia's too, as the fork's README says.
+- **The avatar code is Xenia Edge's own since 2026-12-30**, written from this work, and ours was taken out for it. The avatar lines above say where its ideas came from. Edge's commits name dcwestra, Davi Carlos and this copy's author as co-authors.
 
 **The check.** On 2026-12-21 every line added since dcwestra's fork was compared with every source file of Kixenia at commit 20743b2bf, ignoring spaces, very short lines, and lines the fork already had. Of 3,318 different lines, 112 are the same in Kixenia. Over a third are the names and layouts of the console's own functions and data. Most of the others are short everyday lines. The largest group with a shared shape is the code that chooses the players, about 20 lines. A check like this can't see code that was followed but written differently, which is why the list above matters more than the number.
 
