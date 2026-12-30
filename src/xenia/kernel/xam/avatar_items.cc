@@ -168,6 +168,9 @@ std::vector<uint8_t> ReadAvatarItemFile(const X_AVATAR_ASSET_ID& id,
   if (file.empty() && name == kAvatarItemAsset) {
     file = ReadLiveAvatarAsset(
         id, xe::filesystem::ReadAllBytes(GetLiveAssetPath(id)));
+    if (file.empty() && IsOldAvatarItemConverted(id)) {
+      return ReadAvatarItemFile(id, kAvatarItemOldAsset);
+    }
   }
   return file;
 }
@@ -244,14 +247,21 @@ X_AVATAR_ASSET_INFO GetAvatarAwardInfo(const AvatarAward& award,
   return info;
 }
 
+bool IsOldAvatarItemConverted(const X_AVATAR_ASSET_ID& id) {
+  return !(id.slots & X_AVATAR_SLOT::AvatarSlotCarryable);
+}
+
 // Older packages only have the first skeleton's asset, Live has the second's.
-// TODO: Convert the first one offline, once there are more pairs to compare.
 static void UpdateOldItems(std::span<X_AVATAR_ASSET_INFO> items) {
   std::vector<X_AVATAR_ASSET_INFO*> old_items;
   for (X_AVATAR_ASSET_INFO& item : items) {
     if (item.flags & X_AVATAR_ASSET_INFO::kInstalled &&
         !(item.skeleton_versions & X_SKELETON_VERSION::Natal)) {
-      old_items.push_back(&item);
+      if (IsOldAvatarItemConverted(item.id)) {
+        item.skeleton_versions |= X_SKELETON_VERSION::Natal;
+      } else {
+        old_items.push_back(&item);
+      }
     }
   }
   if (old_items.empty()) {

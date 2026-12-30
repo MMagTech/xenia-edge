@@ -598,6 +598,104 @@ TEST_CASE("Avatar vertices follow the skeleton version", "[avatar]") {
       REQUIRE(vertex.position[axis] ==
               Approx(to[i].position[axis]).margin(0.0005));
     }
+    ConvertAvatarVertexToNatal(&vertex);
+    for (size_t axis = 0; axis < 3; ++axis) {
+      REQUIRE(vertex.position[axis] ==
+              Approx(from[i].position[axis]).margin(0.0001));
+    }
+  }
+
+  // Between bones that change by different amounts.
+  X_AVATAR_VERTEX vertex = {};
+  const std::array<float, 3> position = {0.3f, 1.1f, -0.05f};
+  std::ranges::copy(position, vertex.position);
+  std::ranges::copy(std::array<uint8_t, 4>{102, 77, 51, 25},
+                    vertex.bone_weights);
+  std::ranges::copy(std::array<uint8_t, 4>{11, 20, 25, 31}, vertex.bones);
+  ConvertAvatarVertexToNxe(&vertex);
+  REQUIRE(std::abs(vertex.position[0] - position[0]) > 0.005f);
+  ConvertAvatarVertexToNatal(&vertex);
+  for (size_t axis = 0; axis < 3; ++axis) {
+    REQUIRE(vertex.position[axis] == Approx(position[axis]).margin(0.0001));
+  }
+
+  // One that follows no bone stays.
+  vertex = {};
+  std::ranges::copy(position, vertex.position);
+  ConvertAvatarVertexToNatal(&vertex);
+  for (size_t axis = 0; axis < 3; ++axis) {
+    REQUIRE(vertex.position[axis] == position[axis]);
+  }
+}
+
+TEST_CASE("Clothes made for the first avatar skeleton", "[avatar]") {
+  // A shirt with a single vertex, on the left hand of the first skeleton.
+  constexpr uint8_t kBone = 33;
+  const auto& nxe = GetAvatarSkeleton(X_SKELETON_VERSION::Nxe);
+  const auto& natal = GetAvatarSkeleton(X_SKELETON_VERSION::Natal);
+  BitWriter model;
+  model.Write(0, 32);
+  model.Write(sizeof(X_AVATAR_VERTEX), 32);
+  model.Write(0, 32);
+  model.Write(sizeof(X_AVATAR_VERTEX), 32);
+  model.Write(0, 32);
+  model.Write(1, 32);  // draws
+  for (uint32_t i = 0; i < 6; ++i) {
+    model.Write(0, 32);
+  }
+  model.Write(0, 32);
+  model.Write(0, 32);
+  model.Write(32, 32);  // the vertices, in bits
+  for (uint32_t i = 0; i < 5; ++i) {
+    model.Write(0, 32);
+  }
+  model.Write(0, 8);
+  model.Write(1, 32);  // no parameters
+  model.WriteLattice(1.0f, nxe[kBone].position, 0);
+  for (const uint32_t base : {0u, 0xFF000000u, uint32_t(kBone) << 24, 0u}) {
+    model.Write(base, 32);
+    model.Write(0, 32);
+  }
+  model.Write(0, 6);  // aligned again
+  model.Write(0, 32);
+  model.Write(0, 32);
+  model.Write(1, 32);  // no seams
+  model.Write(0, 32);
+  model.Write(0, 32);
+
+  X_ASSET_METADATA metadata = {};
+  metadata.gender = X_AVATAR_BODY_TYPE::All;
+  metadata.type = X_BINARY_ASSET_TYPE::Component;
+  metadata.asset_type_details = X_AVATAR_SLOT::AvatarSlotShirt;
+  std::vector<uint8_t> container = MakeContainer();
+  // Without the version numbers at both ends.
+  AppendBlock(
+      container, AvatarBlockType::kMetadataV1,
+      {reinterpret_cast<const uint8_t*>(&metadata) + 1, sizeof(metadata) - 2});
+  AppendBlock(container, AvatarBlockType::kModel, MakeChunk(model.data()));
+
+  AvatarPacks packs;
+  packs.main = std::make_unique<AvatarPack>();
+  packs.legacy = std::make_unique<AvatarPack>();
+  AvatarAssetsRequest request = {};
+  request.slots = X_AVATAR_SLOT::AvatarSlotShirt;
+  request.skeleton_version =
+      GENERATE(X_SKELETON_VERSION::Nxe, X_SKELETON_VERSION::Natal);
+  request.manifest.worn[0] = MakeComponent(request.slots, 1);
+  request.manifest.worn[0].id.source = X_AVATAR_ASSET_ID::kSourceAward;
+  const auto assets = BuildAvatarAssets(
+      packs, request, [&](const X_AVATAR_ASSET_ID&) { return container; });
+  REQUIRE(assets);
+  REQUIRE(reinterpret_cast<const X_AVATAR_ASSETS*>(assets->result.data())
+              ->model_count == 1);
+  const auto* vertex =
+      reinterpret_cast<const X_AVATAR_VERTEX*>(assets->gpu.data());
+  REQUIRE(vertex->bones[0] == kBone);
+  const auto& bones =
+      request.skeleton_version == X_SKELETON_VERSION::Nxe ? nxe : natal;
+  for (size_t axis = 0; axis < 3; ++axis) {
+    REQUIRE(vertex->position[axis] ==
+            Approx(bones[kBone].position[axis]).margin(0.0005));
   }
 }
 

@@ -29,9 +29,12 @@ XCONTENT_AGGREGATE_DATA GetAvatarItemContent(const X_AVATAR_ASSET_ID& id);
 
 // The files in an item's package.
 constexpr std::string_view kAvatarItemAsset = "asset_v2.bin";
+// For the first skeleton, all that older packages have.
+constexpr std::string_view kAvatarItemOldAsset = "asset.bin";
 constexpr std::string_view kAvatarItemIcon = "icon.png";
 
-// Empty when the item isn't stored.
+// Empty when the item isn't stored. The asset is the first skeleton's when
+// that's the only one and it can be converted.
 std::vector<uint8_t> ReadAvatarItemFile(const X_AVATAR_ASSET_ID& id,
                                         std::string_view name);
 
@@ -46,6 +49,11 @@ X_AVATAR_ASSET_INFO GetAvatarAwardInfo(const AvatarAward& award,
 // The user's awards, the running title's first, then marketplace items.
 std::vector<X_AVATAR_ASSET_INFO> ListAvatarItems(
     uint32_t user_index, const AvatarAssetFilter& filter);
+
+// Whether avatars with the second skeleton can have an item that is only stored
+// for the first. Clothes are converted when they are put on. Items the avatar
+// holds, which come with a skeleton and an animation of their own, aren't.
+bool IsOldAvatarItemConverted(const X_AVATAR_ASSET_ID& id);
 
 // Stores the item of an award the running title comes with.
 void InstallAvatarAward(const X_AVATAR_ASSET_ID& id);

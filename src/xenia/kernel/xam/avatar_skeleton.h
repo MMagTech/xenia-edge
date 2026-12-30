@@ -52,6 +52,9 @@ AvatarBoneScales GetAvatarBoneScales(float weight, float height,
 // belongs on the first.
 void ConvertAvatarVertexToNxe(X_AVATAR_VERTEX* vertex);
 
+// The other way, for what only comes for the first version.
+void ConvertAvatarVertexToNatal(X_AVATAR_VERTEX* vertex);
+
 }  // namespace xam
 }  // namespace kernel
 }  // namespace xe

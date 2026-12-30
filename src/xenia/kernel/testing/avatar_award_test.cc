@@ -220,6 +220,13 @@ TEST_CASE("An avatar award in the list of items", "[avatar_award]") {
   }
 }
 
+TEST_CASE("Older avatar items that are converted", "[avatar_award]") {
+  X_AVATAR_ASSET_ID id = MakeId(1, 1);
+  CHECK(IsOldAvatarItemConverted(id));
+  id.slots = AvatarSlotCarryable;
+  CHECK_FALSE(IsOldAvatarItemConverted(id));
+}
+
 TEST_CASE("The avatar asset in a file from Live", "[avatar_award]") {
   const X_AVATAR_ASSET_ID id = MakeId(2, 1);
   const std::vector<uint8_t> asset = {'S', 'T', 'R', 'B', 1, 2, 3};

@@ -58,6 +58,7 @@ namespace {
 // What a title needs done to the vertices of an asset.
 struct VertexChanges {
   bool to_nxe;
+  bool to_natal;
   bool flip_z;
 };
 
@@ -108,6 +109,8 @@ struct VertexPacking {
     vertex.color = values[3];
     if (changes.to_nxe) {
       ConvertAvatarVertexToNxe(&vertex);
+    } else if (changes.to_natal) {
+      ConvertAvatarVertexToNatal(&vertex);
     }
     if (changes.flip_z) {
       vertex.position[2] = -vertex.position[2];
@@ -506,8 +509,10 @@ class AssetsBuilder {
   void ApplyFace(Model* model);
   void SetColors(const Part& part, Model* model) const;
   VertexChanges GetVertexChanges(const AvatarAsset& asset) const {
-    return {request_.skeleton_version == X_SKELETON_VERSION::Nxe &&
-                asset.metadata.skeleton_version == X_SKELETON_VERSION::Natal,
+    const X_SKELETON_VERSION from = asset.metadata.skeleton_version;
+    const X_SKELETON_VERSION to = request_.skeleton_version;
+    using enum X_SKELETON_VERSION;
+    return {from == Natal && to == Nxe, from == Nxe && to == Natal,
             request_.flip_z};
   }
 

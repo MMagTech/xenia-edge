@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "xenia/kernel/xam/avatar_pack.h"
 
@@ -328,18 +329,39 @@ static std::array<BoneTransform, kAvatarMaxBones> MakeNxeTransforms() {
   return transforms;
 }
 
-void ConvertAvatarVertexToNxe(X_AVATAR_VERTEX* vertex) {
+// What the bones of a vertex together do to its position on an axis.
+static std::pair<float, float> BlendNxeTransforms(const X_AVATAR_VERTEX& vertex,
+                                                  size_t axis) {
   static const auto transforms = MakeNxeTransforms();
+  float scale = 0.0f;
+  float offset = 0.0f;
+  for (size_t i = 0; i < 4; ++i) {
+    const BoneTransform& bone = transforms[vertex.bones[i] % transforms.size()];
+    const float weight = float(vertex.bone_weights[i]) / 255.0f;
+    scale += bone.scale[axis] * weight;
+    offset += bone.offset[axis] * weight;
+  }
+  return {scale, offset};
+}
+
+void ConvertAvatarVertexToNxe(X_AVATAR_VERTEX* vertex) {
   for (size_t axis = 0; axis < 3; ++axis) {
-    const float position = vertex->position[axis];
-    float converted = 0.0f;
-    for (size_t i = 0; i < 4; ++i) {
-      const BoneTransform& bone =
-          transforms[vertex->bones[i] % transforms.size()];
-      converted += (position * bone.scale[axis] + bone.offset[axis]) *
-                   (float(vertex->bone_weights[i]) / 255.0f);
+    const auto [scale, offset] = BlendNxeTransforms(*vertex, axis);
+    vertex->position[axis] = vertex->position[axis] * scale + offset;
+  }
+}
+
+// xam only goes the other way, with the numbers above (17559 at 0x81643680).
+// Turned around, they put most points of clothes from 454108D4 and 58410A23
+// within 0.5 mm of the second version Microsoft made of them, nearly all within
+// 2 mm, and a few up to 5 cm away.
+void ConvertAvatarVertexToNatal(X_AVATAR_VERTEX* vertex) {
+  for (size_t axis = 0; axis < 3; ++axis) {
+    const auto [scale, offset] = BlendNxeTransforms(*vertex, axis);
+    // No bone has a scale of 0, but a vertex may not follow any.
+    if (scale > 0.0f) {
+      vertex->position[axis] = (vertex->position[axis] - offset) / scale;
     }
-    vertex->position[axis] = converted;
   }
 }
 
