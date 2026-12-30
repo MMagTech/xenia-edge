@@ -6,6 +6,21 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## Next: old avatar clothes without the internet
+
+Based on Xenia Edge [`ae5d45d21`](https://github.com/has207/xenia-edge/commit/ae5d45d21).
+
+Not tried on a TV: hidden runs only, in the Avatar Editor and in one game. Not in a release yet.
+
+### What you'll notice
+
+- **Avatar clothes from a few early games can be worn without the internet**, Left 4 Dead 2's shirts among them. Before, they had to be fetched from Microsoft's server first. Props from those games still are.
+
+### Technical changes
+
+- **Clothes made for the first avatar skeleton are moved to the second when they are put on**, with the console's own numbers for the other direction (`ConvertAvatarVertexToNatal`). Nothing is written to disk. A version already downloaded still comes first.
+- **`XamAvatarGetAssetBinary` gives a title the older file** for such clothes, when there is no later one. Without it the Avatar Editor never shows the item's picture in the list.
+
 ## 2026-12-30: Xenia Edge's latest, and its avatars
 
 Based on Xenia Edge [`ae5d45d21`](https://github.com/has207/xenia-edge/commit/ae5d45d21).
