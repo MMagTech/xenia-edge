@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -67,6 +68,27 @@ static void NotifyMissingAvatarPacks() {
   XELOGW("Avatars need the asset packs of the system files");
   ShowToast(kernel_state(), "Avatars need the system files",
             "Close the game and pick Install System Files in the Tools menu.");
+}
+
+// The avatar of a profile stored here, signed in or not.
+static X_HRESULT GetStoredAvatar(uint64_t xuid, X_AVATAR_METADATA* manifest) {
+  auto* xam_state = kernel_state()->xam_state();
+  UserProfile* profile = xam_state->GetUserProfile(xuid);
+  std::unique_ptr<UserProfile> signed_out_profile;
+  if (!profile) {
+    signed_out_profile =
+        xam_state->profile_manager()->LoadSignedOutProfile(xuid, kDashboardID);
+    profile = signed_out_profile.get();
+  }
+  std::optional<UserSetting> setting;
+  if (profile) {
+    setting = xam_state->user_tracker()->GetSetting(
+        profile, kDashboardID,
+        uint32_t(UserSettingId::XPROFILE_GAMERCARD_AVATAR_INFO_1));
+  }
+  return ReadStoredAvatar(
+      setting ? setting->get_extended_data() : std::span<const uint8_t>(),
+      manifest);
 }
 
 // Start/End
@@ -398,18 +420,24 @@ dword_result_t XamAvatarGetMetadataSignedOutProfileCount_entry(
 DECLARE_XAM_EXPORT1(XamAvatarGetMetadataSignedOutProfileCount, kAvatars,
                     kImplemented);
 
+// xam 17559: 0x81982660. The avatar is left alone when there is no such
+// profile.
 dword_result_t XamAvatarGetMetadataSignedOutProfile_entry(
     dword_t profile_index, pointer_t<X_AVATAR_METADATA> avatar_metadata_ptr,
     pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
-  if (overlapped_ptr) {
-    kernel_state()->CompleteOverlappedImmediate(overlapped_ptr,
-                                                X_ERROR_SUCCESS);
-    return X_ERROR_IO_PENDING;
+  if (!avatar_metadata_ptr) {
+    return CompleteCall(X_E_INVALIDARG, overlapped_ptr.guest_address());
   }
-
-  return X_STATUS_SUCCESS;
+  const std::vector<uint64_t> xuids =
+      kernel_state()->xam_state()->profile_manager()->GetSignedOutXuids();
+  const X_HRESULT result =
+      profile_index < xuids.size()
+          ? GetStoredAvatar(xuids[profile_index], avatar_metadata_ptr)
+          : X_E_NO_MORE_FILES;
+  return CompleteCall(result, overlapped_ptr.guest_address());
 }
-DECLARE_XAM_EXPORT1(XamAvatarGetMetadataSignedOutProfile, kAvatars, kStub);
+DECLARE_XAM_EXPORT1(XamAvatarGetMetadataSignedOutProfile, kAvatars,
+                    kImplemented);
 
 dword_result_t XamAvatarManifestGetBodyType_entry(
     pointer_t<X_AVATAR_METADATA> avatar_metadata_ptr) {

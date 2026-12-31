@@ -33,6 +33,8 @@
 namespace {
 
 using namespace xe::kernel::xam;
+using xe::X_HRESULT;
+using xe::X_RESULT;
 using xe::XLanguage;
 
 class BitWriter {
@@ -617,6 +619,28 @@ TEST_CASE("Avatar clothes", "[avatar]") {
   // The trousers come back once only a shirt covers the avatar.
   REQUIRE(WearAvatarComponent(MakeComponent(AvatarSlotShirt, 5), &manifest));
   REQUIRE(WornIndices(manifest) == std::vector<uint32_t>{3, 5, 2});
+}
+
+TEST_CASE("Avatar a profile keeps", "[avatar]") {
+  std::vector<uint8_t> setting(sizeof(X_AVATAR_METADATA));
+  for (size_t i = 0; i < setting.size(); ++i) {
+    setting[i] = uint8_t(i * 7 + 1);
+  }
+  X_AVATAR_METADATA manifest = {};
+  REQUIRE(ReadStoredAvatar(setting, &manifest) == X_E_SUCCESS);
+  REQUIRE(std::memcmp(&manifest, setting.data(), sizeof(manifest)) == 0);
+
+  // Anything but the full size is no avatar, and what was there is wiped.
+  const std::vector<uint8_t> empty(sizeof(X_AVATAR_METADATA));
+  const auto is_wiped = [&](std::span<const uint8_t> stored) {
+    std::memset(&manifest, 0xCD, sizeof(manifest));
+    return ReadStoredAvatar(stored, &manifest) == kAvatarNotFound &&
+           std::memcmp(&manifest, empty.data(), sizeof(manifest)) == 0;
+  };
+  REQUIRE(is_wiped({}));
+  REQUIRE(is_wiped(std::span(setting).first(setting.size() - 1)));
+  setting.push_back(0);
+  REQUIRE(is_wiped(setting));
 }
 
 TEST_CASE("Avatar asset of a title", "[avatar]") {

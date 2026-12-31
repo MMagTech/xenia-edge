@@ -10,6 +10,7 @@
 #include "xenia/kernel/xam/avatar_manifest.h"
 
 #include <algorithm>
+#include <cstring>
 #include <initializer_list>
 #include <iterator>
 #include <optional>
@@ -24,6 +25,17 @@ namespace xam {
 constexpr uint32_t kCoveredSlots[] = {
     X_AVATAR_SLOT::AvatarSlotShoes, X_AVATAR_SLOT::AvatarSlotTrousers,
     X_AVATAR_SLOT::AvatarSlotShirt, X_AVATAR_SLOT::AvatarSlotHair};
+
+// xam 17559: 0x819824A8.
+X_HRESULT ReadStoredAvatar(std::span<const uint8_t> setting,
+                           X_AVATAR_METADATA* manifest) {
+  if (setting.size() != sizeof(*manifest)) {
+    *manifest = {};
+    return kAvatarNotFound;
+  }
+  std::memcpy(manifest, setting.data(), sizeof(*manifest));
+  return X_E_SUCCESS;
+}
 
 X_AVATAR_BODY_TYPE GetAvatarBodyType(const X_AVATAR_METADATA& manifest) {
   const X_AVATAR_ASSET_ID& id = manifest.body.id;

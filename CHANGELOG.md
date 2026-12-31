@@ -19,6 +19,7 @@ Not tried on a TV: hidden runs only. Not in a release yet.
 ### Technical changes
 
 - **`XamAvatarGetMetadataSignedOutProfileCount` gives the number of profiles that aren't signed in**, as in xam 17559 (0x819825A8).
+- **`XamAvatarGetMetadataSignedOutProfile` gives the avatar of one of them** (0x81982660), or says that it has none, or that there is no such profile.
 
 ## 2026-12-30: Xenia Edge's latest, and its avatars
 
