@@ -1,8 +1,8 @@
-# Kinect games
+# Tested Kinect Games
 
-Which Kinect games play on this copy of Xenia, from our own tries with a real Kinect for Xbox 360 (model 1414) on Linux.
+**These are the Kinect games we've tested. We haven't played any of them all the way through.**
 
-**None was played to the end.** Each was played for a few minutes or a few rounds. "Plays" means the game started, saw us and played well for that long. Something further in may still go wrong.
+We played them on this copy of Xenia, with a real Kinect for Xbox 360 (model 1414) on Linux, for a few minutes or a few rounds each. "Plays" means the game started, saw us and played well for that long. Something further in may still go wrong.
 
 **On CabinetOS?** It carries a release of this copy, and can be a little behind this list. It has **Kinect 0.3** now. A game marked as fixed in a newer version plays there after a later CabinetOS update.
 

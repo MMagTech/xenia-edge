@@ -33,7 +33,7 @@ Licenses and the finer detail: [Credits and sources](docs/kinect.md#credits-and-
 
 ## What has worked
 
-**Games:** [Kinect games we've tried](docs/kinect-games.md), with a real Kinect, and how each went.
+**Games:** [Tested Kinect Games](docs/kinect-games.md), with a real Kinect, and how each went.
 
 **Beyond the games:**
 
