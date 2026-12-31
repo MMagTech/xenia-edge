@@ -240,6 +240,27 @@ TEST_CASE("Avatar asset container", "[avatar]") {
   }
 }
 
+TEST_CASE("Avatar asset with bytes after its last chunk", "[avatar]") {
+  const std::array<uint8_t, 4> model = {1, 2, 3, 4};
+  std::vector<uint8_t> chunks = MakeChunk(model);
+  SECTION("none") {}
+  SECTION("fewer than a chunk header") {
+    chunks.insert(chunks.end(), 11, 0xA5);
+  }
+  SECTION("more than a chunk header") {
+    chunks.insert(chunks.end(), 116, 0xA5);
+  }
+  std::vector<uint8_t> container =
+      MakeAsset(X_AVATAR_BODY_TYPE::Male, X_BINARY_ASSET_TYPE::Component,
+                X_AVATAR_SLOT::AvatarSlotHat);
+  AppendBlock(container, AvatarBlockType::kModel, chunks);
+  const auto asset = AvatarAsset::Parse(container);
+  REQUIRE(asset);
+  const auto blocks = asset->ReadBlocks(AvatarBlockType::kModel);
+  REQUIRE(blocks.size() == 1);
+  REQUIRE(std::ranges::equal(blocks[0], model));
+}
+
 TEST_CASE("Avatar container alignment and byte order", "[avatar]") {
   std::vector<uint8_t> container(32);
   std::memcpy(container.data(), "STRB", 4);
