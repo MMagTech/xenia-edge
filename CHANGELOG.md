@@ -6,6 +6,22 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
+## Next: the avatars of players who aren't signed in
+
+Based on Xenia Edge [`ae5d45d21`](https://github.com/has207/xenia-edge/commit/ae5d45d21).
+
+Not tried on a TV: hidden runs only. Not in a release yet.
+
+### What you'll notice
+
+- **Most likely nothing.** Games can ask for the avatars of the profiles on this computer that nobody is signed in with. They were told "done" and got nothing. Kinect Adventures asks at its start, and now gets them; no difference was seen on its title screen.
+
+### Technical changes
+
+- **`XamAvatarGetMetadataSignedOutProfileCount` gives the number of profiles that aren't signed in**, as in xam 17559 (0x819825A8).
+- **`XamAvatarGetMetadataSignedOutProfile` gives the avatar of one of them** (0x81982660), or says that it has none, or that there is no such profile.
+- **`XamAvatarGetManifestsByXuid` gives the avatars of up to 16 players by their ID**, with a result for each (0x81982588), to programs that may ask. None of 22 games looked at may, and the dashboard may. Only profiles on this computer have one: online play carries no avatars.
+
 ## 2026-12-30: Xenia Edge's latest, and its avatars
 
 Based on Xenia Edge [`ae5d45d21`](https://github.com/has207/xenia-edge/commit/ae5d45d21).

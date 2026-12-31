@@ -727,6 +727,16 @@ const X_XAMACCOUNTINFO* ProfileManager::GetAccount(const uint64_t xuid) {
   return &accounts_[xuid];
 }
 
+std::vector<uint64_t> ProfileManager::GetSignedOutXuids() const {
+  std::vector<uint64_t> xuids;
+  for (const auto& [xuid, account] : accounts_) {
+    if (GetUserIndexAssignedToProfile(xuid) >= XUserMaxUserCount) {
+      xuids.push_back(xuid);
+    }
+  }
+  return xuids;
+}
+
 bool ProfileManager::CreateAccount(const uint64_t xuid,
                                    const std::string gamertag) {
   X_XAMACCOUNTINFO account = {};

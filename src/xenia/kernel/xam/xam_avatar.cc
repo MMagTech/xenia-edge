@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -28,6 +29,7 @@
 #include "xenia/kernel/xam/xam_private.h"
 #include "xenia/kernel/xam/xam_state.h"
 #include "xenia/kernel/xam/xam_ui.h"
+#include "xenia/kernel/xboxkrnl/xboxkrnl_modules.h"
 #include "xenia/kernel/xenumerator.h"
 
 namespace xe {
@@ -67,6 +69,27 @@ static void NotifyMissingAvatarPacks() {
   XELOGW("Avatars need the asset packs of the system files");
   ShowToast(kernel_state(), "Avatars need the system files",
             "Close the game and pick Install System Files in the Tools menu.");
+}
+
+// The avatar of a profile stored here, signed in or not.
+static X_HRESULT GetStoredAvatar(uint64_t xuid, X_AVATAR_METADATA* manifest) {
+  auto* xam_state = kernel_state()->xam_state();
+  UserProfile* profile = xam_state->GetUserProfile(xuid);
+  std::unique_ptr<UserProfile> signed_out_profile;
+  if (!profile) {
+    signed_out_profile =
+        xam_state->profile_manager()->LoadSignedOutProfile(xuid, kDashboardID);
+    profile = signed_out_profile.get();
+  }
+  std::optional<UserSetting> setting;
+  if (profile) {
+    setting = xam_state->user_tracker()->GetSetting(
+        profile, kDashboardID,
+        uint32_t(UserSettingId::XPROFILE_GAMERCARD_AVATAR_INFO_1));
+  }
+  return ReadStoredAvatar(
+      setting ? setting->get_extended_data() : std::span<const uint8_t>(),
+      manifest);
 }
 
 // Start/End
@@ -165,20 +188,29 @@ dword_result_t XamAvatarGetManifestLocalUser_entry(
 }
 DECLARE_XAM_EXPORT1(XamAvatarGetManifestLocalUser, kAvatars, kStub);
 
+// What xam 17559 has ready for this, at 0x81982588. Its own export, 0x816749C0,
+// sends the message of XamAvatarGetManifestLocalUser instead, 0x600003 and not
+// 0x600004, so what a console gave in the end isn't known.
 dword_result_t XamAvatarGetManifestsByXuid_entry(
-    dword_t user_index, dword_t xuid_count, lpqword_t xuid, dword_t unk,
-    dword_t avatar_info_ptr, pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
-  // set unk4 to 0 or 0x80990001 after
-
-  if (overlapped_ptr) {
-    kernel_state()->CompleteOverlappedImmediate(overlapped_ptr,
-                                                X_ERROR_SUCCESS);
-    return X_ERROR_IO_PENDING;
+    dword_t user_index, dword_t xuid_count, lpqword_t xuids,
+    lpdword_t results_ptr, pointer_t<X_AVATAR_METADATA> avatar_metadata_ptr,
+    pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
+  constexpr uint32_t kPrivilege = 29;
+  constexpr uint32_t kMaxCount = 16;
+  if (!xboxkrnl::HasExecutablePrivilege(kPrivilege)) {
+    return X_E_ACCESS_DENIED;
   }
-
-  return X_STATUS_SUCCESS;
+  if (!xuid_count || xuid_count > kMaxCount || !xuids || !results_ptr ||
+      !avatar_metadata_ptr) {
+    return CompleteCall(X_E_INVALIDARG, overlapped_ptr.guest_address());
+  }
+  // A player who isn't stored here has none, as nothing is asked of Live.
+  for (uint32_t i = 0; i < xuid_count; ++i) {
+    results_ptr[i] = GetStoredAvatar(xuids[i], &avatar_metadata_ptr[i]);
+  }
+  return CompleteCall(X_E_SUCCESS, overlapped_ptr.guest_address());
 }
-DECLARE_XAM_EXPORT1(XamAvatarGetManifestsByXuid, kAvatars, kStub)
+DECLARE_XAM_EXPORT1(XamAvatarGetManifestsByXuid, kAvatars, kImplemented);
 
 dword_result_t XamAvatarGetAssetsResultSize_entry(
     dword_t avatar_component_mask, lpdword_t result_buffer_size_ptr,
@@ -385,30 +417,37 @@ dword_result_t XamAvatarGetMetadataRandom_entry(
 }
 DECLARE_XAM_EXPORT1(XamAvatarGetMetadataRandom, kAvatars, kImplemented);
 
+// xam 17559: 0x819825A8.
 dword_result_t XamAvatarGetMetadataSignedOutProfileCount_entry(
     lpdword_t profile_count_ptr, pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
-  if (overlapped_ptr) {
-    kernel_state()->CompleteOverlappedImmediate(overlapped_ptr,
-                                                X_ERROR_SUCCESS);
-    return X_ERROR_IO_PENDING;
+  if (!profile_count_ptr) {
+    return CompleteCall(X_E_INVALIDARG, overlapped_ptr.guest_address());
   }
-
-  return X_STATUS_SUCCESS;
+  const auto* profiles = kernel_state()->xam_state()->profile_manager();
+  *profile_count_ptr = uint32_t(profiles->GetSignedOutXuids().size());
+  return CompleteCall(X_E_SUCCESS, overlapped_ptr.guest_address());
 }
-DECLARE_XAM_EXPORT1(XamAvatarGetMetadataSignedOutProfileCount, kAvatars, kStub);
+DECLARE_XAM_EXPORT1(XamAvatarGetMetadataSignedOutProfileCount, kAvatars,
+                    kImplemented);
 
+// xam 17559: 0x81982660. The avatar is left alone when there is no such
+// profile.
 dword_result_t XamAvatarGetMetadataSignedOutProfile_entry(
     dword_t profile_index, pointer_t<X_AVATAR_METADATA> avatar_metadata_ptr,
     pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
-  if (overlapped_ptr) {
-    kernel_state()->CompleteOverlappedImmediate(overlapped_ptr,
-                                                X_ERROR_SUCCESS);
-    return X_ERROR_IO_PENDING;
+  if (!avatar_metadata_ptr) {
+    return CompleteCall(X_E_INVALIDARG, overlapped_ptr.guest_address());
   }
-
-  return X_STATUS_SUCCESS;
+  const std::vector<uint64_t> xuids =
+      kernel_state()->xam_state()->profile_manager()->GetSignedOutXuids();
+  const X_HRESULT result =
+      profile_index < xuids.size()
+          ? GetStoredAvatar(xuids[profile_index], avatar_metadata_ptr)
+          : X_E_NO_MORE_FILES;
+  return CompleteCall(result, overlapped_ptr.guest_address());
 }
-DECLARE_XAM_EXPORT1(XamAvatarGetMetadataSignedOutProfile, kAvatars, kStub);
+DECLARE_XAM_EXPORT1(XamAvatarGetMetadataSignedOutProfile, kAvatars,
+                    kImplemented);
 
 dword_result_t XamAvatarManifestGetBodyType_entry(
     pointer_t<X_AVATAR_METADATA> avatar_metadata_ptr) {
