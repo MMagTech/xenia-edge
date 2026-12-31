@@ -2,7 +2,7 @@
 
 This page is for anyone who wants to test, fix or review Kinect support, or Xbox 360 avatars, in this copy of Xenia. How the Xbox 360 itself does these things is in [kinect-console.md](kinect-console.md). How to log, record, replay and compare is in [kinect-testing.md](kinect-testing.md). Setting a Kinect up is in the [README](../README.md#kinect-for-xbox-360).
 
-Kinect is off until a game's own config turns it on with `allow_nui_initialization = true`. While it is off, games are told there is no Kinect, as on Xenia Edge without this work, and the sensor is left alone. Avatars need no setting: they are Xenia Edge's own, and work once the Xbox 360 system update is installed. [`game-configs/`](../game-configs/) has the Kinect line for most of the games below; for others, add it yourself.
+Kinect is off until a game's own config turns it on with `allow_nui_initialization = true`. While it is off, games are told there is no Kinect, as on Xenia Edge without this work, and the sensor is left alone. Avatars need no setting: they are Xenia Edge's own, and work once the Xbox 360 system update is installed. [`game-configs/`](../game-configs/) has the Kinect line for most of the [games we've tried](kinect-games.md); for others, add it yourself.
 
 The goal is one Kinect that works for every game. We find out what the console does, do the same, and fix nothing for a single game. The work is built on [dcwestra's fork](https://github.com/dcwestra/xenia-edge) of Xenia Edge.
 
@@ -53,18 +53,9 @@ Updated 2026-12-29. Everything was checked on Linux with one Kinect for Xbox 360
 
 ### Games
 
-| Game | How it was run |
-|---|---|
-| Fruit Ninja Kinect (58410B79) | Played on this code: the menu and a round, sound included |
-| Kinect Sports (4D5308C9) | Played on this code: bowling |
-| Kinect Joy Ride (4D53093B) | Played on an earlier build: a couple of rounds. Replay on this code |
-| Dance Central 3 (373307D9), Just Dance 2019 (555308D9), The Gunstringer (4D5309DF) | Played on an earlier build. Replay on this code |
-| Fantasia: Music Evolved (42560824) | Played on an earlier build. Replay on this code |
-| Dance Central, the first | Played on an earlier build: past its menus and into a song. Replay on this code |
-| Kinect Adventures! (4D5308ED) | Played on an earlier build. Replay on this code |
-| Dance Central 2 (373307D2) | Replay on this code |
+The games played with a real Kinect, and how each went, are in [kinect-games.md](kinect-games.md).
 
-The songs in Dance Central 2 and 3 need a [title keys file](../README.md#title-keys-file) that you supply; without it they stop at a loading screen. The replays on this code ran to their end with no crash. dcwestra's [README](https://github.com/dcwestra/xenia-edge#kinect-for-xbox-360) lists the games tested there.
+Replays on "this code" of Fruit Ninja Kinect, Kinect Sports, Kinect Joy Ride, Kinect Adventures!, the three Dance Centrals, Just Dance 2019, The Gunstringer and Fantasia: Music Evolved ran to their end with no crash. dcwestra's [README](https://github.com/dcwestra/xenia-edge#kinect-for-xbox-360) lists the games tested there.
 
 ### What a replay shows
 

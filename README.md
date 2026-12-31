@@ -33,9 +33,7 @@ Licenses and the finer detail: [Credits and sources](docs/kinect.md#credits-and-
 
 ## What has worked
 
-**Played at a TV with a real Kinect**, some of them on builds from the days before this one:
-
-Fruit Ninja Kinect, Kinect Sports, Kinect Joy Ride, Kinect Adventures!, Dance Central, Dance Central 3, Just Dance 2019, The Gunstringer, Fantasia: Music Evolved
+**Games:** [Kinect games we've tried](docs/kinect-games.md), with a real Kinect, and how each went.
 
 **Beyond the games:**
 
