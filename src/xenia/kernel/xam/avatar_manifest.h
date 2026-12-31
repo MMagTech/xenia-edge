@@ -20,6 +20,14 @@ namespace xe {
 namespace kernel {
 namespace xam {
 
+// What xam answers for a player without an avatar. The name is ours.
+constexpr X_HRESULT kAvatarNotFound = X_HRESULT(0x80990001);
+
+// Reads the avatar a profile keeps in its settings. Only one of the full size
+// counts, anything else gives kAvatarNotFound and an empty |manifest|.
+X_HRESULT ReadStoredAvatar(std::span<const uint8_t> setting,
+                           X_AVATAR_METADATA* manifest);
+
 X_AVATAR_BODY_TYPE GetAvatarBodyType(const X_AVATAR_METADATA& manifest);
 
 // Takes off what is in the slots of |component| and puts it on. Shoes,

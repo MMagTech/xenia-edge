@@ -31,6 +31,22 @@ Not tried on a TV: hidden runs only, in the Avatar Editor and in one game. Not i
 - **What an item says about the head under it is applied**, as it already was for the body (`AssetsBuilder::BuildModel`), after the face shapes as in xam 17559 (0x81966138, 0x819696B8). About 4,300 of 22,800 items looked at have such lists for the head: some 1,250 hide most of it, the others only move points.
 - **Only a part that is hair and nothing else gets the hair color, or its shape for under a hat** (`AssetsBuilder::IsHair`), as in xam 17559 (0x819689F8, 0x81966B20). Every item with the slot of the hair among its slots got it.
 
+## Next: the avatars of players who aren't signed in
+
+Based on Xenia Edge [`ae5d45d21`](https://github.com/has207/xenia-edge/commit/ae5d45d21).
+
+Not tried on a TV: hidden runs only. Not in a release yet.
+
+### What you'll notice
+
+- **Most likely nothing.** Games can ask for the avatars of the profiles on this computer that nobody is signed in with. They were told "done" and got nothing. Kinect Adventures asks at its start, and now gets them; no difference was seen on its title screen.
+
+### Technical changes
+
+- **`XamAvatarGetMetadataSignedOutProfileCount` gives the number of profiles that aren't signed in**, as in xam 17559 (0x819825A8).
+- **`XamAvatarGetMetadataSignedOutProfile` gives the avatar of one of them** (0x81982660), or says that it has none, or that there is no such profile.
+- **`XamAvatarGetManifestsByXuid` gives the avatars of up to 16 players by their ID**, with a result for each (0x81982588), to programs that may ask. None of 22 games looked at may, and the dashboard may. Only profiles on this computer have one: online play carries no avatars.
+
 ## 2026-12-30: Xenia Edge's latest, and its avatars
 
 Based on Xenia Edge [`ae5d45d21`](https://github.com/has207/xenia-edge/commit/ae5d45d21).
