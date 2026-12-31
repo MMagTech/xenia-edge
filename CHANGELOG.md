@@ -6,7 +6,7 @@ Each entry opens with what a player notices, and the technical part comes under 
 
 Names in `code` are settings in the config file, or the console's own calls. "xam" is the console's system library; where a line says "as xam does", system version 17559 was read. What was checked, and how, is in [docs/kinect.md](docs/kinect.md); open faults are on the [issues page](https://github.com/MMagTech/xenia-edge/issues).
 
-## Next: old avatar clothes without the internet
+## Next: old avatar items without the internet
 
 Based on Xenia Edge [`ae5d45d21`](https://github.com/has207/xenia-edge/commit/ae5d45d21).
 
@@ -14,15 +14,18 @@ Not tried on a TV: hidden runs only, in the Avatar Editor and in one game. Not i
 
 ### What you'll notice
 
-- **Avatar clothes from a few early games can be worn without the internet**, Left 4 Dead 2's shirts among them. Before, they had to be fetched from Microsoft's server first. Props from those games still are.
+- **Avatar clothes from a few early games can be worn without the internet**, Left 4 Dead 2's shirts among them. Before, they had to be fetched from Microsoft's server first.
+- **Old props can be held without the internet too**, 19 of them that were sold in the store among them. Microsoft's server has nothing usable for those 19, and one of them installed was enough for the Avatar Editor to open with "There was a problem changing your avatar's clothes".
 - **A few avatar items that didn't appear when put on now do**, 17 of about 21,900 looked at.
 - **Costumes, hoods and helmets that cover the avatar's hair keep their own colors.** Some parts of them were painted in the avatar's hair color.
 
 ### Technical changes
 
 - **Clothes made for the first avatar skeleton are moved to the second when they are put on**, with the console's own numbers for the other direction (`ConvertAvatarVertexToNatal`). Nothing is written to disk. A version already downloaded still comes first.
-- **`XamAvatarGetAssetBinary` gives a title the older file** for such clothes, when there is no later one. Without it the Avatar Editor never shows the item's picture in the list.
-- **Such clothes are only listed as coming in colors when their file has some.** One package of about 21,900 says so and has none (title 504507D2), and the Avatar Editor waited for its picture forever.
+- **Props made for the first skeleton keep their shape and their own skeleton, and the arms of their animation are turned** so that the hands are where they were, as the second skeleton has longer arms (`ConvertAvatarAnimationToNatal`). The console never did this, so the rule is ours: of the arms Microsoft turned in its later versions of 54 props, half of the hands are within 2 cm of Microsoft's, and without the rule within 5.5 cm.
+- **No avatar item is asked of Microsoft's server anymore.** A later version downloaded before still comes first.
+- **`XamAvatarGetAssetBinary` gives a title the older file** for such items, when there is no later one. Without it the Avatar Editor never shows the item's picture in the list.
+- **Such items are only listed as coming in colors when their file has some.** One package of about 21,900 says so and has none (title 504507D2), and the Avatar Editor waited for its picture forever.
 - **Bytes left over after the last part of an item's model are passed over** (`DecompressBlock`). The whole model was thrown away for them, so the item was listed but didn't appear on the avatar. 17 of about 21,900 store items and awards have such bytes, new ones among them.
 - **Only a part that is hair and nothing else gets the hair color, or its shape for under a hat** (`AssetsBuilder::IsHair`), as in xam 17559 (0x819689F8, 0x81966B20). Every item with the slot of the hair among its slots got it.
 
