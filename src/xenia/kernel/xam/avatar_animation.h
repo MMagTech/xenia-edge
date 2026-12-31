@@ -26,6 +26,11 @@ bool ReadAvatarAnimation(std::span<const uint8_t> block, bool flip_z,
                          std::span<uint8_t> buffer,
                          X_AVATAR_ANIMATION* animation);
 
+// Changes the animation block of an item made for the first version of the
+// skeleton for the second, see ConvertAvatarPoseToNatal(). It keeps its size.
+// False when |block| isn't an animation of the whole avatar.
+bool ConvertAvatarAnimationToNatal(std::span<uint8_t> block);
+
 }  // namespace xam
 }  // namespace kernel
 }  // namespace xe

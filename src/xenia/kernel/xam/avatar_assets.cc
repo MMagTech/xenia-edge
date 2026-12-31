@@ -58,6 +58,7 @@ namespace {
 // What a title needs done to the vertices of an asset.
 struct VertexChanges {
   bool to_nxe;
+  bool to_natal;
   bool flip_z;
 };
 
@@ -108,6 +109,8 @@ struct VertexPacking {
     vertex.color = values[3];
     if (changes.to_nxe) {
       ConvertAvatarVertexToNxe(&vertex);
+    } else if (changes.to_natal) {
+      ConvertAvatarVertexToNatal(&vertex);
     }
     if (changes.flip_z) {
       vertex.position[2] = -vertex.position[2];
@@ -504,10 +507,13 @@ class AssetsBuilder {
   std::optional<Model> BuildModel(const Part& part);
   bool SetCarryable(const Part& part, std::span<uint8_t> result) const;
   void ApplyFace(Model* model);
+  static bool IsHair(const Part& part);
   void SetColors(const Part& part, Model* model) const;
   VertexChanges GetVertexChanges(const AvatarAsset& asset) const {
-    return {request_.skeleton_version == X_SKELETON_VERSION::Nxe &&
-                asset.metadata.skeleton_version == X_SKELETON_VERSION::Natal,
+    const X_SKELETON_VERSION from = asset.metadata.skeleton_version;
+    const X_SKELETON_VERSION to = request_.skeleton_version;
+    using enum X_SKELETON_VERSION;
+    return {from == Natal && to == Nxe, from == Nxe && to == Natal,
             request_.flip_z};
   }
 
@@ -577,6 +583,12 @@ void AssetsBuilder::ApplyFace(Model* model) {
   }
 }
 
+// Costumes and hoods that cover the hair have its slot as well, but xam 17559
+// only takes a part for hair when it has no other (0x81966B20, 0x819689F8).
+bool AssetsBuilder::IsHair(const Part& part) {
+  return part.component.id.slots == X_AVATAR_SLOT::AvatarSlotHair;
+}
+
 void AssetsBuilder::SetColors(const Part& part, Model* model) const {
   // Shader parameters that take the colors of the avatar, then those of the
   // part.
@@ -589,7 +601,7 @@ void AssetsBuilder::SetColors(const Part& part, Model* model) const {
   std::array<uint32_t, 3> colors = {};
   if (part.component.id.slots & X_AVATAR_SLOT::AvatarSlotBody) {
     colors.fill(avatar_colors[kAvatarColorSkin]);
-  } else if (part.component.id.slots & X_AVATAR_SLOT::AvatarSlotHair) {
+  } else if (IsHair(part)) {
     colors.fill(avatar_colors[kAvatarColorHair]);
   } else {
     std::ranges::copy(part.component.colors, colors.begin());
@@ -632,12 +644,16 @@ std::optional<Model> AssetsBuilder::BuildModel(const Part& part) {
   }
   // The second model of hair is what fits under a hat.
   const bool is_under_hat =
-      slots & X_AVATAR_SLOT::AvatarSlotHair && blocks.size() > 1 &&
+      IsHair(part) && blocks.size() > 1 &&
       std::ranges::any_of(parts_, [](const Part& other) {
         return other.component.id.slots & X_AVATAR_SLOT::AvatarSlotHat;
       });
-  std::optional<Model> model =
-      ReadModel(blocks[is_under_hat ? 1 : 0], GetVertexChanges(part.asset));
+  // What the avatar holds follows its own skeleton, not the avatar's.
+  const VertexChanges changes =
+      slots == X_AVATAR_SLOT::AvatarSlotCarryable
+          ? VertexChanges{false, false, request_.flip_z}
+          : GetVertexChanges(part.asset);
+  std::optional<Model> model = ReadModel(blocks[is_under_hat ? 1 : 0], changes);
   if (!model) {
     XELOGW("Can't read the model of avatar asset {:04X}",
            part.component.id.index.get());
@@ -646,14 +662,16 @@ std::optional<Model> AssetsBuilder::BuildModel(const Part& part) {
   if (slots & X_AVATAR_SLOT::AvatarSlotHead) {
     ApplyFace(&*model);
   }
-  if (slots & X_AVATAR_SLOT::AvatarSlotBody) {
+  // Items name the part they hide or move something of, the head as well as the
+  // body. xam 17559 takes the face shapes before the items (0x819696B8).
+  if (slots & (X_AVATAR_SLOT::AvatarSlotHead | X_AVATAR_SLOT::AvatarSlotBody)) {
     for (const Part& other : parts_) {
       for (const auto& block :
            other.asset.ReadBlocks(AvatarBlockType::kShapeOverrides)) {
         if (!ApplyShapeOverrides(block, part.component.id,
                                  GetVertexChanges(other.asset), &*model)) {
-          XELOGW("Can't fit the avatar's body under asset {:04X}",
-                 other.component.id.index.get());
+          XELOGW("Can't fit avatar asset {:04X} under asset {:04X}",
+                 part.component.id.index.get(), other.component.id.index.get());
         }
       }
     }
@@ -665,9 +683,13 @@ std::optional<Model> AssetsBuilder::BuildModel(const Part& part) {
 // Items the avatar holds have their own skeleton and may move.
 bool AssetsBuilder::SetCarryable(const Part& part,
                                  std::span<uint8_t> result) const {
+  const X_SKELETON_VERSION version = part.asset.metadata.skeleton_version;
+  const bool is_converted =
+      version == X_SKELETON_VERSION::Nxe &&
+      request_.skeleton_version == X_SKELETON_VERSION::Natal;
   const auto skeletons = part.asset.ReadBlocks(AvatarBlockType::kSkeleton);
   if (skeletons.empty() ||
-      part.asset.metadata.skeleton_version != request_.skeleton_version) {
+      (version != request_.skeleton_version && !is_converted)) {
     return false;
   }
   const std::vector<AvatarBone> bones = ReadAvatarSkeleton(skeletons.front());
@@ -692,7 +714,12 @@ bool AssetsBuilder::SetCarryable(const Part& part,
   carryable.animation.data_size = uint32_t(sizeof(carryable.animation_data));
   carryable.animation.data_ptr =
       ptr + uint32_t(offsetof(X_AVATAR_CARRYABLE, animation_data));
-  const auto animations = part.asset.ReadBlocks(AvatarBlockType::kAnimation);
+  auto animations = part.asset.ReadBlocks(AvatarBlockType::kAnimation);
+  if (is_converted && !animations.empty() &&
+      !ConvertAvatarAnimationToNatal(animations.front())) {
+    XELOGW("Can't fit the animation of avatar asset {:04X}",
+           part.component.id.index.get());
+  }
   if (!animations.empty() &&
       ReadAvatarAnimation(animations.front(), request_.flip_animation_z,
                           carryable.animation_data, &carryable.animation)) {

@@ -11,6 +11,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -138,6 +139,72 @@ std::vector<uint8_t> MakeRotatedSkeleton() {
   return writer.data();
 }
 
+// A single vertex that follows |bone|, drawn with |colors| as shader
+// parameters.
+std::vector<uint8_t> MakeModel(uint8_t bone, std::array<float, 3> position,
+                               std::span<const uint32_t> colors = {}) {
+  BitWriter model;
+  model.Write(0, 32);
+  model.Write(sizeof(X_AVATAR_VERTEX), 32);
+  model.Write(0, 32);
+  model.Write(sizeof(X_AVATAR_VERTEX), 32);
+  model.Write(0, 32);
+  model.Write(1, 32);  // draws
+  for (uint32_t i = 0; i < 6; ++i) {
+    model.Write(0, 32);
+  }
+  model.Write(0, 32);
+  model.Write(0, 32);
+  model.Write(32, 32);  // the vertices, in bits
+  for (uint32_t i = 0; i < 5; ++i) {
+    model.Write(0, 32);
+  }
+  model.Write(0, 8);
+  for (const uint32_t id : colors) {
+    model.Write(X_AVATAR_SHADER_PARAMETER::kTypeColor, 32);
+    model.Write(id, 32);
+    for (uint32_t i = 0; i < 4; ++i) {
+      model.WriteFloat(0.0f);
+    }
+  }
+  model.Write(1, 32);  // no more parameters
+  model.WriteLattice(1.0f, position, 0);
+  for (const uint32_t base : {0u, 0xFF000000u, uint32_t(bone) << 24, 0u}) {
+    model.Write(base, 32);
+    model.Write(0, 32);
+  }
+  model.Write(0, 6);  // aligned again
+  model.Write(0, 32);
+  model.Write(0, 32);
+  model.Write(1, 32);  // no seams
+  model.Write(0, 32);
+  model.Write(0, 32);
+  return model.data();
+}
+
+// Puts the only vertex of the part |slots| and |index| at |height|.
+std::vector<uint8_t> MakeShapeOverrides(uint32_t slots, uint16_t index,
+                                        float height) {
+  BitWriter overrides;
+  const auto write_header = [&](uint32_t count, uint32_t buffer_size) {
+    overrides.Write(count, 32);
+    overrides.Write(buffer_size, 32);
+    overrides.Write(slots, 32);
+    overrides.Write(index, 16);
+    overrides.Write(0, 16);
+    for (uint32_t i = 0; i < 4; ++i) {
+      overrides.Write(0, 32);
+    }
+  };
+  write_header(0, 0);  // triangles to hide
+  write_header(1, sizeof(X_AVATAR_VERTEX));
+  overrides.WriteLattice(1.0f, {0.0f, height, 0.0f}, 0);
+  for (uint32_t i = 0; i < 8; ++i) {
+    overrides.Write(0, 32);
+  }
+  return overrides.data();
+}
+
 X_AVATAR_COMPONENT MakeComponent(uint32_t slots, uint16_t index) {
   X_AVATAR_COMPONENT component = {};
   component.id.slots = slots;
@@ -238,6 +305,27 @@ TEST_CASE("Avatar asset container", "[avatar]") {
     REQUIRE(first->metadata.type == X_BINARY_ASSET_TYPE::Animation);
     REQUIRE(first->metadata.skeleton_version == X_SKELETON_VERSION::Nxe);
   }
+}
+
+TEST_CASE("Avatar asset with bytes after its last chunk", "[avatar]") {
+  const std::array<uint8_t, 4> model = {1, 2, 3, 4};
+  std::vector<uint8_t> chunks = MakeChunk(model);
+  SECTION("none") {}
+  SECTION("fewer than a chunk header") {
+    chunks.insert(chunks.end(), 11, 0xA5);
+  }
+  SECTION("more than a chunk header") {
+    chunks.insert(chunks.end(), 116, 0xA5);
+  }
+  std::vector<uint8_t> container =
+      MakeAsset(X_AVATAR_BODY_TYPE::Male, X_BINARY_ASSET_TYPE::Component,
+                X_AVATAR_SLOT::AvatarSlotHat);
+  AppendBlock(container, AvatarBlockType::kModel, chunks);
+  const auto asset = AvatarAsset::Parse(container);
+  REQUIRE(asset);
+  const auto blocks = asset->ReadBlocks(AvatarBlockType::kModel);
+  REQUIRE(blocks.size() == 1);
+  REQUIRE(std::ranges::equal(blocks[0], model));
 }
 
 TEST_CASE("Avatar container alignment and byte order", "[avatar]") {
@@ -557,6 +645,20 @@ TEST_CASE("Item an avatar holds", "[avatar]") {
       request.skeleton_version = X_SKELETON_VERSION::Nxe;
       REQUIRE(get_item(build()) == nullptr);
     }
+    SECTION("made for the first skeleton") {
+      AppendBlock(container, AvatarBlockType::kSkeleton,
+                  MakeChunk(MakeRotatedSkeleton()));
+      // The first block has the metadata.
+      constexpr size_t kMetadata = 26 + 9;
+      const X_SKELETON_VERSION version = X_SKELETON_VERSION::Nxe;
+      std::memcpy(
+          &container[kMetadata + offsetof(X_ASSET_METADATA, skeleton_version)],
+          &version, sizeof(version));
+      const auto asset = AvatarAsset::Parse(container);
+      REQUIRE(asset);
+      REQUIRE(asset->metadata.skeleton_version == X_SKELETON_VERSION::Nxe);
+      REQUIRE(get_item(build()));
+    }
     SECTION("not asked for") {
       AppendBlock(container, AvatarBlockType::kSkeleton,
                   MakeChunk(MakeRotatedSkeleton()));
@@ -598,7 +700,203 @@ TEST_CASE("Avatar vertices follow the skeleton version", "[avatar]") {
       REQUIRE(vertex.position[axis] ==
               Approx(to[i].position[axis]).margin(0.0005));
     }
+    ConvertAvatarVertexToNatal(&vertex);
+    for (size_t axis = 0; axis < 3; ++axis) {
+      REQUIRE(vertex.position[axis] ==
+              Approx(from[i].position[axis]).margin(0.0001));
+    }
   }
+
+  // Between bones that change by different amounts.
+  X_AVATAR_VERTEX vertex = {};
+  const std::array<float, 3> position = {0.3f, 1.1f, -0.05f};
+  std::ranges::copy(position, vertex.position);
+  std::ranges::copy(std::array<uint8_t, 4>{102, 77, 51, 25},
+                    vertex.bone_weights);
+  std::ranges::copy(std::array<uint8_t, 4>{11, 20, 25, 31}, vertex.bones);
+  ConvertAvatarVertexToNxe(&vertex);
+  REQUIRE(std::abs(vertex.position[0] - position[0]) > 0.005f);
+  ConvertAvatarVertexToNatal(&vertex);
+  for (size_t axis = 0; axis < 3; ++axis) {
+    REQUIRE(vertex.position[axis] == Approx(position[axis]).margin(0.0001));
+  }
+
+  // One that follows no bone stays.
+  vertex = {};
+  std::ranges::copy(position, vertex.position);
+  ConvertAvatarVertexToNatal(&vertex);
+  for (size_t axis = 0; axis < 3; ++axis) {
+    REQUIRE(vertex.position[axis] == position[axis]);
+  }
+}
+
+TEST_CASE("Clothes made for the first avatar skeleton", "[avatar]") {
+  // A shirt with a single vertex, on the left hand of the first skeleton.
+  constexpr uint8_t kBone = 33;
+  const auto& nxe = GetAvatarSkeleton(X_SKELETON_VERSION::Nxe);
+  const auto& natal = GetAvatarSkeleton(X_SKELETON_VERSION::Natal);
+  const std::vector<uint8_t> model = MakeModel(kBone, nxe[kBone].position);
+
+  X_ASSET_METADATA metadata = {};
+  metadata.gender = X_AVATAR_BODY_TYPE::All;
+  metadata.type = X_BINARY_ASSET_TYPE::Component;
+  metadata.asset_type_details = X_AVATAR_SLOT::AvatarSlotShirt;
+  std::vector<uint8_t> container = MakeContainer();
+  // Without the version numbers at both ends.
+  AppendBlock(
+      container, AvatarBlockType::kMetadataV1,
+      {reinterpret_cast<const uint8_t*>(&metadata) + 1, sizeof(metadata) - 2});
+  AppendBlock(container, AvatarBlockType::kModel, MakeChunk(model));
+
+  AvatarPacks packs;
+  packs.main = std::make_unique<AvatarPack>();
+  packs.legacy = std::make_unique<AvatarPack>();
+  AvatarAssetsRequest request = {};
+  request.slots = X_AVATAR_SLOT::AvatarSlotShirt;
+  request.skeleton_version =
+      GENERATE(X_SKELETON_VERSION::Nxe, X_SKELETON_VERSION::Natal);
+  request.manifest.worn[0] = MakeComponent(request.slots, 1);
+  request.manifest.worn[0].id.source = X_AVATAR_ASSET_ID::kSourceAward;
+  const auto assets = BuildAvatarAssets(
+      packs, request, [&](const X_AVATAR_ASSET_ID&) { return container; });
+  REQUIRE(assets);
+  REQUIRE(reinterpret_cast<const X_AVATAR_ASSETS*>(assets->result.data())
+              ->model_count == 1);
+  const auto* vertex =
+      reinterpret_cast<const X_AVATAR_VERTEX*>(assets->gpu.data());
+  REQUIRE(vertex->bones[0] == kBone);
+  const auto& bones =
+      request.skeleton_version == X_SKELETON_VERSION::Nxe ? nxe : natal;
+  for (size_t axis = 0; axis < 3; ++axis) {
+    REQUIRE(vertex->position[axis] ==
+            Approx(bones[kBone].position[axis]).margin(0.0005));
+  }
+}
+
+TEST_CASE("Colors of an avatar's hair and clothes", "[avatar]") {
+  constexpr uint32_t kHair = X_AVATAR_SLOT::AvatarSlotHair;
+  constexpr uint32_t kHat = X_AVATAR_SLOT::AvatarSlotHat;
+  constexpr uint32_t kHairColor = 1;
+  // The first is that of the avatar, the others are the part's own.
+  constexpr std::array<uint32_t, 4> kParameters = {0xD + kHairColor, 0x16, 0x17,
+                                                   0x18};
+  const std::array<uint32_t, 3> own = {0xFFFF0000, 0xFF00FF00, 0xFF0000FF};
+
+  AvatarPacks packs;
+  packs.main = std::make_unique<AvatarPack>();
+  packs.legacy = std::make_unique<AvatarPack>();
+  AvatarAssetsRequest request = {};
+  request.skeleton_version = X_SKELETON_VERSION::Natal;
+  request.manifest.colors[kHairColor] = 0xFF333333;
+
+  const auto get_colors = [&](uint32_t slots, bool chosen) {
+    BitWriter table;
+    table.Write(1, 32);
+    for (const uint32_t color : own) {
+      // Another set than the chosen one.
+      table.Write(chosen ? 0xFFFFFFFF : color, 32);
+      table.Write(0, 32);
+    }
+    std::vector<uint8_t> container =
+        MakeAsset(X_AVATAR_BODY_TYPE::All, X_BINARY_ASSET_TYPE::Component,
+                  slots, table.data());
+    AppendBlock(container, AvatarBlockType::kModel,
+                MakeChunk(MakeModel(0, {}, kParameters)));
+    request.slots = slots;
+    X_AVATAR_COMPONENT& worn = request.manifest.worn[0];
+    worn = MakeComponent(slots, 1);
+    worn.id.source = X_AVATAR_ASSET_ID::kSourceAward;
+    if (chosen) {
+      std::ranges::copy(own, worn.colors);
+    }
+    const auto assets = BuildAvatarAssets(
+        packs, request, [&](const X_AVATAR_ASSET_ID&) { return container; });
+    REQUIRE(assets);
+    const auto* result =
+        reinterpret_cast<const X_AVATAR_ASSETS*>(assets->result.data());
+    REQUIRE(result->model_count == 1);
+    const auto* draw = reinterpret_cast<const X_AVATAR_DRAW*>(
+        &assets->result[result->models[0].draws_ptr - request.result_ptr]);
+    std::array<uint32_t, kParameters.size()> colors = {};
+    for (size_t i = 0; i < colors.size(); ++i) {
+      REQUIRE(draw->parameters[i].id == kParameters[i]);
+      for (size_t j = 0; j < 3; ++j) {
+        colors[i] = colors[i] << 8 |
+                    uint32_t(draw->parameters[i].color[j] * 255.0f + 0.5f);
+      }
+    }
+    return colors;
+  };
+
+  using Colors = std::array<uint32_t, kParameters.size()>;
+  const Colors kOwn = {0x333333, 0xFF0000, 0x00FF00, 0x0000FF};
+  const bool chosen = GENERATE(false, true);
+  REQUIRE(get_colors(kHair, chosen) ==
+          Colors{0x333333, 0x333333, 0x333333, 0x333333});
+  REQUIRE(get_colors(kHat, chosen) == kOwn);
+  // A costume or a hood that covers the hair isn't hair.
+  REQUIRE(get_colors(kHair | kHat, chosen) == kOwn);
+}
+
+TEST_CASE("Avatar items change what is under them", "[avatar]") {
+  using enum X_AVATAR_SLOT;
+  constexpr uint16_t kUnder = 1;
+  constexpr uint16_t kFace = 2;
+  constexpr uint16_t kItem = 3;
+  constexpr float kFaceHeight = 2.0f;
+  constexpr float kItemHeight = 3.0f;
+  const uint32_t under = GENERATE(uint32_t(AvatarSlotHead), AvatarSlotBody);
+  const bool is_head = under == AvatarSlotHead;
+
+  AvatarPacks packs;
+  packs.main = std::make_unique<AvatarPack>();
+  packs.legacy = std::make_unique<AvatarPack>();
+  AvatarAssetsRequest request = {};
+  request.skeleton_version = X_SKELETON_VERSION::Natal;
+  request.slots = under | AvatarSlotHat;
+  const auto make_component = [](uint32_t slots, uint16_t index) {
+    X_AVATAR_COMPONENT component = MakeComponent(slots, index);
+    component.id.source = X_AVATAR_ASSET_ID::kSourceAward;
+    return component;
+  };
+  (is_head ? request.manifest.head : request.manifest.body) =
+      make_component(under, kUnder);
+
+  // The height of the head or the body, the first model.
+  const auto get_height = [&](uint16_t target) {
+    const auto read_asset = [&](const X_AVATAR_ASSET_ID& id) {
+      std::vector<uint8_t> container = MakeAsset(
+          X_AVATAR_BODY_TYPE::All, X_BINARY_ASSET_TYPE::Component, id.slots);
+      AppendBlock(container, AvatarBlockType::kModel,
+                  MakeChunk(MakeModel(0, {})));
+      if (id.index != kUnder) {
+        const bool is_item = id.index == kItem;
+        AppendBlock(container, AvatarBlockType::kShapeOverrides,
+                    MakeShapeOverrides(under, is_item ? target : kUnder,
+                                       is_item ? kItemHeight : kFaceHeight));
+      }
+      return container;
+    };
+    const auto assets = BuildAvatarAssets(packs, request, read_asset);
+    REQUIRE(assets);
+    REQUIRE(reinterpret_cast<const X_AVATAR_ASSETS*>(assets->result.data())
+                ->components[0]
+                .id.index == kUnder);
+    return float(reinterpret_cast<const X_AVATAR_VERTEX*>(assets->gpu.data())
+                     ->position[1]);
+  };
+
+  REQUIRE(get_height(kUnder) == 0.0f);
+  if (is_head) {
+    request.manifest.face_shapes[0] = make_component(AvatarSlotHead, kFace).id;
+    REQUIRE(get_height(kUnder) == kFaceHeight);
+  }
+  const float before = get_height(kUnder);
+  request.manifest.worn[0] = make_component(AvatarSlotHat, kItem);
+  // The item has the last word over the face.
+  REQUIRE(get_height(kUnder) == kItemHeight);
+  // Made for another head or body.
+  REQUIRE(get_height(kUnder + 7) == before);
 }
 
 TEST_CASE("Avatar clothes", "[avatar]") {
@@ -734,6 +1032,160 @@ TEST_CASE("Avatar animation", "[avatar]") {
   block.pop_back();
   buffer.resize(data.size());
   REQUIRE_FALSE(ReadAvatarAnimation(block, flip_z, buffer, animation.get()));
+}
+
+// Where the palms are when an animation block's frame is put on a skeleton.
+std::array<std::array<float, 3>, 2> GetPalms(std::span<const uint8_t> block,
+                                             size_t frame,
+                                             X_SKELETON_VERSION version) {
+  constexpr size_t kTracks = 71;
+  AvatarBitReader reader(block);
+  reader.Skip(12 * 32);
+  std::array<std::array<AvatarLattice, 3>, kTracks> lattices;
+  size_t frame_bits = 0;
+  for (size_t i = kTracks; i-- > 0;) {
+    for (AvatarLattice& lattice : lattices[i]) {
+      lattice = AvatarLattice::Read(reader);
+      frame_bits += lattice.vector_bits();
+    }
+  }
+  reader.Skip(3 * (4 * 32 + 3 * 6) + frame * frame_bits);
+  // The other way around than above.
+  std::array<std::array<float, 3>, kTracks> offsets, rotations;
+  for (size_t i = 0; i < kTracks; ++i) {
+    offsets[i] = lattices[i][0].ReadVector(reader);
+    rotations[i] = lattices[i][1].ReadVector(reader);
+    lattices[i][2].ReadVector(reader);
+  }
+  REQUIRE_FALSE(reader.overrun());
+
+  const auto rotate = [](std::array<float, 3> vector,
+                         const std::array<float, 3>& rotation) {
+    const float half = std::hypot(rotation[0], rotation[1], rotation[2]);
+    if (half == 0.0f) {
+      return vector;
+    }
+    const float x = rotation[0] / half, y = rotation[1] / half,
+                z = rotation[2] / half;
+    const float sine = std::sin(2 * half), cosine = std::cos(2 * half);
+    const float along =
+        (x * vector[0] + y * vector[1] + z * vector[2]) * (1 - cosine);
+    return std::array<float, 3>{
+        vector[0] * cosine + (y * vector[2] - z * vector[1]) * sine + x * along,
+        vector[1] * cosine + (z * vector[0] - x * vector[2]) * sine + y * along,
+        vector[2] * cosine + (x * vector[1] - y * vector[0]) * sine +
+            z * along};
+  };
+  const auto& bones = GetAvatarSkeleton(version);
+  std::array<std::array<float, 3>, 2> palms = {};
+  for (size_t side = 0; side < palms.size(); ++side) {
+    // Out from the palm to the root.
+    for (uint8_t bone = side ? 45 : 38; bone != AvatarBone::kNone;
+         bone = bones[bone].parent) {
+      palms[side] = rotate(palms[side], rotations[bone]);
+      for (size_t axis = 0; axis < 3; ++axis) {
+        palms[side][axis] +=
+            bones[bone].local_position[axis] + offsets[bone][axis];
+      }
+    }
+  }
+  return palms;
+}
+
+TEST_CASE("Animation of an item made for the first skeleton", "[avatar]") {
+  constexpr uint32_t kTracks = 71;
+  constexpr uint32_t kFrames = 20;
+  constexpr uint32_t kBits = 12;
+  constexpr float kScale = 2e-5f;
+  // Arms bent forward, which move, or stretched all the way down.
+  const bool is_stretched = GENERATE(false, true);
+  std::array<std::array<float, 3>, kTracks> rotations = {};
+  rotations[5] = {0.05f, 0.1f, 0.0f};
+  rotations[20] = {0.1f, -0.3f, -0.5f};
+  rotations[22] = {0.1f, 0.3f, 0.5f};
+  rotations[25] = {0.0f, -0.5f, 0.0f};
+  rotations[28] = {0.0f, 0.4f, 0.0f};
+  rotations[33] = {0.2f, 0.01f, 0.1f};
+  rotations[36] = {0.1f, 0.01f, -0.1f};
+  if (is_stretched) {
+    rotations[5] = {};
+    rotations[20] = {0.0f, 0.01f, -0.75f};
+    rotations[22] = {0.0f, 0.01f, 0.75f};
+    for (const size_t bone : {25, 28, 33, 36}) {
+      rotations[bone] = {0.0f, 0.01f, 0.0f};
+    }
+  }
+
+  BitWriter bone_tracks;
+  bone_tracks.Write(0, 32);
+  bone_tracks.Write(kTracks, 32);
+  for (uint32_t track = kTracks; track-- > 0;) {
+    bone_tracks.WriteLattice(kScale, {0.0f, 0.0f, 0.0f}, 0);
+    bone_tracks.WriteLattice(kScale, rotations[track],
+                             rotations[track][1] != 0.0f ? kBits : 0);
+    bone_tracks.WriteLattice(kScale, {0.0f, 0.0f, 0.0f}, 0);
+  }
+  // Room for a track more.
+  for (uint32_t i = 0; i < 3; ++i) {
+    bone_tracks.WriteLattice(0.0f, {0.0f, 0.0f, 0.0f}, 0);
+  }
+  for (uint32_t frame = 0; frame < kFrames; ++frame) {
+    for (uint32_t track = 0; track < kTracks; ++track) {
+      for (uint32_t axis = 0; rotations[track][1] != 0.0f && axis < 3; ++axis) {
+        bone_tracks.Write(
+            (frame * (axis + 1) * (track + 7) * 13) % (1 << kBits), kBits);
+      }
+    }
+  }
+  const uint32_t end = uint32_t(bone_tracks.data().size());
+  BitWriter header;
+  header.Write(kFrames, 32);
+  header.WriteFloat(15.0f);
+  for (const uint32_t value : {kTracks, 0u, 0u, 0u, end, end, end, end}) {
+    header.Write(value, 32);
+  }
+  std::vector<uint8_t> block = header.data();
+  block.insert(block.end(), bone_tracks.data().begin(),
+               bone_tracks.data().end());
+  // What follows stays as it is.
+  block.push_back(0xA5);
+  std::vector<uint8_t> converted = block;
+
+  SECTION("the hands stay where they were") {
+    REQUIRE(ConvertAvatarAnimationToNatal(converted));
+    REQUIRE(converted.size() == block.size());
+    REQUIRE(converted.back() == 0xA5);
+    float left_alone = 0.0f;
+    float farthest = 0.0f;
+    for (uint32_t frame = 0; frame < kFrames; ++frame) {
+      const auto wanted = GetPalms(block, frame, X_SKELETON_VERSION::Nxe);
+      const auto palms = GetPalms(converted, frame, X_SKELETON_VERSION::Natal);
+      const auto before = GetPalms(block, frame, X_SKELETON_VERSION::Natal);
+      for (size_t side = 0; side < palms.size(); ++side) {
+        const auto distance = [&](const std::array<float, 3>& palm) {
+          return std::hypot(palm[0] - wanted[side][0],
+                            palm[1] - wanted[side][1],
+                            palm[2] - wanted[side][2]);
+        };
+        farthest = std::max(farthest, distance(palms[side]));
+        left_alone = std::max(left_alone, distance(before[side]));
+      }
+    }
+    // Higher shoulders and a shorter palm keep a stretched arm from getting
+    // all the way down.
+    REQUIRE(farthest < (is_stretched ? 0.025f : 0.001f));
+    // The animation as it came puts the hands elsewhere.
+    REQUIRE(left_alone > 0.03f);
+  }
+  SECTION("damaged") {
+    SECTION("cut short") { converted.resize(converted.size() / 2); }
+    SECTION("more frames than there are") { converted[1] = 1; }
+    SECTION("another skeleton's") { converted[44] = 70; }
+    SECTION("empty") { converted.clear(); }
+    const std::vector<uint8_t> before = converted;
+    REQUIRE_FALSE(ConvertAvatarAnimationToNatal(converted));
+    REQUIRE(converted == before);
+  }
 }
 
 }  // namespace

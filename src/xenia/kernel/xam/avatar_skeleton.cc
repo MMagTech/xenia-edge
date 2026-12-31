@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "xenia/kernel/xam/avatar_pack.h"
 
@@ -328,18 +329,196 @@ static std::array<BoneTransform, kAvatarMaxBones> MakeNxeTransforms() {
   return transforms;
 }
 
-void ConvertAvatarVertexToNxe(X_AVATAR_VERTEX* vertex) {
+// What the bones of a vertex together do to its position on an axis.
+static std::pair<float, float> BlendNxeTransforms(const X_AVATAR_VERTEX& vertex,
+                                                  size_t axis) {
   static const auto transforms = MakeNxeTransforms();
+  float scale = 0.0f;
+  float offset = 0.0f;
+  for (size_t i = 0; i < 4; ++i) {
+    const BoneTransform& bone = transforms[vertex.bones[i] % transforms.size()];
+    const float weight = float(vertex.bone_weights[i]) / 255.0f;
+    scale += bone.scale[axis] * weight;
+    offset += bone.offset[axis] * weight;
+  }
+  return {scale, offset};
+}
+
+void ConvertAvatarVertexToNxe(X_AVATAR_VERTEX* vertex) {
   for (size_t axis = 0; axis < 3; ++axis) {
-    const float position = vertex->position[axis];
-    float converted = 0.0f;
-    for (size_t i = 0; i < 4; ++i) {
-      const BoneTransform& bone =
-          transforms[vertex->bones[i] % transforms.size()];
-      converted += (position * bone.scale[axis] + bone.offset[axis]) *
-                   (float(vertex->bone_weights[i]) / 255.0f);
+    const auto [scale, offset] = BlendNxeTransforms(*vertex, axis);
+    vertex->position[axis] = vertex->position[axis] * scale + offset;
+  }
+}
+
+// xam only goes the other way, with the numbers above (17559 at 0x81643680).
+// Turned around, they put most points of clothes from 454108D4 and 58410A23
+// within 0.5 mm of the second version Microsoft made of them, nearly all within
+// 2 mm, and a few up to 5 cm away.
+void ConvertAvatarVertexToNatal(X_AVATAR_VERTEX* vertex) {
+  for (size_t axis = 0; axis < 3; ++axis) {
+    const auto [scale, offset] = BlendNxeTransforms(*vertex, axis);
+    // No bone has a scale of 0, but a vertex may not follow any.
+    if (scale > 0.0f) {
+      vertex->position[axis] = (vertex->position[axis] - offset) / scale;
     }
-    vertex->position[axis] = converted;
+  }
+}
+
+using Vector = std::array<float, 3>;
+
+static Vector operator+(const Vector& a, const Vector& b) {
+  return {a[0] + b[0], a[1] + b[1], a[2] + b[2]};
+}
+
+static Vector operator-(const Vector& a, const Vector& b) {
+  return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+}
+
+static Vector operator*(const Vector& a, float b) {
+  return {a[0] * b, a[1] * b, a[2] * b};
+}
+
+static float Dot(const Vector& a, const Vector& b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+static Vector Cross(const Vector& a, const Vector& b) {
+  return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+          a[0] * b[1] - a[1] * b[0]};
+}
+
+static float Length(const Vector& a) { return std::sqrt(Dot(a, a)); }
+
+static Quaternion Invert(const Quaternion& a) {
+  return {-a[0], -a[1], -a[2], a[3]};
+}
+
+static Vector Rotate(const Quaternion& rotation, const Vector& a) {
+  const Quaternion result =
+      rotation * Quaternion{a[0], a[1], a[2], 0.0f} * Invert(rotation);
+  return {result[0], result[1], result[2]};
+}
+
+// The other way of MakeRotation(). Of the two vectors for a rotation, the one
+// on the side of |near|, so that key frames stay close to each other.
+static Vector GetRotationVector(Quaternion rotation, const Vector& near) {
+  const Quaternion near_rotation = MakeRotation(near);
+  float side = 0.0f;
+  for (size_t i = 0; i < rotation.size(); ++i) {
+    side += rotation[i] * near_rotation[i];
+  }
+  if (side < 0.0f) {
+    for (float& value : rotation) {
+      value = -value;
+    }
+  }
+  const Vector axis = {rotation[0], rotation[1], rotation[2]};
+  const float sine = Length(axis);
+  return axis * (sine > 1e-6f ? std::atan2(sine, rotation[3]) / sine : 1.0f);
+}
+
+struct PosedBone {
+  Vector position;
+  Quaternion rotation;
+};
+
+// Where a pose puts the bones of a skeleton.
+static std::array<PosedBone, kAvatarMaxBones> PoseSkeleton(
+    X_SKELETON_VERSION version, std::span<const AvatarBoneKey> keys) {
+  const std::vector<AvatarBone>& bones = GetAvatarSkeleton(version);
+  std::array<PosedBone, kAvatarMaxBones> posed = {};
+  for (size_t i = 0; i < bones.size(); ++i) {
+    // No bone of these skeletons is turned at rest.
+    PosedBone& bone = posed[i];
+    bone = {Vector(bones[i].local_position) + keys[i].offset,
+            MakeRotation(keys[i].rotation)};
+    if (bones[i].parent != AvatarBone::kNone) {
+      const PosedBone& parent = posed[bones[i].parent];
+      bone.position = parent.position + Rotate(parent.rotation, bone.position);
+      bone.rotation = parent.rotation * bone.rotation;
+    }
+  }
+  return posed;
+}
+
+// A console got the second version of such items from Live. In those of 54
+// items the arms are what changed the most, and the item itself hardly moves
+// elsewhere. The rule is a guess: in the arms Microsoft turned, it puts half of
+// the hands within 2 cm of theirs, and leaving the pose alone within 5.5 cm.
+void ConvertAvatarPoseToNatal(std::span<AvatarBoneKey> bones) {
+  // From the hand to where the middle finger starts, which holds the item.
+  constexpr std::array<uint8_t, 2> kPalms = {38, 45};
+  const std::vector<AvatarBone>& skeleton =
+      GetAvatarSkeleton(X_SKELETON_VERSION::Natal);
+  if (bones.size() < skeleton.size()) {
+    return;
+  }
+  const auto from = PoseSkeleton(X_SKELETON_VERSION::Nxe, bones);
+  const auto to = PoseSkeleton(X_SKELETON_VERSION::Natal, bones);
+  for (size_t side = 0; side < kAvatarArmBones.size(); ++side) {
+    const auto [upper, lower, hand] = kAvatarArmBones[side];
+    const uint8_t palm = kPalms[side];
+    // The hand is turned as before, so its place follows from the palm's.
+    const Vector target =
+        from[palm].position -
+        Rotate(from[hand].rotation, skeleton[palm].local_position);
+    const Vector reach = target - to[upper].position;
+    const Vector upper_arm = to[lower].position - to[upper].position;
+    const Vector forearm = to[hand].position - to[lower].position;
+    const float upper_length = Length(upper_arm);
+    const float lower_length = Length(forearm);
+    const float distance = std::min(std::max(Length(reach), 1e-3f),
+                                    upper_length + lower_length - 1e-4f);
+    if (!(upper_length > 0.0f && lower_length > 0.0f && distance > 0.0f)) {
+      continue;
+    }
+
+    // Bend the elbow until the hand is as far from the shoulder as it has to
+    // be, then turn the whole arm.
+    // Elbows bend forward, also those a pose has just past straight.
+    const Vector forward =
+        Rotate(to[upper].rotation, {0.0f, side ? 1.0f : -1.0f, 0.0f});
+    Vector axis = Cross(upper_arm, forearm);
+    if (Length(axis) < 0.05f * upper_length * lower_length) {
+      axis = forward - upper_arm * (Dot(forward, upper_arm) /
+                                    (upper_length * upper_length));
+    } else if (Dot(axis, forward) < 0.0f) {
+      axis = axis * -1.0f;
+    }
+    axis = axis * (1.0f / std::max(Length(axis), 1e-6f));
+    const float angle = std::atan2(Dot(Cross(upper_arm, forearm), axis),
+                                   Dot(upper_arm, forearm));
+    const float wanted_angle = std::acos(
+        std::clamp((distance * distance - upper_length * upper_length -
+                    lower_length * lower_length) /
+                       (2.0f * upper_length * lower_length),
+                   -1.0f, 1.0f));
+    const Quaternion bend = MakeRotation(axis * ((wanted_angle - angle) / 2));
+    const Vector bent = upper_arm + Rotate(bend, forearm);
+    // The shortest turn from one direction to the other.
+    const float lengths = Length(bent) * Length(reach);
+    const Vector turn_axis = Cross(bent, reach);
+    Quaternion turn = {turn_axis[0], turn_axis[1], turn_axis[2],
+                       lengths + Dot(bent, reach)};
+    const float turn_length = std::hypot(Length(turn_axis), turn[3]);
+    if (!(turn_length > 1e-6f)) {
+      continue;
+    }
+    for (float& value : turn) {
+      value /= turn_length;
+    }
+
+    const Quaternion upper_rotation = turn * to[upper].rotation;
+    const Quaternion lower_rotation = turn * bend * to[lower].rotation;
+    const auto set = [&](uint8_t bone, const Quaternion& parent,
+                         const Quaternion& rotation) {
+      bones[bone].rotation =
+          GetRotationVector(Invert(parent) * rotation, bones[bone].rotation);
+    };
+    set(upper, to[skeleton[upper].parent].rotation, upper_rotation);
+    set(lower, upper_rotation, lower_rotation);
+    set(hand, lower_rotation, from[hand].rotation);
   }
 }
 
