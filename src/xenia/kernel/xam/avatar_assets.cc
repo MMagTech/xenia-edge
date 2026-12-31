@@ -648,8 +648,12 @@ std::optional<Model> AssetsBuilder::BuildModel(const Part& part) {
       std::ranges::any_of(parts_, [](const Part& other) {
         return other.component.id.slots & X_AVATAR_SLOT::AvatarSlotHat;
       });
-  std::optional<Model> model =
-      ReadModel(blocks[is_under_hat ? 1 : 0], GetVertexChanges(part.asset));
+  // What the avatar holds follows its own skeleton, not the avatar's.
+  const VertexChanges changes =
+      slots == X_AVATAR_SLOT::AvatarSlotCarryable
+          ? VertexChanges{false, false, request_.flip_z}
+          : GetVertexChanges(part.asset);
+  std::optional<Model> model = ReadModel(blocks[is_under_hat ? 1 : 0], changes);
   if (!model) {
     XELOGW("Can't read the model of avatar asset {:04X}",
            part.component.id.index.get());
@@ -677,9 +681,13 @@ std::optional<Model> AssetsBuilder::BuildModel(const Part& part) {
 // Items the avatar holds have their own skeleton and may move.
 bool AssetsBuilder::SetCarryable(const Part& part,
                                  std::span<uint8_t> result) const {
+  const X_SKELETON_VERSION version = part.asset.metadata.skeleton_version;
+  const bool is_converted =
+      version == X_SKELETON_VERSION::Nxe &&
+      request_.skeleton_version == X_SKELETON_VERSION::Natal;
   const auto skeletons = part.asset.ReadBlocks(AvatarBlockType::kSkeleton);
   if (skeletons.empty() ||
-      part.asset.metadata.skeleton_version != request_.skeleton_version) {
+      (version != request_.skeleton_version && !is_converted)) {
     return false;
   }
   const std::vector<AvatarBone> bones = ReadAvatarSkeleton(skeletons.front());
@@ -704,7 +712,12 @@ bool AssetsBuilder::SetCarryable(const Part& part,
   carryable.animation.data_size = uint32_t(sizeof(carryable.animation_data));
   carryable.animation.data_ptr =
       ptr + uint32_t(offsetof(X_AVATAR_CARRYABLE, animation_data));
-  const auto animations = part.asset.ReadBlocks(AvatarBlockType::kAnimation);
+  auto animations = part.asset.ReadBlocks(AvatarBlockType::kAnimation);
+  if (is_converted && !animations.empty() &&
+      !ConvertAvatarAnimationToNatal(animations.front())) {
+    XELOGW("Can't fit the animation of avatar asset {:04X}",
+           part.component.id.index.get());
+  }
   if (!animations.empty() &&
       ReadAvatarAnimation(animations.front(), request_.flip_animation_z,
                           carryable.animation_data, &carryable.animation)) {

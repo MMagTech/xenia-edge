@@ -11,6 +11,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -621,6 +622,20 @@ TEST_CASE("Item an avatar holds", "[avatar]") {
       request.skeleton_version = X_SKELETON_VERSION::Nxe;
       REQUIRE(get_item(build()) == nullptr);
     }
+    SECTION("made for the first skeleton") {
+      AppendBlock(container, AvatarBlockType::kSkeleton,
+                  MakeChunk(MakeRotatedSkeleton()));
+      // The first block has the metadata.
+      constexpr size_t kMetadata = 26 + 9;
+      const X_SKELETON_VERSION version = X_SKELETON_VERSION::Nxe;
+      std::memcpy(
+          &container[kMetadata + offsetof(X_ASSET_METADATA, skeleton_version)],
+          &version, sizeof(version));
+      const auto asset = AvatarAsset::Parse(container);
+      REQUIRE(asset);
+      REQUIRE(asset->metadata.skeleton_version == X_SKELETON_VERSION::Nxe);
+      REQUIRE(get_item(build()));
+    }
     SECTION("not asked for") {
       AppendBlock(container, AvatarBlockType::kSkeleton,
                   MakeChunk(MakeRotatedSkeleton()));
@@ -933,6 +948,145 @@ TEST_CASE("Avatar animation", "[avatar]") {
   block.pop_back();
   buffer.resize(data.size());
   REQUIRE_FALSE(ReadAvatarAnimation(block, flip_z, buffer, animation.get()));
+}
+
+// Where the palms are when an animation block's frame is put on a skeleton.
+std::array<std::array<float, 3>, 2> GetPalms(std::span<const uint8_t> block,
+                                             size_t frame,
+                                             X_SKELETON_VERSION version) {
+  constexpr size_t kTracks = 71;
+  AvatarBitReader reader(block);
+  reader.Skip(12 * 32);
+  std::array<std::array<AvatarLattice, 3>, kTracks> lattices;
+  size_t frame_bits = 0;
+  for (size_t i = kTracks; i-- > 0;) {
+    for (AvatarLattice& lattice : lattices[i]) {
+      lattice = AvatarLattice::Read(reader);
+      frame_bits += lattice.vector_bits();
+    }
+  }
+  reader.Skip(3 * (4 * 32 + 3 * 6) + frame * frame_bits);
+  // The other way around than above.
+  std::array<std::array<float, 3>, kTracks> offsets, rotations;
+  for (size_t i = 0; i < kTracks; ++i) {
+    offsets[i] = lattices[i][0].ReadVector(reader);
+    rotations[i] = lattices[i][1].ReadVector(reader);
+    lattices[i][2].ReadVector(reader);
+  }
+  REQUIRE_FALSE(reader.overrun());
+
+  const auto rotate = [](std::array<float, 3> vector,
+                         const std::array<float, 3>& rotation) {
+    const float half = std::hypot(rotation[0], rotation[1], rotation[2]);
+    if (half == 0.0f) {
+      return vector;
+    }
+    const float x = rotation[0] / half, y = rotation[1] / half,
+                z = rotation[2] / half;
+    const float sine = std::sin(2 * half), cosine = std::cos(2 * half);
+    const float along =
+        (x * vector[0] + y * vector[1] + z * vector[2]) * (1 - cosine);
+    return std::array<float, 3>{
+        vector[0] * cosine + (y * vector[2] - z * vector[1]) * sine + x * along,
+        vector[1] * cosine + (z * vector[0] - x * vector[2]) * sine + y * along,
+        vector[2] * cosine + (x * vector[1] - y * vector[0]) * sine +
+            z * along};
+  };
+  const auto& bones = GetAvatarSkeleton(version);
+  std::array<std::array<float, 3>, 2> palms = {};
+  for (size_t side = 0; side < palms.size(); ++side) {
+    // Out from the palm to the root.
+    for (uint8_t bone = side ? 45 : 38; bone != AvatarBone::kNone;
+         bone = bones[bone].parent) {
+      palms[side] = rotate(palms[side], rotations[bone]);
+      for (size_t axis = 0; axis < 3; ++axis) {
+        palms[side][axis] +=
+            bones[bone].local_position[axis] + offsets[bone][axis];
+      }
+    }
+  }
+  return palms;
+}
+
+TEST_CASE("Animation of an item made for the first skeleton", "[avatar]") {
+  constexpr uint32_t kTracks = 71;
+  constexpr uint32_t kFrames = 20;
+  constexpr uint32_t kBits = 12;
+  constexpr float kScale = 1e-4f;
+  // Arms bent forward, which move.
+  std::array<std::array<float, 3>, kTracks> rotations = {};
+  rotations[5] = {0.05f, 0.1f, 0.0f};
+  rotations[20] = {0.1f, -0.3f, -0.5f};
+  rotations[22] = {0.1f, 0.3f, 0.5f};
+  rotations[25] = {0.0f, -0.5f, 0.0f};
+  rotations[28] = {0.0f, 0.4f, 0.0f};
+  rotations[33] = {0.2f, 0.0f, 0.1f};
+
+  BitWriter bone_tracks;
+  bone_tracks.Write(0, 32);
+  bone_tracks.Write(kTracks, 32);
+  for (uint32_t track = kTracks; track-- > 0;) {
+    bone_tracks.WriteLattice(kScale, {0.0f, 0.0f, 0.0f}, 0);
+    bone_tracks.WriteLattice(kScale, rotations[track],
+                             rotations[track][1] != 0.0f ? kBits : 0);
+    bone_tracks.WriteLattice(kScale, {0.0f, 0.0f, 0.0f}, 0);
+  }
+  // Room for a track more.
+  for (uint32_t i = 0; i < 3; ++i) {
+    bone_tracks.WriteLattice(0.0f, {0.0f, 0.0f, 0.0f}, 0);
+  }
+  for (uint32_t frame = 0; frame < kFrames; ++frame) {
+    for (uint32_t track = 0; track < kTracks; ++track) {
+      for (uint32_t axis = 0; rotations[track][1] != 0.0f && axis < 3; ++axis) {
+        bone_tracks.Write(
+            (frame * (axis + 1) * (track + 7) * 13) % (1 << kBits), kBits);
+      }
+    }
+  }
+  const uint32_t end = uint32_t(bone_tracks.data().size());
+  BitWriter header;
+  header.Write(kFrames, 32);
+  header.WriteFloat(15.0f);
+  for (const uint32_t value : {kTracks, 0u, 0u, 0u, end, end, end, end}) {
+    header.Write(value, 32);
+  }
+  std::vector<uint8_t> block = header.data();
+  block.insert(block.end(), bone_tracks.data().begin(),
+               bone_tracks.data().end());
+  // What follows stays as it is.
+  block.push_back(0xA5);
+  std::vector<uint8_t> converted = block;
+
+  SECTION("the hands stay where they were") {
+    REQUIRE(ConvertAvatarAnimationToNatal(converted));
+    REQUIRE(converted.size() == block.size());
+    REQUIRE(converted.back() == 0xA5);
+    float left_alone = 0.0f;
+    for (uint32_t frame = 0; frame < kFrames; ++frame) {
+      const auto wanted = GetPalms(block, frame, X_SKELETON_VERSION::Nxe);
+      const auto palms = GetPalms(converted, frame, X_SKELETON_VERSION::Natal);
+      const auto before = GetPalms(block, frame, X_SKELETON_VERSION::Natal);
+      for (size_t side = 0; side < palms.size(); ++side) {
+        for (size_t axis = 0; axis < 3; ++axis) {
+          REQUIRE(palms[side][axis] ==
+                  Approx(wanted[side][axis]).margin(0.002f));
+          left_alone = std::max(
+              left_alone, std::abs(before[side][axis] - wanted[side][axis]));
+        }
+      }
+    }
+    // The animation as it came puts them elsewhere.
+    REQUIRE(left_alone > 0.03f);
+  }
+  SECTION("damaged") {
+    SECTION("cut short") { converted.resize(converted.size() / 2); }
+    SECTION("more frames than there are") { converted[1] = 1; }
+    SECTION("another skeleton's") { converted[44] = 70; }
+    SECTION("empty") { converted.clear(); }
+    const std::vector<uint8_t> before = converted;
+    REQUIRE_FALSE(ConvertAvatarAnimationToNatal(converted));
+    REQUIRE(converted == before);
+  }
 }
 
 }  // namespace

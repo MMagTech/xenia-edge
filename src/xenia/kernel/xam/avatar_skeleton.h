@@ -55,6 +55,22 @@ void ConvertAvatarVertexToNxe(X_AVATAR_VERTEX* vertex);
 // The other way, for what only comes for the first version.
 void ConvertAvatarVertexToNatal(X_AVATAR_VERTEX* vertex);
 
+// What a key frame of an animation does to a bone, relative to its parent.
+struct AvatarBoneKey {
+  std::array<float, 3> offset = {};
+  // The axis times half the angle.
+  std::array<float, 3> rotation = {};
+};
+
+// The bones ConvertAvatarPoseToNatal() turns: upper arm, forearm and hand.
+constexpr std::array<std::array<uint8_t, 3>, 2> kAvatarArmBones = {
+    {{20, 25, 33}, {22, 28, 36}}};
+
+// Turns the arms of a pose made for the first version of the skeleton so that
+// the hands are in the same places on the second, which has longer arms and
+// higher shoulders. |bones| has a key for each bone of the skeleton.
+void ConvertAvatarPoseToNatal(std::span<AvatarBoneKey> bones);
+
 }  // namespace xam
 }  // namespace kernel
 }  // namespace xe
