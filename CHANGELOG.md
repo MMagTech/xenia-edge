@@ -16,12 +16,14 @@ Not tried on a TV: hidden runs only, in the Avatar Editor and in one game. Not i
 
 - **Avatar clothes from a few early games can be worn without the internet**, Left 4 Dead 2's shirts among them. Before, they had to be fetched from Microsoft's server first. Props from those games still are.
 - **A few avatar items that didn't appear when put on now do**, 17 of about 21,900 looked at.
+- **Costumes, hoods and helmets that cover the avatar's hair keep their own colors.** Some parts of them were painted in the avatar's hair color.
 
 ### Technical changes
 
 - **Clothes made for the first avatar skeleton are moved to the second when they are put on**, with the console's own numbers for the other direction (`ConvertAvatarVertexToNatal`). Nothing is written to disk. A version already downloaded still comes first.
 - **`XamAvatarGetAssetBinary` gives a title the older file** for such clothes, when there is no later one. Without it the Avatar Editor never shows the item's picture in the list.
 - **Bytes left over after the last part of an item's model are passed over** (`DecompressBlock`). The whole model was thrown away for them, so the item was listed but didn't appear on the avatar. 17 of about 21,900 store items and awards have such bytes, new ones among them.
+- **Only a part that is hair and nothing else gets the hair color, or its shape for under a hat** (`AssetsBuilder::IsHair`), as in xam 17559 (0x819689F8, 0x81966B20). Every item with the slot of the hair among its slots got it.
 
 ## 2026-12-30: Xenia Edge's latest, and its avatars
 

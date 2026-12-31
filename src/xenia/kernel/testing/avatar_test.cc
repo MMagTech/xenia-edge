@@ -138,6 +138,49 @@ std::vector<uint8_t> MakeRotatedSkeleton() {
   return writer.data();
 }
 
+// A single vertex that follows |bone|, drawn with |colors| as shader
+// parameters.
+std::vector<uint8_t> MakeModel(uint8_t bone, std::array<float, 3> position,
+                               std::span<const uint32_t> colors = {}) {
+  BitWriter model;
+  model.Write(0, 32);
+  model.Write(sizeof(X_AVATAR_VERTEX), 32);
+  model.Write(0, 32);
+  model.Write(sizeof(X_AVATAR_VERTEX), 32);
+  model.Write(0, 32);
+  model.Write(1, 32);  // draws
+  for (uint32_t i = 0; i < 6; ++i) {
+    model.Write(0, 32);
+  }
+  model.Write(0, 32);
+  model.Write(0, 32);
+  model.Write(32, 32);  // the vertices, in bits
+  for (uint32_t i = 0; i < 5; ++i) {
+    model.Write(0, 32);
+  }
+  model.Write(0, 8);
+  for (const uint32_t id : colors) {
+    model.Write(X_AVATAR_SHADER_PARAMETER::kTypeColor, 32);
+    model.Write(id, 32);
+    for (uint32_t i = 0; i < 4; ++i) {
+      model.WriteFloat(0.0f);
+    }
+  }
+  model.Write(1, 32);  // no more parameters
+  model.WriteLattice(1.0f, position, 0);
+  for (const uint32_t base : {0u, 0xFF000000u, uint32_t(bone) << 24, 0u}) {
+    model.Write(base, 32);
+    model.Write(0, 32);
+  }
+  model.Write(0, 6);  // aligned again
+  model.Write(0, 32);
+  model.Write(0, 32);
+  model.Write(1, 32);  // no seams
+  model.Write(0, 32);
+  model.Write(0, 32);
+  return model.data();
+}
+
 X_AVATAR_COMPONENT MakeComponent(uint32_t slots, uint16_t index) {
   X_AVATAR_COMPONENT component = {};
   component.id.slots = slots;
@@ -654,35 +697,7 @@ TEST_CASE("Clothes made for the first avatar skeleton", "[avatar]") {
   constexpr uint8_t kBone = 33;
   const auto& nxe = GetAvatarSkeleton(X_SKELETON_VERSION::Nxe);
   const auto& natal = GetAvatarSkeleton(X_SKELETON_VERSION::Natal);
-  BitWriter model;
-  model.Write(0, 32);
-  model.Write(sizeof(X_AVATAR_VERTEX), 32);
-  model.Write(0, 32);
-  model.Write(sizeof(X_AVATAR_VERTEX), 32);
-  model.Write(0, 32);
-  model.Write(1, 32);  // draws
-  for (uint32_t i = 0; i < 6; ++i) {
-    model.Write(0, 32);
-  }
-  model.Write(0, 32);
-  model.Write(0, 32);
-  model.Write(32, 32);  // the vertices, in bits
-  for (uint32_t i = 0; i < 5; ++i) {
-    model.Write(0, 32);
-  }
-  model.Write(0, 8);
-  model.Write(1, 32);  // no parameters
-  model.WriteLattice(1.0f, nxe[kBone].position, 0);
-  for (const uint32_t base : {0u, 0xFF000000u, uint32_t(kBone) << 24, 0u}) {
-    model.Write(base, 32);
-    model.Write(0, 32);
-  }
-  model.Write(0, 6);  // aligned again
-  model.Write(0, 32);
-  model.Write(0, 32);
-  model.Write(1, 32);  // no seams
-  model.Write(0, 32);
-  model.Write(0, 32);
+  const std::vector<uint8_t> model = MakeModel(kBone, nxe[kBone].position);
 
   X_ASSET_METADATA metadata = {};
   metadata.gender = X_AVATAR_BODY_TYPE::All;
@@ -693,7 +708,7 @@ TEST_CASE("Clothes made for the first avatar skeleton", "[avatar]") {
   AppendBlock(
       container, AvatarBlockType::kMetadataV1,
       {reinterpret_cast<const uint8_t*>(&metadata) + 1, sizeof(metadata) - 2});
-  AppendBlock(container, AvatarBlockType::kModel, MakeChunk(model.data()));
+  AppendBlock(container, AvatarBlockType::kModel, MakeChunk(model));
 
   AvatarPacks packs;
   packs.main = std::make_unique<AvatarPack>();
@@ -718,6 +733,71 @@ TEST_CASE("Clothes made for the first avatar skeleton", "[avatar]") {
     REQUIRE(vertex->position[axis] ==
             Approx(bones[kBone].position[axis]).margin(0.0005));
   }
+}
+
+TEST_CASE("Colors of an avatar's hair and clothes", "[avatar]") {
+  constexpr uint32_t kHair = X_AVATAR_SLOT::AvatarSlotHair;
+  constexpr uint32_t kHat = X_AVATAR_SLOT::AvatarSlotHat;
+  constexpr uint32_t kHairColor = 1;
+  // The first is that of the avatar, the others are the part's own.
+  constexpr std::array<uint32_t, 4> kParameters = {0xD + kHairColor, 0x16, 0x17,
+                                                   0x18};
+  const std::array<uint32_t, 3> own = {0xFFFF0000, 0xFF00FF00, 0xFF0000FF};
+
+  AvatarPacks packs;
+  packs.main = std::make_unique<AvatarPack>();
+  packs.legacy = std::make_unique<AvatarPack>();
+  AvatarAssetsRequest request = {};
+  request.skeleton_version = X_SKELETON_VERSION::Natal;
+  request.manifest.colors[kHairColor] = 0xFF333333;
+
+  const auto get_colors = [&](uint32_t slots, bool chosen) {
+    BitWriter table;
+    table.Write(1, 32);
+    for (const uint32_t color : own) {
+      // Another set than the chosen one.
+      table.Write(chosen ? 0xFFFFFFFF : color, 32);
+      table.Write(0, 32);
+    }
+    std::vector<uint8_t> container =
+        MakeAsset(X_AVATAR_BODY_TYPE::All, X_BINARY_ASSET_TYPE::Component,
+                  slots, table.data());
+    AppendBlock(container, AvatarBlockType::kModel,
+                MakeChunk(MakeModel(0, {}, kParameters)));
+    request.slots = slots;
+    X_AVATAR_COMPONENT& worn = request.manifest.worn[0];
+    worn = MakeComponent(slots, 1);
+    worn.id.source = X_AVATAR_ASSET_ID::kSourceAward;
+    if (chosen) {
+      std::ranges::copy(own, worn.colors);
+    }
+    const auto assets = BuildAvatarAssets(
+        packs, request, [&](const X_AVATAR_ASSET_ID&) { return container; });
+    REQUIRE(assets);
+    const auto* result =
+        reinterpret_cast<const X_AVATAR_ASSETS*>(assets->result.data());
+    REQUIRE(result->model_count == 1);
+    const auto* draw = reinterpret_cast<const X_AVATAR_DRAW*>(
+        &assets->result[result->models[0].draws_ptr - request.result_ptr]);
+    std::array<uint32_t, kParameters.size()> colors = {};
+    for (size_t i = 0; i < colors.size(); ++i) {
+      REQUIRE(draw->parameters[i].id == kParameters[i]);
+      for (size_t j = 0; j < 3; ++j) {
+        colors[i] = colors[i] << 8 |
+                    uint32_t(draw->parameters[i].color[j] * 255.0f + 0.5f);
+      }
+    }
+    return colors;
+  };
+
+  using Colors = std::array<uint32_t, kParameters.size()>;
+  const Colors kOwn = {0x333333, 0xFF0000, 0x00FF00, 0x0000FF};
+  const bool chosen = GENERATE(false, true);
+  REQUIRE(get_colors(kHair, chosen) ==
+          Colors{0x333333, 0x333333, 0x333333, 0x333333});
+  REQUIRE(get_colors(kHat, chosen) == kOwn);
+  // A costume or a hood that covers the hair isn't hair.
+  REQUIRE(get_colors(kHair | kHat, chosen) == kOwn);
 }
 
 TEST_CASE("Avatar clothes", "[avatar]") {

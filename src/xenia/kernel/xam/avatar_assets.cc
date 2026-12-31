@@ -507,6 +507,7 @@ class AssetsBuilder {
   std::optional<Model> BuildModel(const Part& part);
   bool SetCarryable(const Part& part, std::span<uint8_t> result) const;
   void ApplyFace(Model* model);
+  static bool IsHair(const Part& part);
   void SetColors(const Part& part, Model* model) const;
   VertexChanges GetVertexChanges(const AvatarAsset& asset) const {
     const X_SKELETON_VERSION from = asset.metadata.skeleton_version;
@@ -582,6 +583,12 @@ void AssetsBuilder::ApplyFace(Model* model) {
   }
 }
 
+// Costumes and hoods that cover the hair have its slot as well, but xam 17559
+// only takes a part for hair when it has no other (0x81966B20, 0x819689F8).
+bool AssetsBuilder::IsHair(const Part& part) {
+  return part.component.id.slots == X_AVATAR_SLOT::AvatarSlotHair;
+}
+
 void AssetsBuilder::SetColors(const Part& part, Model* model) const {
   // Shader parameters that take the colors of the avatar, then those of the
   // part.
@@ -594,7 +601,7 @@ void AssetsBuilder::SetColors(const Part& part, Model* model) const {
   std::array<uint32_t, 3> colors = {};
   if (part.component.id.slots & X_AVATAR_SLOT::AvatarSlotBody) {
     colors.fill(avatar_colors[kAvatarColorSkin]);
-  } else if (part.component.id.slots & X_AVATAR_SLOT::AvatarSlotHair) {
+  } else if (IsHair(part)) {
     colors.fill(avatar_colors[kAvatarColorHair]);
   } else {
     std::ranges::copy(part.component.colors, colors.begin());
@@ -637,7 +644,7 @@ std::optional<Model> AssetsBuilder::BuildModel(const Part& part) {
   }
   // The second model of hair is what fits under a hat.
   const bool is_under_hat =
-      slots & X_AVATAR_SLOT::AvatarSlotHair && blocks.size() > 1 &&
+      IsHair(part) && blocks.size() > 1 &&
       std::ranges::any_of(parts_, [](const Part& other) {
         return other.component.id.slots & X_AVATAR_SLOT::AvatarSlotHat;
       });
