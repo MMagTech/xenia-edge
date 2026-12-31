@@ -182,6 +182,29 @@ std::vector<uint8_t> MakeModel(uint8_t bone, std::array<float, 3> position,
   return model.data();
 }
 
+// Puts the only vertex of the part |slots| and |index| at |height|.
+std::vector<uint8_t> MakeShapeOverrides(uint32_t slots, uint16_t index,
+                                        float height) {
+  BitWriter overrides;
+  const auto write_header = [&](uint32_t count, uint32_t buffer_size) {
+    overrides.Write(count, 32);
+    overrides.Write(buffer_size, 32);
+    overrides.Write(slots, 32);
+    overrides.Write(index, 16);
+    overrides.Write(0, 16);
+    for (uint32_t i = 0; i < 4; ++i) {
+      overrides.Write(0, 32);
+    }
+  };
+  write_header(0, 0);  // triangles to hide
+  write_header(1, sizeof(X_AVATAR_VERTEX));
+  overrides.WriteLattice(1.0f, {0.0f, height, 0.0f}, 0);
+  for (uint32_t i = 0; i < 8; ++i) {
+    overrides.Write(0, 32);
+  }
+  return overrides.data();
+}
+
 X_AVATAR_COMPONENT MakeComponent(uint32_t slots, uint16_t index) {
   X_AVATAR_COMPONENT component = {};
   component.id.slots = slots;
@@ -813,6 +836,67 @@ TEST_CASE("Colors of an avatar's hair and clothes", "[avatar]") {
   REQUIRE(get_colors(kHat, chosen) == kOwn);
   // A costume or a hood that covers the hair isn't hair.
   REQUIRE(get_colors(kHair | kHat, chosen) == kOwn);
+}
+
+TEST_CASE("Avatar items change what is under them", "[avatar]") {
+  using enum X_AVATAR_SLOT;
+  constexpr uint16_t kUnder = 1;
+  constexpr uint16_t kFace = 2;
+  constexpr uint16_t kItem = 3;
+  constexpr float kFaceHeight = 2.0f;
+  constexpr float kItemHeight = 3.0f;
+  const uint32_t under = GENERATE(uint32_t(AvatarSlotHead), AvatarSlotBody);
+  const bool is_head = under == AvatarSlotHead;
+
+  AvatarPacks packs;
+  packs.main = std::make_unique<AvatarPack>();
+  packs.legacy = std::make_unique<AvatarPack>();
+  AvatarAssetsRequest request = {};
+  request.skeleton_version = X_SKELETON_VERSION::Natal;
+  request.slots = under | AvatarSlotHat;
+  const auto make_component = [](uint32_t slots, uint16_t index) {
+    X_AVATAR_COMPONENT component = MakeComponent(slots, index);
+    component.id.source = X_AVATAR_ASSET_ID::kSourceAward;
+    return component;
+  };
+  (is_head ? request.manifest.head : request.manifest.body) =
+      make_component(under, kUnder);
+
+  // The height of the head or the body, the first model.
+  const auto get_height = [&](uint16_t target) {
+    const auto read_asset = [&](const X_AVATAR_ASSET_ID& id) {
+      std::vector<uint8_t> container = MakeAsset(
+          X_AVATAR_BODY_TYPE::All, X_BINARY_ASSET_TYPE::Component, id.slots);
+      AppendBlock(container, AvatarBlockType::kModel,
+                  MakeChunk(MakeModel(0, {})));
+      if (id.index != kUnder) {
+        const bool is_item = id.index == kItem;
+        AppendBlock(container, AvatarBlockType::kShapeOverrides,
+                    MakeShapeOverrides(under, is_item ? target : kUnder,
+                                       is_item ? kItemHeight : kFaceHeight));
+      }
+      return container;
+    };
+    const auto assets = BuildAvatarAssets(packs, request, read_asset);
+    REQUIRE(assets);
+    REQUIRE(reinterpret_cast<const X_AVATAR_ASSETS*>(assets->result.data())
+                ->components[0]
+                .id.index == kUnder);
+    return float(reinterpret_cast<const X_AVATAR_VERTEX*>(assets->gpu.data())
+                     ->position[1]);
+  };
+
+  REQUIRE(get_height(kUnder) == 0.0f);
+  if (is_head) {
+    request.manifest.face_shapes[0] = make_component(AvatarSlotHead, kFace).id;
+    REQUIRE(get_height(kUnder) == kFaceHeight);
+  }
+  const float before = get_height(kUnder);
+  request.manifest.worn[0] = make_component(AvatarSlotHat, kItem);
+  // The item has the last word over the face.
+  REQUIRE(get_height(kUnder) == kItemHeight);
+  // Made for another head or body.
+  REQUIRE(get_height(kUnder + 7) == before);
 }
 
 TEST_CASE("Avatar clothes", "[avatar]") {

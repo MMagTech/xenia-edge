@@ -662,14 +662,16 @@ std::optional<Model> AssetsBuilder::BuildModel(const Part& part) {
   if (slots & X_AVATAR_SLOT::AvatarSlotHead) {
     ApplyFace(&*model);
   }
-  if (slots & X_AVATAR_SLOT::AvatarSlotBody) {
+  // Items name the part they hide or move something of, the head as well as the
+  // body. xam 17559 takes the face shapes before the items (0x819696B8).
+  if (slots & (X_AVATAR_SLOT::AvatarSlotHead | X_AVATAR_SLOT::AvatarSlotBody)) {
     for (const Part& other : parts_) {
       for (const auto& block :
            other.asset.ReadBlocks(AvatarBlockType::kShapeOverrides)) {
         if (!ApplyShapeOverrides(block, part.component.id,
                                  GetVertexChanges(other.asset), &*model)) {
-          XELOGW("Can't fit the avatar's body under asset {:04X}",
-                 other.component.id.index.get());
+          XELOGW("Can't fit avatar asset {:04X} under asset {:04X}",
+                 part.component.id.index.get(), other.component.id.index.get());
         }
       }
     }
