@@ -385,17 +385,18 @@ dword_result_t XamAvatarGetMetadataRandom_entry(
 }
 DECLARE_XAM_EXPORT1(XamAvatarGetMetadataRandom, kAvatars, kImplemented);
 
+// xam 17559: 0x819825A8.
 dword_result_t XamAvatarGetMetadataSignedOutProfileCount_entry(
     lpdword_t profile_count_ptr, pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
-  if (overlapped_ptr) {
-    kernel_state()->CompleteOverlappedImmediate(overlapped_ptr,
-                                                X_ERROR_SUCCESS);
-    return X_ERROR_IO_PENDING;
+  if (!profile_count_ptr) {
+    return CompleteCall(X_E_INVALIDARG, overlapped_ptr.guest_address());
   }
-
-  return X_STATUS_SUCCESS;
+  const auto* profiles = kernel_state()->xam_state()->profile_manager();
+  *profile_count_ptr = uint32_t(profiles->GetSignedOutXuids().size());
+  return CompleteCall(X_E_SUCCESS, overlapped_ptr.guest_address());
 }
-DECLARE_XAM_EXPORT1(XamAvatarGetMetadataSignedOutProfileCount, kAvatars, kStub);
+DECLARE_XAM_EXPORT1(XamAvatarGetMetadataSignedOutProfileCount, kAvatars,
+                    kImplemented);
 
 dword_result_t XamAvatarGetMetadataSignedOutProfile_entry(
     dword_t profile_index, pointer_t<X_AVATAR_METADATA> avatar_metadata_ptr,

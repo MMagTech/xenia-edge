@@ -118,6 +118,8 @@ class ProfileManager {
     return &accounts_;
   }
   const X_XAMACCOUNTINFO* GetAccount(const uint64_t xuid);
+  // The profiles stored here that nobody is signed in with.
+  std::vector<uint64_t> GetSignedOutXuids() const;
 
   // The profile's picture: its personal picture if it has one, else its gamer
   // picture, each at 64 px before 32 px. Empty if it has none.
