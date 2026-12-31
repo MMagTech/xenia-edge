@@ -29,9 +29,12 @@ XCONTENT_AGGREGATE_DATA GetAvatarItemContent(const X_AVATAR_ASSET_ID& id);
 
 // The files in an item's package.
 constexpr std::string_view kAvatarItemAsset = "asset_v2.bin";
+// For the first skeleton, all that older packages have.
+constexpr std::string_view kAvatarItemOldAsset = "asset.bin";
 constexpr std::string_view kAvatarItemIcon = "icon.png";
 
-// Empty when the item isn't stored.
+// Empty when the item isn't stored. The asset is the first skeleton's when
+// that's the only one.
 std::vector<uint8_t> ReadAvatarItemFile(const X_AVATAR_ASSET_ID& id,
                                         std::string_view name);
 

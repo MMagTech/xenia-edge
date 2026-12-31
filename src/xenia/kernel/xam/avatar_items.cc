@@ -13,15 +13,11 @@
 #include <array>
 #include <bit>
 #include <charconv>
-#include <chrono>
 #include <cstring>
 #include <filesystem>
-#include <functional>
-#include <future>
 #include <memory>
 #include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "third_party/fmt/include/fmt/format.h"
@@ -30,13 +26,10 @@
 #include "xenia/base/logging.h"
 #include "xenia/base/memory.h"
 #include "xenia/base/string_util.h"
-#include "xenia/emulator.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/util/shim_utils.h"
-#include "xenia/kernel/xam/live_storage_downloads.h"
 #include "xenia/kernel/xam/xam_content_device.h"
 #include "xenia/kernel/xam/xam_live.h"
-#include "xenia/kernel/xam/xam_module.h"
 #include "xenia/kernel/xam/xam_private.h"
 #include "xenia/kernel/xam/xam_state.h"
 #include "xenia/vfs/devices/xcontent_container_device.h"
@@ -120,44 +113,11 @@ std::vector<uint8_t> ReadLiveAvatarAsset(const X_AVATAR_ASSET_ID& id,
   return {asset.begin(), asset.end()};
 }
 
-// Where the asset Live has for the item is kept once downloaded.
+// Where earlier versions kept the asset Live has for the item.
 static std::filesystem::path GetLiveAssetPath(const X_AVATAR_ASSET_ID& id) {
   return StorageFolder(kernel_state()) / "avataritems" /
          fmt::format("{:08X}", id.origin[1].get()) /
          (FormatAssetId(id) + ".bin");
-}
-
-static bool HasLiveAsset(const X_AVATAR_ASSET_ID& id) {
-  return xe::filesystem::GetInfo(GetLiveAssetPath(id)).has_value();
-}
-
-// Runs |done| after trying. False when it can't start now.
-static bool DownloadLiveAsset(const X_AVATAR_ASSET_ID& id,
-                              std::function<void()> done) {
-  if (!CanDownload(kernel_state())) {
-    return false;
-  }
-  std::string url = fmt::format(
-      "http://download.xboxlive.com/content/{:08x}/avataritems/v2/{}.bin",
-      id.origin[1].get(), FormatAssetId(id));
-  auto download = [downloader = kernel_state()->emulator()->downloader(), url,
-                   id, path = GetLiveAssetPath(id)] {
-    if (xe::filesystem::GetInfo(path)) {
-      return true;
-    }
-    std::vector<uint8_t> file;
-    if (!downloader(url, file) || ReadLiveAvatarAsset(id, file).empty() ||
-        !SaveStoredFile(path, file)) {
-      XELOGW("Can't download the avatar item {}", url);
-      return false;
-    }
-    XELOGI("Downloaded the avatar item {}", url);
-    return true;
-  };
-  return kernel_state()
-      ->GetKernelModule<XamModule>("xam.xex")
-      ->storage_downloads()
-      .Start(std::move(url), std::move(download), std::move(done));
 }
 
 std::vector<uint8_t> ReadAvatarItemFile(const X_AVATAR_ASSET_ID& id,
@@ -168,6 +128,9 @@ std::vector<uint8_t> ReadAvatarItemFile(const X_AVATAR_ASSET_ID& id,
   if (file.empty() && name == kAvatarItemAsset) {
     file = ReadLiveAvatarAsset(
         id, xe::filesystem::ReadAllBytes(GetLiveAssetPath(id)));
+    if (file.empty()) {
+      return ReadAvatarItemFile(id, kAvatarItemOldAsset);
+    }
   }
   return file;
 }
@@ -244,39 +207,25 @@ X_AVATAR_ASSET_INFO GetAvatarAwardInfo(const AvatarAward& award,
   return info;
 }
 
-// Older packages only have the first skeleton's asset, Live has the second's.
-// TODO: Convert the first one offline, once there are more pairs to compare.
-static void UpdateOldItems(std::span<X_AVATAR_ASSET_INFO> items) {
-  std::vector<X_AVATAR_ASSET_INFO*> old_items;
-  for (X_AVATAR_ASSET_INFO& item : items) {
-    if (item.flags & X_AVATAR_ASSET_INFO::kInstalled &&
-        !(item.skeleton_versions & X_SKELETON_VERSION::Natal)) {
-      old_items.push_back(&item);
-    }
-  }
-  if (old_items.empty()) {
-    return;
-  }
+static bool HasColors(const X_AVATAR_ASSET_ID& id) {
+  const std::vector<uint8_t> file = ReadAvatarItemFile(id, kAvatarItemAsset);
+  const auto asset = AvatarAsset::Parse(file);
+  return asset && !asset->ReadBlocks(AvatarBlockType::kColorTable).empty();
+}
 
-  // The future is ready once the last download drops the promise.
-  auto pending = std::make_shared<std::promise<void>>();
-  const auto all_done = pending->get_future();
-  bool is_downloading = false;
-  for (const X_AVATAR_ASSET_INFO* item : old_items) {
-    if (!HasLiveAsset(item->id)) {
-      is_downloading |= DownloadLiveAsset(item->id, [pending] {});
+// Older packages only have the first skeleton's asset, which is converted when
+// the avatar puts the item on. A console got the second's from Live.
+static void UpdateOldItems(std::span<X_AVATAR_ASSET_INFO> items) {
+  for (X_AVATAR_ASSET_INFO& item : items) {
+    if (!(item.flags & X_AVATAR_ASSET_INFO::kInstalled) ||
+        item.skeleton_versions & X_SKELETON_VERSION::Natal) {
+      continue;
     }
-  }
-  pending.reset();
-  if (is_downloading) {
-    // The rest is there the next time the items are listed.
-    kernel_state()->RunBlockingIo(
-        [&all_done] { all_done.wait_for(std::chrono::seconds(10)); },
-        GuestScheduler::BlockingCallClass::kConcurrent);
-  }
-  for (X_AVATAR_ASSET_INFO* item : old_items) {
-    if (HasLiveAsset(item->id)) {
-      item->skeleton_versions |= X_SKELETON_VERSION::Natal;
+    item.skeleton_versions |= X_SKELETON_VERSION::Natal;
+    // The avatar editor shows no picture of an item that is said to come in
+    // colors and has none.
+    if (item.flags & X_AVATAR_ASSET_INFO::kColorizable && !HasColors(item.id)) {
+      item.flags = item.flags & ~X_AVATAR_ASSET_INFO::kColorizable;
     }
   }
 }

@@ -133,6 +133,11 @@ static std::vector<uint8_t> DecompressBlock(std::span<const uint8_t> data) {
     const uint32_t compressed_size = xe::load<uint32_t>(&data[0]);
     const uint32_t output_offset = xe::load<uint32_t>(&data[4]);
     const uint32_t output_size = xe::load<uint32_t>(&data[8]);
+    // Some of the store's items have a few bytes left over after the last
+    // chunk. A chunk starts where the one before it ended, in every item seen.
+    if (!output.empty() && output_offset != output.size()) {
+      break;
+    }
     data = data.subspan(kChunkHeaderSize);
     if (compressed_size > data.size() || !output_size ||
         output_size > kMaxSize || output_offset > kMaxSize) {
