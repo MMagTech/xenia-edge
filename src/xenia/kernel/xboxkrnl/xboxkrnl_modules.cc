@@ -23,7 +23,7 @@ namespace xe {
 namespace kernel {
 namespace xboxkrnl {
 
-static bool HasExecutablePrivilege(uint32_t privilege) {
+bool HasExecutablePrivilege(uint32_t privilege) {
   // Privilege is bit position in xe_xex2_system_flags enum - so:
   // Privilege=6 -> 0x00000040 -> XEX_SYSTEM_INSECURE_SOCKETS
   uint32_t mask = 1 << privilege;

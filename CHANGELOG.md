@@ -20,6 +20,7 @@ Not tried on a TV: hidden runs only. Not in a release yet.
 
 - **`XamAvatarGetMetadataSignedOutProfileCount` gives the number of profiles that aren't signed in**, as in xam 17559 (0x819825A8).
 - **`XamAvatarGetMetadataSignedOutProfile` gives the avatar of one of them** (0x81982660), or says that it has none, or that there is no such profile.
+- **`XamAvatarGetManifestsByXuid` gives the avatars of up to 16 players by their ID**, with a result for each (0x81982588), to programs that may ask. None of 22 games looked at may, and the dashboard may. Only profiles on this computer have one: online play carries no avatars.
 
 ## 2026-12-30: Xenia Edge's latest, and its avatars
 
