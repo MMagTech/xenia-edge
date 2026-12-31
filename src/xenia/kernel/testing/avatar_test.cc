@@ -1012,15 +1012,25 @@ TEST_CASE("Animation of an item made for the first skeleton", "[avatar]") {
   constexpr uint32_t kTracks = 71;
   constexpr uint32_t kFrames = 20;
   constexpr uint32_t kBits = 12;
-  constexpr float kScale = 1e-4f;
-  // Arms bent forward, which move.
+  constexpr float kScale = 2e-5f;
+  // Arms bent forward, which move, or stretched all the way down.
+  const bool is_stretched = GENERATE(false, true);
   std::array<std::array<float, 3>, kTracks> rotations = {};
   rotations[5] = {0.05f, 0.1f, 0.0f};
   rotations[20] = {0.1f, -0.3f, -0.5f};
   rotations[22] = {0.1f, 0.3f, 0.5f};
   rotations[25] = {0.0f, -0.5f, 0.0f};
   rotations[28] = {0.0f, 0.4f, 0.0f};
-  rotations[33] = {0.2f, 0.0f, 0.1f};
+  rotations[33] = {0.2f, 0.01f, 0.1f};
+  rotations[36] = {0.1f, 0.01f, -0.1f};
+  if (is_stretched) {
+    rotations[5] = {};
+    rotations[20] = {0.0f, 0.01f, -0.75f};
+    rotations[22] = {0.0f, 0.01f, 0.75f};
+    for (const size_t bone : {25, 28, 33, 36}) {
+      rotations[bone] = {0.0f, 0.01f, 0.0f};
+    }
+  }
 
   BitWriter bone_tracks;
   bone_tracks.Write(0, 32);
@@ -1062,20 +1072,25 @@ TEST_CASE("Animation of an item made for the first skeleton", "[avatar]") {
     REQUIRE(converted.size() == block.size());
     REQUIRE(converted.back() == 0xA5);
     float left_alone = 0.0f;
+    float farthest = 0.0f;
     for (uint32_t frame = 0; frame < kFrames; ++frame) {
       const auto wanted = GetPalms(block, frame, X_SKELETON_VERSION::Nxe);
       const auto palms = GetPalms(converted, frame, X_SKELETON_VERSION::Natal);
       const auto before = GetPalms(block, frame, X_SKELETON_VERSION::Natal);
       for (size_t side = 0; side < palms.size(); ++side) {
-        for (size_t axis = 0; axis < 3; ++axis) {
-          REQUIRE(palms[side][axis] ==
-                  Approx(wanted[side][axis]).margin(0.002f));
-          left_alone = std::max(
-              left_alone, std::abs(before[side][axis] - wanted[side][axis]));
-        }
+        const auto distance = [&](const std::array<float, 3>& palm) {
+          return std::hypot(palm[0] - wanted[side][0],
+                            palm[1] - wanted[side][1],
+                            palm[2] - wanted[side][2]);
+        };
+        farthest = std::max(farthest, distance(palms[side]));
+        left_alone = std::max(left_alone, distance(before[side]));
       }
     }
-    // The animation as it came puts them elsewhere.
+    // Higher shoulders and a shorter palm keep a stretched arm from getting
+    // all the way down.
+    REQUIRE(farthest < (is_stretched ? 0.025f : 0.001f));
+    // The animation as it came puts the hands elsewhere.
     REQUIRE(left_alone > 0.03f);
   }
   SECTION("damaged") {
