@@ -251,6 +251,12 @@ bool IsOldAvatarItemConverted(const X_AVATAR_ASSET_ID& id) {
   return !(id.slots & X_AVATAR_SLOT::AvatarSlotCarryable);
 }
 
+static bool HasColors(const X_AVATAR_ASSET_ID& id) {
+  const std::vector<uint8_t> file = ReadAvatarItemFile(id, kAvatarItemAsset);
+  const auto asset = AvatarAsset::Parse(file);
+  return asset && !asset->ReadBlocks(AvatarBlockType::kColorTable).empty();
+}
+
 // Older packages only have the first skeleton's asset, Live has the second's.
 static void UpdateOldItems(std::span<X_AVATAR_ASSET_INFO> items) {
   std::vector<X_AVATAR_ASSET_INFO*> old_items;
@@ -259,6 +265,12 @@ static void UpdateOldItems(std::span<X_AVATAR_ASSET_INFO> items) {
         !(item.skeleton_versions & X_SKELETON_VERSION::Natal)) {
       if (IsOldAvatarItemConverted(item.id)) {
         item.skeleton_versions |= X_SKELETON_VERSION::Natal;
+        // The avatar editor shows no picture of an item that is said to come in
+        // colors and has none.
+        if (item.flags & X_AVATAR_ASSET_INFO::kColorizable &&
+            !HasColors(item.id)) {
+          item.flags = item.flags & ~X_AVATAR_ASSET_INFO::kColorizable;
+        }
       } else {
         old_items.push_back(&item);
       }
